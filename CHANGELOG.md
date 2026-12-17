@@ -11,3 +11,5 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 - Local SQLite store (mode 0600) with dated employment history and schema migrations.
 - Network queries: who-at (fuzzy company match, former employees flagged), lost-touch, where, show and stats.
 - `rolodex` command-line tool with text and `--json` output.
+- Website at rolodex.sethwatson.ai: a page on saving your LinkedIn export before the December 20, 2026 change, and a privacy notice. Static files only: no scripts, cookies or third-party requests.
+- Deploy config for the website (`wrangler.jsonc`, Cloudflare Workers static assets with branch previews) and `docs/DEPLOY.md`.

@@ -1,0 +1,21 @@
+// Cloudflare Worker config for the rolodex website (rolodex.sethwatson.ai).
+// An assets-only Worker: no `main` script, it serves site/ as static files and
+// nothing else from the repo. Workers Builds uses this file for production
+// (`npx wrangler deploy`) and branch previews (`npx wrangler preview`).
+// See docs/DEPLOY.md.
+{
+  "name": "rolodex", // must match the Worker name in Cloudflare
+  "compatibility_date": "2025-09-01",
+  "assets": {
+    "directory": "./site",
+    "html_handling": "auto-trailing-slash", // serves /privacy; /privacy.html redirects to it
+    "not_found_handling": "404-page" // serves site/404.html with a 404 status
+  },
+  // Kept on: with it off, branch previews returned 404 in an earlier Workers
+  // static-assets site. The canonical URL points at the custom domain.
+  "workers_dev": true,
+  "preview_urls": true,
+  // Required by `wrangler preview`. Empty on purpose: a static site has no
+  // vars or bindings that need separate preview values.
+  "previews": {}
+}

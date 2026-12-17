@@ -39,6 +39,7 @@ build/
 out/
 coverage/
 *.tsbuildinfo
+.wrangler/
 .bun/
 *.log
 npm-debug.log*

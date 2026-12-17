@@ -15,7 +15,7 @@ Optional network features, built on the [AT Protocol](https://atproto.com/) and 
 
 ## Why
 
-LinkedIn began as a promise that your network was yours. Today it's the platform's asset, and the data export keeps getting thinner: from December 20, 2026 it no longer includes your connections' company, position or email. Rolodex keeps a dated history of where people worked, so a thin export never erases what an earlier one told you.
+LinkedIn began as a promise that your network was yours. Today it's the platform's asset, and the data export keeps getting thinner: from December 20, 2026 it no longer includes your connections' company, title or email ([LinkedIn Help](https://www.linkedin.com/help/linkedin/answer/a1339364/downloading-your-account-data)). **Download yours before then:** [rolodex.sethwatson.ai](https://rolodex.sethwatson.ai) shows how. Rolodex keeps a dated history of where people worked, so a thin export never erases what an earlier one told you.
 
 ## Principles
 
@@ -29,7 +29,7 @@ LinkedIn began as a promise that your network was yours. Today it's the platform
 
 | Interface | Use |
 | --- | --- |
-| Local web app | Dashboard, company views, contact detail and an intro inbox on `localhost` |
+| Web app | Runs in your browser at [rolodex.sethwatson.ai](https://rolodex.sethwatson.ai); the export is read on your device, never uploaded. Dashboard, company views, contact detail and an intro inbox |
 | Command line | Import, queries and scripting, with JSON output |
 | MCP server | Ask your network questions from Claude or another AI assistant (read-only by default) |
 
@@ -45,7 +45,7 @@ bun link         # puts `rolodex` on your PATH (or run `bun src/cli/main.ts`)
 
 ### Get your LinkedIn export
 
-On LinkedIn, open **Settings & Privacy > Data privacy > Get a copy of your data** ([direct link](https://www.linkedin.com/mypreferences/d/download-my-data)) and request the larger archive. LinkedIn emails a zip named like `Complete_LinkedInDataExport_12-15-2026.zip`, usually within a day. Rolodex reads only connections, message metadata (who and when, never the text), invitations and endorsements. It never opens `Profile.csv` or any other file in the archive.
+On LinkedIn, open **Settings & Privacy > Data Privacy > Download your data** ([direct link](https://www.linkedin.com/mypreferences/d/download-my-data)) and request the larger archive. LinkedIn emails a zip named like `Complete_LinkedInDataExport_12-15-2026.zip`, usually within a day. Rolodex reads only connections, message metadata (who and when, never the text), invitations and endorsements. It never opens `Profile.csv` or any other file in the archive.
 
 ### Use it
 

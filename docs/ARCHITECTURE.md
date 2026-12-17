@@ -5,7 +5,7 @@ Rolodex is one TypeScript core on Bun with three thin interfaces. Only the Space
 ```mermaid
 flowchart TB
   subgraph machine[Your machine]
-    web[Web app<br/>Bun, localhost]
+    web[Web app<br/>browser, served as static files]
     cli[Command line<br/>scripts, JSON]
     mcp[MCP server<br/>stdio, read-only]
     core[rolodex core<br/>importer, queries, target matching, intro logic]
@@ -34,7 +34,7 @@ flowchart TB
 | Queries | Who do I know at X, who have I lost touch with, where do my connections work, target-list matching, notes and relationship strength. |
 | Intro logic | Builds and tracks intro requests and responses; expires them after 30 days. |
 | Spaces adapter | AT Protocol OAuth sign-in, Space creation and membership, pull-based sync, optional app-level encryption. Isolated so changes to the Spaces beta touch one module. |
-| Web app | Local UI on `localhost`; the same build can ship as a static demo with synthetic data. |
+| Web app | Runs in the browser. The core runs client-side, with SQLite WASM stored in OPFS (the browser's private file storage), so the export is never uploaded. Served as static files by a Cloudflare Worker at rolodex.sethwatson.ai; the same build is the public demo with synthetic data. |
 | CLI | Import, queries and scripting, with JSON output. |
 | MCP server | stdio, read-only tools by default; write tools (such as drafting an intro) behind an explicit flag. |
 
@@ -48,6 +48,7 @@ flowchart TB
 | AT Protocol | `@atproto` packages, OAuth client, Spaces SDK |
 | MCP | Official MCP TypeScript SDK |
 | Tests | `bun test`, synthetic fixtures only |
+| Hosting (website) | Cloudflare Workers static assets (`wrangler.jsonc`, `site/`); see [DEPLOY.md](DEPLOY.md) |
 
 ## Core modules (v0.1)
 
@@ -78,3 +79,4 @@ flowchart TB
 - **Offline by default, network opt-in.** Everything except the trusted circle and intros works with no account.
 - **No rolodex server.** Each client syncs the Spaces it can access directly from PDS hosts. Users sign in with any AT Protocol account.
 - **TypeScript.** The Spaces SDKs exist only for TypeScript and Go.
+- **Browser-first web app.** Job seekers shouldn't have to install a command-line tool. The web app is static files: the import and queries run in the browser, and the data stays in browser storage. There is still no rolodex server. The CLI and MCP server keep using the same core on Bun.

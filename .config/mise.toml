@@ -2,3 +2,6 @@
 # Secrets and personal tools belong in the root mise.toml, which is gitignored.
 [tools]
 bun = "1.4.5"
+# Node runs Wrangler only (`bun run site:dev`, `site:check`): `wrangler dev` under Bun answers 503.
+# Everything else (tsc, Biome, tests) runs on Bun.
+node = "24.24.0"

@@ -15,7 +15,9 @@
     "lint": "bun --bun biome check .",
     "format": "bun --bun biome format --write .",
     "test": "bun test",
-    "check": "bun run typecheck && bun run lint && bun test"
+    "check": "bun run typecheck && bun run lint && bun test && bun run site:check",
+    "site:dev": "wrangler dev --ip 127.0.0.1 --port 8787",
+    "site:check": "wrangler deploy --dry-run && bun --bun x html-validate site/*.html"
   },
   "dependencies": {
     "fflate": "0.8.4"
@@ -23,6 +25,8 @@
   "devDependencies": {
     "@biomejs/biome": "2.6.11",
     "@types/bun": "1.4.5",
-    "typescript": "7.0.2"
+    "html-validate": "11.29.0",
+    "typescript": "7.0.2",
+    "wrangler": "4.176.0"
   }
 }

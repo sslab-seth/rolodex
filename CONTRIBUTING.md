@@ -14,7 +14,11 @@ Thanks for your interest. Rolodex is pre-alpha, so the best contributions right 
 2. Run `bun install`.
 3. Run `bun run check` for the typecheck, lint (Biome) and tests. `bun run format` fixes formatting.
 
-The toolchain has no Node: package scripts run TypeScript and Biome as `bun --bun tsc` and `bun --bun biome`.
+Everything runs on Bun: package scripts run TypeScript and Biome as `bun --bun tsc` and `bun --bun biome`. The toolchain pins Node only to run Wrangler (`bun run site:dev`, `bun run site:check`), because `wrangler dev` doesn't work under Bun.
+
+## Website
+
+The website (`rolodex.sethwatson.ai`) is the static files in `site/`. Edit them, run `bun run site:dev` and open `http://127.0.0.1:8787`. The Content Security Policy allows no scripts or inline styles, so all CSS goes in `site/styles.css`. `tests/site.test.ts` checks links, headers and colour contrast. Deployment is in [docs/DEPLOY.md](docs/DEPLOY.md).
 
 The import performance test is opt-in: `ROLODEX_PERF=1 bun test tests/perf.test.ts` (5,000 connections and 20,000 messages must import in under 10 seconds).
 
