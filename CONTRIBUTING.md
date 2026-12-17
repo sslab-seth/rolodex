@@ -11,8 +11,14 @@ Thanks for your interest. Rolodex is pre-alpha, so the best contributions right 
 ## Setup
 
 1. Install [mise](https://mise.jdx.dev/), then run `mise install` to get the pinned Bun.
+2. Run `bun install`.
+3. Run `bun run check` for the typecheck, lint (Biome) and tests. `bun run format` fixes formatting.
 
-Build, test and lint commands will be documented here with v0.1.
+The toolchain has no Node: package scripts run TypeScript and Biome as `bun --bun tsc` and `bun --bun biome`.
+
+The import performance test is opt-in: `ROLODEX_PERF=1 bun test tests/perf.test.ts` (5,000 connections and 20,000 messages must import in under 10 seconds).
+
+Hand-written fixtures live in `tests/fixtures/basic/`; larger exports come from `tests/fixtures/generate.ts`. Use `example`-style names and `linkedin.com/in/test-*` URLs only.
 
 ## Pull requests
 

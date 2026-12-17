@@ -49,6 +49,30 @@ flowchart TB
 | MCP | Official MCP TypeScript SDK |
 | Tests | `bun test`, synthetic fixtures only |
 
+## Core modules (v0.1)
+
+| Module | Responsibility |
+| --- | --- |
+| `src/core/archive.ts` | Opens a zip (any name, including `.zip.zip`) or folder in memory. Reads only five allowlisted files; caps entries at 50 MiB and the total at 200 MiB. Works out the export date and a content hash. |
+| `src/core/csv.ts` | RFC 4180 parser; finds the header row after LinkedIn's preamble. Errors give file and line, never cell values. |
+| `src/core/normalize.ts` | Profile URL, company name and the three LinkedIn date formats. |
+| `src/core/db.ts` | Opens the SQLite file (0600, folder 0700, WAL) and runs migrations by `PRAGMA user_version`. |
+| `src/core/import.ts` | Maps export rows to contacts, employment observations and interactions in one transaction. Drops free-text columns at parse time. |
+| `src/core/queries.ts` | `whoAt`, `lostTouch`, `where`, `show`, `stats`. |
+| `src/core/index.ts` | The public core API. Interfaces import only from here. |
+| `src/cli/` | The `rolodex` command: argument parsing, text tables and JSON. |
+
+## Schema (v1)
+
+| Table | Holds |
+| --- | --- |
+| `meta` | Key/value settings, such as `self_url` (your own profile, never stored as a contact). |
+| `imports` | One row per export: content hash (unique, so re-imports are no-ops), kind, export date, counts. |
+| `contacts` | One row per person, keyed by normalized profile URL (`noprofile:<hash>` when the export has none). Names and email only change when a new value is non-empty. |
+| `employment_observations` | One row per (contact, company, title, import), dated by the export date. Blank rows record nothing, so thin exports cannot erase history. |
+| `interactions` | Message, invitation and endorsement metadata: kind, direction, time. A unique source key stops overlapping exports from double-counting. |
+| `current_employment` (view) | Each contact's observation with the latest export date. |
+
 ## Key decisions
 
 - **Offline by default, network opt-in.** Everything except the trusted circle and intros works with no account.

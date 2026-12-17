@@ -16,6 +16,8 @@
 .devcontainer/
 .mcp.json
 CLAUDE.local.md
+# Planning and review artifacts written by the Claude Code skills
+/.features/
 
 # --- Personal data guards (real data must never enter the repo) -----------
 *.db

@@ -1,0 +1,28 @@
+{
+  "name": "rolodex",
+  "version": "0.1.0-dev",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "bin": {
+    "rolodex": "src/cli/main.ts"
+  },
+  "engines": {
+    "bun": ">=1.4.5"
+  },
+  "scripts": {
+    "typecheck": "bun --bun tsc --noEmit -p .",
+    "lint": "bun --bun biome check .",
+    "format": "bun --bun biome format --write .",
+    "test": "bun test",
+    "check": "bun run typecheck && bun run lint && bun test"
+  },
+  "dependencies": {
+    "fflate": "0.8.4"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.11",
+    "@types/bun": "1.4.5",
+    "typescript": "7.0.2"
+  }
+}

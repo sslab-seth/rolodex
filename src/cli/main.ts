@@ -1,0 +1,290 @@
+#!/usr/bin/env bun
+import type { Database } from "bun:sqlite";
+import { parseArgs } from "node:util";
+import pkg from "../../package.json" with { type: "json" };
+import {
+  defaultDbPath,
+  importExport,
+  lostTouch,
+  openDb,
+  openExport,
+  RolodexError,
+  show,
+  stats,
+  UsageError,
+  where,
+  whoAt,
+} from "../core/index";
+import { printJson, printTable } from "./format";
+
+export interface Io {
+  stdout: (s: string) => void;
+  stderr: (s: string) => void;
+  env: Record<string, string | undefined>;
+}
+
+const defaultIo: Io = {
+  stdout: (s) => process.stdout.write(s),
+  stderr: (s) => process.stderr.write(s),
+  env: process.env,
+};
+
+const HELP = `rolodex ${pkg.version}: your LinkedIn network, offline
+
+Usage:
+  rolodex import <zip-or-folder> [--export-date YYYY-MM-DD]
+  rolodex who-at <company...> [--current-only]
+  rolodex lost-touch [--days N] [--limit N]
+  rolodex where [--limit N]
+  rolodex show <name|profile-url>
+  rolodex stats
+
+Global options:
+  --db <path>   Database file (default: $ROLODEX_DB, $XDG_DATA_HOME/rolodex/rolodex.db
+                or ~/.local/share/rolodex/rolodex.db)
+  --json        Print JSON instead of a table
+  -h, --help    Show this help
+  -v, --version Show the version
+
+Rolodex makes no network calls. Request your export at
+https://www.linkedin.com/mypreferences/d/download-my-data
+`;
+
+const OPTIONS = {
+  db: { type: "string" },
+  json: { type: "boolean" },
+  help: { type: "boolean", short: "h" },
+  version: { type: "boolean", short: "v" },
+  "export-date": { type: "string" },
+  "current-only": { type: "boolean" },
+  days: { type: "string" },
+  limit: { type: "string" },
+} as const;
+
+/** Which command-specific flags each command accepts. */
+const COMMAND_FLAGS: Record<string, string[]> = {
+  import: ["export-date"],
+  "who-at": ["current-only"],
+  "lost-touch": ["days", "limit"],
+  where: ["limit"],
+  show: [],
+  stats: [],
+};
+const GLOBAL_FLAGS = new Set(["db", "json", "help", "version"]);
+
+function positiveInt(value: string | undefined, flag: string): number | undefined {
+  if (value === undefined) return undefined;
+  if (!/^\d+$/.test(value) || Number(value) < 1) {
+    throw new UsageError(`--${flag} must be a positive whole number`);
+  }
+  return Number(value);
+}
+
+/** Run the CLI. Returns the exit code: 0 ok, 1 rolodex error, 2 usage error. */
+export async function main(argv: string[], io: Io = defaultIo): Promise<number> {
+  let db: Database | undefined;
+  try {
+    let parsed: ReturnType<
+      typeof parseArgs<{ options: typeof OPTIONS; allowPositionals: true; strict: true }>
+    >;
+    try {
+      parsed = parseArgs({ args: argv, options: OPTIONS, allowPositionals: true, strict: true });
+    } catch (e) {
+      throw new UsageError(e instanceof Error ? e.message : "invalid arguments");
+    }
+    const { values, positionals } = parsed;
+
+    if (values.version) {
+      io.stdout(`${pkg.version}\n`);
+      return 0;
+    }
+    const [command, ...args] = positionals;
+    if (values.help || command === undefined || command === "help") {
+      io.stdout(HELP);
+      return 0;
+    }
+    const allowed = COMMAND_FLAGS[command];
+    if (!allowed) throw new UsageError(`unknown command: ${command} (see rolodex --help)`);
+    for (const key of Object.keys(values)) {
+      if (!GLOBAL_FLAGS.has(key) && !allowed.includes(key)) {
+        throw new UsageError(`--${key} does not apply to ${command}`);
+      }
+    }
+
+    const json = values.json === true;
+    const out = (value: unknown, text: () => string) => io.stdout(json ? printJson(value) : text());
+    const dbPath = values.db ?? defaultDbPath(io.env);
+
+    switch (command) {
+      case "import": {
+        if (args.length !== 1) throw new UsageError("usage: rolodex import <zip-or-folder>");
+        // Open the export first so usage problems surface before a database is created.
+        const src = await openExport(args[0] as string, { exportDate: values["export-date"] });
+        db = openDb(dbPath);
+        const result = importExport(db, src);
+        for (const w of result.warnings) io.stderr(`rolodex: warning: ${w}\n`);
+        out(
+          { source: src.sourceName, exportDate: src.exportDate, kind: src.kind, ...result },
+          () => {
+            if (result.status === "duplicate")
+              return `${src.sourceName}: already imported, nothing changed\n`;
+            const c = result.counts;
+            return (
+              `Imported ${src.sourceName} (${src.kind} export, ${src.exportDate})\n` +
+              `  contacts:     ${c.contacts} (${c.newContacts} new)\n` +
+              `  job records:  ${c.observations}\n` +
+              `  interactions: ${c.interactions}\n` +
+              `  skipped:      ${c.skippedRows} rows, ${c.skippedNoUrl} without a profile URL\n`
+            );
+          },
+        );
+        return 0;
+      }
+      case "who-at": {
+        if (args.length === 0) throw new UsageError("usage: rolodex who-at <company>");
+        db = openDb(dbPath);
+        const rows = whoAt(db, args.join(" "), { includeFormer: values["current-only"] !== true });
+        out(rows, () =>
+          rows.length === 0
+            ? "No one found.\n"
+            : printTable(rows as unknown as Record<string, unknown>[], [
+                { key: "name", header: "Name" },
+                { key: "title", header: "Title" },
+                { key: "company", header: "Company" },
+                { key: "status", header: "Status" },
+                { key: "lastInteraction", header: "Last contact" },
+              ]),
+        );
+        return 0;
+      }
+      case "lost-touch": {
+        if (args.length > 0) throw new UsageError("lost-touch takes no arguments");
+        db = openDb(dbPath);
+        const rows = lostTouch(db, {
+          minDays: positiveInt(values.days, "days"),
+          limit: positiveInt(values.limit, "limit"),
+        });
+        out(rows, () =>
+          rows.length === 0
+            ? "No one found.\n"
+            : printTable(rows as unknown as Record<string, unknown>[], [
+                { key: "name", header: "Name" },
+                { key: "company", header: "Company" },
+                { key: "interactions", header: "Interactions" },
+                { key: "lastInteraction", header: "Last contact" },
+                { key: "daysSince", header: "Days" },
+              ]),
+        );
+        return 0;
+      }
+      case "where": {
+        if (args.length > 0) throw new UsageError("where takes no arguments");
+        db = openDb(dbPath);
+        const res = where(db, { limit: positiveInt(values.limit, "limit") });
+        out(
+          res,
+          () =>
+            `${printTable(res.companies as unknown as Record<string, unknown>[], [
+              { key: "company", header: "Company" },
+              { key: "count", header: "People" },
+              { key: "topTitles", header: "Top titles" },
+            ])}\n${res.unknown} connection(s) with no known company.\n`,
+        );
+        return 0;
+      }
+      case "show": {
+        if (args.length === 0) throw new UsageError("usage: rolodex show <name|profile-url>");
+        db = openDb(dbPath);
+        const res = show(db, args.join(" "));
+        out(res, () => {
+          if (Array.isArray(res)) {
+            if (res.length === 0) return "No match.\n";
+            return `${res.length} matches; narrow the search or use a profile URL:\n${printTable(
+              res as unknown as Record<string, unknown>[],
+              [
+                { key: "name", header: "Name" },
+                { key: "company", header: "Company" },
+                { key: "profileUrl", header: "Profile" },
+              ],
+            )}`;
+          }
+          const lines = [
+            res.name,
+            `  profile:      ${res.profileUrl ?? "-"}`,
+            `  email:        ${res.email ?? "-"}`,
+            `  connected:    ${res.isConnection ? (res.connectedOn ?? "yes") : "no"}`,
+            `  current:      ${res.current ? [res.current.title, res.current.company].filter(Boolean).join(" at ") : "-"}`,
+            `  interactions: ${res.interactions.total}${
+              res.interactions.total
+                ? ` (${Object.entries(res.interactions.byKind)
+                    .map(([k, n]) => `${k} ${n}`)
+                    .join(", ")}; ${res.interactions.first} to ${res.interactions.last})`
+                : ""
+            }`,
+          ];
+          let text = `${lines.join("\n")}\n`;
+          if (res.history.length > 0) {
+            text += `\nJob history (newest first):\n${printTable(
+              res.history as unknown as Record<string, unknown>[],
+              [
+                { key: "observedOn", header: "Seen" },
+                { key: "company", header: "Company" },
+                { key: "title", header: "Title" },
+              ],
+            )}`;
+          }
+          return text;
+        });
+        return 0;
+      }
+      case "stats": {
+        if (args.length > 0) throw new UsageError("stats takes no arguments");
+        db = openDb(dbPath);
+        const s = stats(db);
+        out(s, () => {
+          let text =
+            `contacts:             ${s.contacts}\n` +
+            `connections:          ${s.connections}\n` +
+            `with current company: ${s.withCurrentCompany}\n` +
+            `own profile known:    ${s.selfUrlSet ? "yes" : "no"}\n`;
+          if (s.imports.length > 0) {
+            text += `\nImports (newest first):\n${printTable(
+              s.imports.map((i) => ({
+                ...i,
+                contacts: i.counts.contacts,
+                interactions: i.counts.interactions,
+              })),
+              [
+                { key: "exportDate", header: "Export date" },
+                { key: "kind", header: "Kind" },
+                { key: "contacts", header: "Contacts" },
+                { key: "interactions", header: "Interactions" },
+                { key: "importedAt", header: "Imported at" },
+              ],
+            )}`;
+          }
+          return text;
+        });
+        return 0;
+      }
+      default:
+        throw new UsageError(`unknown command: ${command}`);
+    }
+  } catch (e) {
+    if (e instanceof UsageError) {
+      io.stderr(`rolodex: ${e.message}\n`);
+      return 2;
+    }
+    if (e instanceof RolodexError) {
+      io.stderr(`rolodex: ${e.message}\n`);
+      return 1;
+    }
+    io.stderr("rolodex: unexpected error (set ROLODEX_DEBUG=1 for details)\n");
+    if (io.env.ROLODEX_DEBUG === "1" && e instanceof Error && e.stack) io.stderr(`${e.stack}\n`);
+    return 1;
+  } finally {
+    db?.close();
+  }
+}
+
+if (import.meta.main) process.exit(await main(process.argv.slice(2)));

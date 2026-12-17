@@ -1,0 +1,9 @@
+"CONVERSATION ID","CONVERSATION TITLE","FROM","SENDER PROFILE URL","TO","RECIPIENT PROFILE URLS","DATE","SUBJECT","CONTENT","FOLDER","ATTACHMENTS"
+"conv-1","Catch up","Ada Example","https://www.linkedin.com/in/test-ada","Test Self","https://www.linkedin.com/in/test-self","2026-12-10 10:00:00 UTC","Hello","Hi there,
+this is a multi-line body with a ""quote"", a comma and ROLODEX-SENTINEL-BODY inside.
+Bye","INBOX",""
+"conv-1","Catch up","Test Self","https://www.linkedin.com/in/test-self","Ada Example","https://www.linkedin.com/in/test-ada","2026-12-11 09:00:00 UTC","","Thanks!","INBOX",""
+"conv-2","Team","Test Self","https://www.linkedin.com/in/test-self","Ben Sample, Dan Placeholder","https://www.linkedin.com/in/test-ben,https://www.linkedin.com/in/test-dan","2025-01-15 12:00:00 UTC","","Group hello","ARCHIVE",""
+"conv-3","","Ivy Visitor","https://www.linkedin.com/in/test-ivy","Test Self","https://www.linkedin.com/in/test-self","2024-06-01 08:00:00 UTC","","Hi","INBOX",""
+"conv-4","","Hal Stub","https://www.linkedin.com/in/test-hal","Test Self","https://www.linkedin.com/in/test-self","2023-05-01 17:30:00 UTC","","Old note","ARCHIVE",""
+"conv-5","","Spam Sender","https://www.linkedin.com/in/test-spammer","Test Self","https://www.linkedin.com/in/test-self","2026-11-01 12:00:00 UTC","Offer","Buy now","SPAM",""

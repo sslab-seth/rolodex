@@ -11,7 +11,7 @@ Rolodex is an open-source, local-first tool for job seekers. It imports your Lin
 
 Optional network features, built on the [AT Protocol](https://atproto.com/) and its new [Spaces](https://atproto.com/blog/the-spaces-public-beta-is-now-live) feature, let you tell a trusted circle you're looking without your employer or the public seeing, and ask a mutual contact for an introduction they can approve, decline or forward.
 
-> **Status:** pre-alpha. The design is settled; code starts with v0.1. See the [roadmap](docs/ROADMAP.md).
+> **Status:** pre-alpha. The offline core (import and queries from the command line) is the v0.1 work in progress. See the [roadmap](docs/ROADMAP.md).
 
 ## Why
 
@@ -33,15 +33,45 @@ LinkedIn began as a promise that your network was yours. Today it's the platform
 | Command line | Import, queries and scripting, with JSON output |
 | MCP server | Ask your network questions from Claude or another AI assistant (read-only by default) |
 
-## Development
+## Getting started
 
 Rolodex is TypeScript on [Bun](https://bun.sh/). Tool versions are pinned in `.config/mise.toml`.
 
 ```sh
 mise install     # installs the pinned Bun
+bun install
+bun link         # puts `rolodex` on your PATH (or run `bun src/cli/main.ts`)
 ```
 
-Build and test commands arrive with v0.1. Tests use synthetic data only. See [CONTRIBUTING.md](CONTRIBUTING.md).
+### Get your LinkedIn export
+
+On LinkedIn, open **Settings & Privacy > Data privacy > Get a copy of your data** ([direct link](https://www.linkedin.com/mypreferences/d/download-my-data)) and request the larger archive. LinkedIn emails a zip named like `Complete_LinkedInDataExport_12-15-2026.zip`, usually within a day. Rolodex reads only connections, message metadata (who and when, never the text), invitations and endorsements. It never opens `Profile.csv` or any other file in the archive.
+
+### Use it
+
+```sh
+rolodex import ~/Downloads/Complete_LinkedInDataExport_12-15-2026.zip   # zip or unpacked folder
+rolodex who-at Acme                  # current and former employees, fuzzy company match
+rolodex who-at Acme --current-only
+rolodex lost-touch --days 180        # people you once talked to, ranked by time since
+rolodex where --limit 25             # where your connections work now
+rolodex show "Ada"                   # one contact: job history and interaction counts
+rolodex stats                        # totals and import history
+rolodex where --json                 # every command takes --json
+```
+
+The export date comes from the file name; pass `--export-date YYYY-MM-DD` if you renamed the file. Importing the same export twice changes nothing, and a later export without company or position (LinkedIn's format from December 20, 2026) never erases what an earlier one recorded.
+
+The database is one SQLite file that only you can read (mode 0600): `$ROLODEX_DB` if set, else `$XDG_DATA_HOME/rolodex/rolodex.db`, else `~/.local/share/rolodex/rolodex.db`. Use `--db <path>` to pick another file for one command. Rolodex makes no network calls.
+
+## Development
+
+```sh
+bun run check          # typecheck, lint and tests
+bun test --coverage
+```
+
+Tests use synthetic data only. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Docs
 
