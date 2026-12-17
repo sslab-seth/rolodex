@@ -1,0 +1,52 @@
+# --- Private: never commit -------------------------------------------------
+# Working docs and collaboration space (kept locally, not in git)
+/rolodex-vault/
+# LinkedIn exports and other real personal data
+/reference/
+/references/
+# Secrets: the root mise.toml holds tokens. Only .config/mise.toml (tool pins) is committed.
+/mise.toml
+.env
+.env.*
+!.env.example
+*.pem
+# Local agent and MCP config (internal endpoints, local settings)
+.claude/
+# Dev container is local to this machine
+.devcontainer/
+.mcp.json
+CLAUDE.local.md
+
+# --- Personal data guards (real data must never enter the repo) -----------
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*.zip
+*.csv
+# Synthetic test fixtures are the only exception
+!/tests/fixtures/**/*.csv
+!/tests/fixtures/**/*.zip
+
+# --- Bun / Node / TypeScript -----------------------------------------------
+node_modules/
+dist/
+build/
+out/
+coverage/
+*.tsbuildinfo
+.bun/
+*.log
+npm-debug.log*
+
+# --- Editors and OS --------------------------------------------------------
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+._*
+Thumbs.db

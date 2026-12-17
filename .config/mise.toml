@@ -1,0 +1,4 @@
+# Committed, secret-free tool pins for rolodex.
+# Secrets and personal tools belong in the root mise.toml, which is gitignored.
+[tools]
+bun = "1.4.5"

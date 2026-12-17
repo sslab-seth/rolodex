@@ -1,0 +1,18 @@
+#!/bin/bash
+# devcontainer postCreateCommand: trust this workspace's mise configs and install tools.
+# Works on a fresh clone without the private ./mise.toml (only .config/mise.toml is committed).
+set -euo pipefail
+
+MISE=/usr/local/bin/mise
+command -v "$MISE" >/dev/null 2>&1 || MISE=mise
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT"
+
+for cfg in mise.toml .config/mise.toml; do
+  if [ -f "$cfg" ]; then
+    "$MISE" trust -q "$ROOT/$cfg"
+  fi
+done
+
+"$MISE" install
