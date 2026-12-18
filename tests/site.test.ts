@@ -257,6 +257,23 @@ describe("site", () => {
     expect(hrefs).toContain(DOWNLOAD_URL);
   });
 
+  test("copy says the change has happened", () => {
+    for (const p of pages) {
+      for (const stale of [
+        "Download by",
+        "before the deadline",
+        "Save your LinkedIn network before",
+      ]) {
+        expect(p.html, `${p.file}: ${stale}`).not.toContain(stale);
+      }
+    }
+    const p = page("index.html");
+    expect(p.html).toContain(
+      "<h1>LinkedIn's export just got thinner. If you saved yours, keep it.</h1>",
+    );
+    expect(p.text).toContain("Since December 20, 2026");
+  });
+
   test("wrangler config serves only site/ with previews", () => {
     const cfg = Bun.JSONC.parse(readFileSync(join(ROOT, "wrangler.jsonc"), "utf8")) as {
       name: string;

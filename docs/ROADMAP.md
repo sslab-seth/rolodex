@@ -2,7 +2,7 @@
 
 Four releases reach v1. Target months are estimates. Each release stands on its own: v0.1 and v0.2 make a complete offline product even if the Spaces beta slips.
 
-**Now:** [rolodex.sethwatson.ai](https://rolodex.sethwatson.ai), a page explaining how to save your LinkedIn export before LinkedIn removes company, title and email from it on December 20, 2026.
+**Now:** [rolodex.sethwatson.ai](https://rolodex.sethwatson.ai), a page explaining what LinkedIn removed from its export on December 20, 2026 (company, title and email), why an earlier export is worth keeping, and how to download what's left.
 
 | Release | Target | Ships | Done when |
 | --- | --- | --- | --- |

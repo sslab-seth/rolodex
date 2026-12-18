@@ -14,3 +14,7 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 - Website at rolodex.sethwatson.ai: a page on saving your LinkedIn export before the December 20, 2026 change, and a privacy notice. Static files only: no scripts, cookies or third-party requests.
 - Deploy config for the website (`wrangler.jsonc`, Cloudflare Workers static assets with branch previews) and `docs/DEPLOY.md`.
 - Core runs in the browser: SQLite WASM in OPFS, export opened from a File.
+
+### Changed
+
+- Website copy for after LinkedIn's December 20, 2026 change: "LinkedIn's export just got thinner. If you saved yours, keep it." Past tense throughout, and a note to keep an earlier export alongside a new one.
