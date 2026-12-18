@@ -55,9 +55,7 @@ test("portable entry points reach no Bun or Node APIs", () => {
   ]) {
     expect(names).toContain(f);
   }
-  for (const f of ["core/bun.ts", "core/bun/sqlite.ts", "core/bun/fs.ts", "core/bun/paths.ts"]) {
-    expect(names).not.toContain(f);
-  }
+  expect(names.filter((n) => /^(?:core\/(?:bun|node)\b|mcp\/|cli\/)/.test(n))).toEqual([]);
   const offences: string[] = [];
   for (const [file, text] of files) {
     for (const bad of [/from\s*["']bun:/, /from\s*["']node:/, /import\s*["'](?:bun|node):/]) {

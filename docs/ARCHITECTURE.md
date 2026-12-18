@@ -7,7 +7,7 @@ flowchart TB
   subgraph machine[Your machine]
     web[Web app<br/>browser, served as static files]
     cli[Command line<br/>scripts, JSON]
-    mcp[MCP server<br/>stdio, read-only]
+    mcp[MCP server<br/>stdio, read-only by default]
     core[rolodex core<br/>importer, queries, target matching, intro logic]
     db[(SQLite file, 0600<br/>contacts, history, notes)]
     adapter[Spaces adapter<br/>OAuth, sync, app encryption]
@@ -30,13 +30,13 @@ flowchart TB
 | Component | Responsibility |
 | --- | --- |
 | Importer | Reads a LinkedIn export (zip or folder). The profile URL is the join key across imports. Employment is stored as dated history, so a thinner export never erases an earlier role. Re-importing the same export is a no-op. |
-| Store | One SQLite database per user behind one storage adapter: `bun:sqlite` on a file created with permissions 0600 (CLI, MCP server), or SQLite WASM in OPFS (`opfs-sahpool`) in the browser. Interaction metadata only, never message bodies. |
+| Store | One SQLite database per user behind one storage adapter: `bun:sqlite` (CLI) or `node:sqlite` (Claude Desktop extension) on the same file, created with permissions 0600, or SQLite WASM in OPFS (`opfs-sahpool`) in the browser. Interaction metadata only, never message bodies. |
 | Queries | Who do I know at X, who have I lost touch with, where do my connections work, target-list matching, notes and relationship strength. |
 | Intro logic | Builds and tracks intro requests and responses; expires them after 30 days. |
 | Spaces adapter | AT Protocol OAuth sign-in, Space creation and membership, pull-based sync, optional app-level encryption. Isolated so changes to the Spaces beta touch one module. |
 | Web app | Runs in the browser. The core runs client-side, with SQLite WASM stored in OPFS (the browser's private file storage), so the export is never uploaded. Served as static files by a Cloudflare Worker at rolodex.sethwatson.ai; the same build is the public demo with synthetic data. Plain TypeScript and DOM calls, no UI framework. |
 | CLI | Import, queries and scripting, with JSON output. |
-| MCP server | stdio, read-only tools by default; write tools (such as drafting an intro) behind an explicit flag. |
+| MCP server | stdio. Six read-only tools; four change tools behind an explicit setting. Run by `rolodex mcp`, and packaged as a `.mcpb` extension for Claude Desktop. |
 
 ## Stack
 
@@ -44,9 +44,9 @@ flowchart TB
 | --- | --- |
 | Runtime | Bun |
 | Language | TypeScript, strict mode |
-| Storage | `bun:sqlite` on Bun; SQLite WASM in OPFS (`opfs-sahpool`) in the browser, behind one storage adapter |
+| Storage | `bun:sqlite` on Bun; `node:sqlite` on Node (22.13 or later); SQLite WASM in OPFS (`opfs-sahpool`) in the browser, behind one storage adapter |
 | AT Protocol | `@atproto` packages, OAuth client, Spaces SDK |
-| MCP | Official MCP TypeScript SDK |
+| MCP | Official MCP TypeScript SDK v2 over stdio, Zod 4 for tool inputs |
 | Tests | `bun test`, synthetic fixtures only |
 | Hosting (website) | Cloudflare Workers static assets (`wrangler.jsonc`, `site/`); see [DEPLOY.md](DEPLOY.md) |
 
@@ -54,11 +54,11 @@ flowchart TB
 
 | Module | Responsibility |
 | --- | --- |
-| `src/core/archive.ts` | Opens an export in memory: zip bytes, a `File`, or a dropped folder's file list (the folder on disk is in `bun/fs.ts`). Zips may have any name, including `.zip.zip`. Reads only five allowlisted files; caps entries at 50 MiB and the total at 200 MiB. Works out the export date and a content hash. |
+| `src/core/archive.ts` | Opens an export in memory: zip bytes, a `File`, or a dropped folder's file list (the folder on disk is in `node/fs.ts`). Zips may have any name, including `.zip.zip`. Reads only five allowlisted files; caps entries at 50 MiB and the total at 200 MiB. Works out the export date and a content hash. |
 | `src/core/csv.ts` | RFC 4180 parser; finds the header row after LinkedIn's preamble. Errors give file and line, never cell values. |
 | `src/core/normalize.ts` | Profile URL, company name and the three LinkedIn date formats. |
 | `src/core/sql.ts` | The storage adapter interface (`SqlDatabase`: `exec`, `get`, `all`, `run`, `transaction`, `close`). SQL names params `$name`; callers pass bare keys. |
-| `src/core/schema.ts` | Migrations by `PRAGMA user_version`, shared by both drivers. |
+| `src/core/schema.ts` | Migrations by `PRAGMA user_version`, shared by every driver. |
 | `src/core/hash.ts` | Synchronous SHA-256 (`@noble/hashes`), identical to `node:crypto` output. |
 | `src/core/wasm.ts` | The adapter over an open SQLite WASM database (imports driver types only). |
 | `src/core/import.ts` | Maps export rows to contacts, employment observations and interactions in one transaction. Drops free-text columns at parse time. |
@@ -66,11 +66,13 @@ flowchart TB
 | `src/core/notes.ts` | A note and a strength (1-5) per contact, and the estimated strength (1-4) shown until the user sets one. |
 | `src/core/targets.ts` | Target companies: whole-word matching (no typo matching, unlike `whoAt`) and ranked paths into each. |
 | `src/core/backup.ts` | Notes, strengths and targets as versioned JSON, keyed by `profile_key`. Checks every field of a file before merging it in one transaction. |
-| `src/core/index.ts` | Portable API: no Bun or Node APIs (`tests/portable.test.ts` checks). Interfaces import from `bun.ts` (CLI, MCP server) or `browser.ts` (web app). |
-| `src/core/bun.ts`, `src/core/bun/` | Bun entry point: the portable API plus `openDb` (file 0600, folder 0700, WAL), `openExport(path)` and `defaultDbPath`. |
+| `src/core/index.ts` | Portable API: no Bun or Node APIs (`tests/portable.test.ts` checks). Interfaces add the runtime pieces from `bun.ts` (CLI), `node.ts` (Claude Desktop extension) or `browser.ts` (web app). |
+| `src/core/bun.ts`, `src/core/bun/` | Bun entry point: the portable API, the `bun:sqlite` driver and the shared file code below. |
+| `src/core/node.ts`, `src/core/node/` | Node entry point with the `node:sqlite` driver (`sqlite.ts`), and the file code Bun shares: `openDbFile` (file 0600, folder 0700, WAL), `openExport(path)`, notes files and `defaultDbPath`. Nothing the CLI or web app loads may import `node/sqlite.ts`. |
 | `src/core/browser.ts` | Browser entry point: the portable API plus `openBrowserDb()` (OPFS from a dedicated Worker, in-memory fallback). |
 | `src/sample/generate.ts` | Seeded generator for synthetic exports: the app's sample data, and test fixtures. |
 | `src/web/` | The web app. `main.ts` (routes and state), `views.ts` (rendering, text nodes only), `files.ts` (drops and picks) and `client.ts` run on the page. `worker.ts` and `handler.ts` run the core in a dedicated Worker. `protocol.ts` types the messages between them. |
+| `src/mcp/` | The MCP server. `server.ts` (tools over an open database), `setup.ts` (settings, import and restore at startup), `stdio.ts` (serves until stdin closes) and `main.ts` (the extension's entry point on Node). `scripts/build-mcpb.ts` bundles it with `mcpb/manifest.json`. |
 | `src/cli/` | The `rolodex` command: argument parsing, text tables and JSON. |
 
 ## Web app
@@ -82,11 +84,22 @@ flowchart TB
 - **Storage can be locked.** One tab at a time can open it. The app retries briefly (a reloaded page holds the lock for a moment), then asks: try again, or continue without saving. A failed open must never delete the pool, so `openBrowserDb` sets `preserveOnInitFailure`.
 - **Nothing leaves the page.** The Content Security Policy for `/app/*` allows connections to this site only, and the app makes no requests beyond its own files.
 
+## MCP server
+
+- **Answers are allowlists.** Each is built field by field, so a field added to the core later can't reach the AI provider by itself. Email addresses become `hasEmail`, and only `show_contact` returns a note.
+- **Read-only twice.** Without the setting, the change tools aren't registered and the connection runs with `PRAGMA query_only = ON`, so a bug in a tool can't write either.
+- **Every list is capped** and says how many there are in total. Without caps, one large company gave a 118 kB answer.
+- **Errors are caught before the SDK sees them.** It sends the text of any thrown error to the client. Only `RolodexError` text gets through; other errors are generic, with details on stderr when `ROLODEX_DEBUG=1`.
+- **It never exits over a bad file.** A server that stops only shows as "disconnected". Setup problems are kept and returned with each answer, without file paths.
+- **A notes file is restored once** (its hash is kept in `meta` as `mcp_notes_sha`), or every start would bring back targets the user has removed. If it names people no export has yet, it is tried again after the next import.
+- **Two copies can start at once.** Both file drivers take the write lock when a transaction begins, migrations read the version again once they hold it, and the switch to WAL is retried, because SQLite's busy timeout doesn't cover it.
+- **One bundled file.** `node:sqlite` is loaded when the database opens, not imported, so a Node without it can still say "update Claude Desktop".
+
 ## Schema (v2)
 
 | Table | Holds |
 | --- | --- |
-| `meta` | Key/value settings, such as `self_url` (your own profile, never stored as a contact). |
+| `meta` | Key/value settings, such as `self_url` (your own profile, never stored as a contact) and `mcp_notes_sha`. |
 | `imports` | One row per export: content hash (unique, so re-imports are no-ops), kind, export date, counts. |
 | `contacts` | One row per person, keyed by normalized profile URL (`noprofile:<hash>` when the export has none). Names and email only change when a new value is non-empty. |
 | `employment_observations` | One row per (contact, company, title, import), dated by the export date. Blank rows record nothing, so thin exports cannot erase history. |
@@ -107,4 +120,4 @@ flowchart TB
 - **Offline by default, network opt-in.** Everything except the trusted circle and intros works with no account.
 - **No rolodex server.** Each client syncs the Spaces it can access directly from PDS hosts. Users sign in with any AT Protocol account.
 - **TypeScript.** The Spaces SDKs exist only for TypeScript and Go.
-- **Browser-first web app.** Job seekers shouldn't have to install a command-line tool. The web app is static files: the import and queries run in the browser, and the data stays in browser storage. There is still no rolodex server. The CLI and MCP server keep using the same core on Bun.
+- **Browser-first web app.** Job seekers shouldn't have to install a command-line tool. The web app is static files: the import and queries run in the browser, and the data stays in browser storage. There is still no rolodex server. The CLI uses the same core on Bun, and the Claude Desktop extension uses it on Node.

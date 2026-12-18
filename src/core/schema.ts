@@ -84,13 +84,15 @@ export const MIGRATIONS: Record<number, string> = {
 
 /** Bring a database up to `SCHEMA_VERSION`. Refuses one made by a newer rolodex. */
 export function migrate(db: SqlDatabase): void {
-  const current = db.get<{ user_version: number }>("PRAGMA user_version")?.user_version ?? 0;
+  const version = () => db.get<{ user_version: number }>("PRAGMA user_version")?.user_version ?? 0;
+  const current = version();
   if (current > SCHEMA_VERSION) {
     throw new RolodexError("database was created by a newer rolodex", "SCHEMA_TOO_NEW");
   }
   if (current === SCHEMA_VERSION) return;
   db.transaction(() => {
-    for (let v = current + 1; v <= SCHEMA_VERSION; v++) {
+    // Read again now that we hold the lock: another process may have just done this.
+    for (let v = version() + 1; v <= SCHEMA_VERSION; v++) {
       db.exec(MIGRATIONS[v] as string);
     }
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);

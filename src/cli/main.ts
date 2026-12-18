@@ -54,6 +54,7 @@ Usage:
   rolodex target list
   rolodex backup <file.json>
   rolodex restore <file.json>
+  rolodex mcp [--allow-changes]
 
 Global options:
   --db <path>   Database file (default: $ROLODEX_DB, $XDG_DATA_HOME/rolodex/rolodex.db
@@ -64,6 +65,10 @@ Global options:
 
 A backup holds your notes, strengths and targets, which no LinkedIn export can
 bring back. Anyone who has the file can read it.
+
+"rolodex mcp" lets an AI assistant ask about your network; its answers go to that
+assistant's provider. It is read-only unless you pass --allow-changes. For Claude Code:
+  claude mcp add rolodex -- rolodex mcp
 
 Rolodex makes no network calls. Request your export at
 https://www.linkedin.com/mypreferences/d/download-my-data
@@ -80,6 +85,7 @@ const OPTIONS = {
   limit: { type: "string" },
   text: { type: "string" },
   clear: { type: "boolean" },
+  "allow-changes": { type: "boolean" },
 } as const;
 
 /** Which command-specific flags each command accepts. */
@@ -95,6 +101,7 @@ const COMMAND_FLAGS: Record<string, string[]> = {
   target: [],
   backup: [],
   restore: [],
+  mcp: ["allow-changes"],
 };
 const GLOBAL_FLAGS = new Set(["db", "json", "help", "version"]);
 
@@ -433,6 +440,23 @@ export async function main(argv: string[], io: Io = defaultIo): Promise<number> 
           }
           return `${lines.join("\n")}\n`;
         });
+        return 0;
+      }
+      case "mcp": {
+        if (args.length > 0) throw new UsageError("mcp takes no arguments");
+        if (json) throw new UsageError("--json does not apply to mcp");
+        // Loaded here so the other commands don't pay for it at startup.
+        const { setUp } = await import("../mcp/setup");
+        const { serve } = await import("../mcp/stdio");
+        const ctx = await setUp(
+          {
+            ROLODEX_DB: dbPath,
+            ROLODEX_ALLOW_CHANGES: values["allow-changes"] ? "true" : undefined,
+          },
+          openDb,
+        );
+        db = ctx.db ?? undefined;
+        await serve(ctx);
         return 0;
       }
       default:

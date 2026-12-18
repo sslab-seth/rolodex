@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
+import { join } from "node:path";
 import { openExport } from "../src/core/bun";
 import { createSha256, sha256Hex } from "../src/core/hash";
 import {
@@ -13,11 +14,27 @@ import {
   where,
   whoAt,
 } from "../src/core/index";
-import { bunDb, cleanup, FIXTURE_DATE, FIXTURE_DIR, wasmDb } from "./helpers";
+import { openDb as openNodeDb } from "../src/core/node";
+import { bunDb, cleanup, FIXTURE_DATE, FIXTURE_DIR, tmpDir, wasmDb } from "./helpers";
 
-afterEach(cleanup);
+afterEach(() => {
+  for (const db of nodeDbs.splice(0)) {
+    try {
+      db.close();
+    } catch {
+      // already closed
+    }
+  }
+  cleanup();
+});
 
 const makeBun = async (): Promise<SqlDatabase> => bunDb().db;
+const nodeDbs: SqlDatabase[] = [];
+const makeNode = async (): Promise<SqlDatabase> => {
+  const db = openNodeDb(join(tmpDir(), "data", "rolodex.db"));
+  nodeDbs.push(db);
+  return db;
+};
 const makeWasm = (): Promise<SqlDatabase> => wasmDb();
 
 const plain = <T>(x: T): T => JSON.parse(JSON.stringify(x));
@@ -25,6 +42,7 @@ const INSERT_META = "INSERT INTO meta (key, value) VALUES ($k, $v)";
 
 describe.each([
   ["bun", makeBun],
+  ["node", makeNode],
   ["wasm", makeWasm],
 ] as const)("%s adapter", (_name, make) => {
   test("get returns null for no row", async () => {
@@ -167,7 +185,7 @@ test("sha256Hex matches node:crypto", () => {
   expect(inc.hex()).toBe(ref.digest("hex"));
 });
 
-test("bun and wasm give identical results for the fixture", async () => {
+test("bun, node and wasm give identical results for the fixture", async () => {
   const now = new Date("2026-12-17T12:00:00Z");
   const dump = async (db: SqlDatabase) => {
     importExport(db, await openExport(FIXTURE_DIR, { exportDate: FIXTURE_DATE }), now);
@@ -184,7 +202,7 @@ test("bun and wasm give identical results for the fixture", async () => {
     });
   };
   const a = await dump(await makeBun());
-  const b = await dump(await makeWasm());
-  expect(b).toBe(a);
+  expect(await dump(await makeNode())).toBe(a);
+  expect(await dump(await makeWasm())).toBe(a);
   expect(a).toContain("Acme");
 });

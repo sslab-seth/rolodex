@@ -5,6 +5,7 @@ import pkg from "../package.json" with { type: "json" };
 import { main } from "../src/cli/main";
 import { writeFolder } from "./fixtures/generate";
 import { cleanup, FIXTURE_DIR, fixtureFiles, tmpDir, withEdit } from "./helpers";
+import { startMcp } from "./mcp-process";
 
 afterEach(cleanup);
 
@@ -231,4 +232,23 @@ describe("cli", () => {
     expect(await main(["stats"], t.io)).toBe(1);
     expect(t.err()).toContain("unexpected error");
   });
+
+  test("mcp serves until stdin closes, read-only unless asked", async () => {
+    const t = makeIo();
+    expect(await main(IMPORT, t.io)).toBe(0);
+    const cli = ["bun", join(import.meta.dir, "..", "src", "cli", "main.ts"), "mcp"];
+    for (const [flags, tools] of [
+      [[], 6],
+      [["--allow-changes"], 10],
+    ] as const) {
+      const p = startMcp([...cli, ...flags, "--db", t.dbPath], {});
+      await p.initialize();
+      expect((await p.request("tools/list")).result?.tools).toHaveLength(tools);
+      expect((await p.call("who_at", { company: "Globex" })).total).toBe(2);
+      expect((await p.end()).exitCode).toBe(0);
+    }
+    expect(await main(["mcp", "--json"], t.io)).toBe(2);
+    expect(await main(["mcp", "extra"], t.io)).toBe(2);
+    expect(await main(["stats", "--allow-changes"], t.io)).toBe(2);
+  }, 20_000);
 });

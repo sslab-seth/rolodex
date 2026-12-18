@@ -31,7 +31,7 @@ LinkedIn began as a promise that your network was yours. Today it's the platform
 | --- | --- |
 | Web app | Runs in your browser at [rolodex.sethwatson.ai/app/](https://rolodex.sethwatson.ai/app/); the export is read on your device, never uploaded. Dashboard, target companies, company views, contact detail and your own notes, with sample data to try. Intro inbox planned |
 | Command line | Import, queries and scripting, with JSON output |
-| MCP server (planned) | Ask your network questions from Claude or another AI assistant (read-only by default) |
+| Claude and other AI assistants | Ask about your network in chat, through a local MCP server. Read-only by default. [Answers go to the AI provider](#use-it-with-claude) |
 
 ## Getting started
 
@@ -72,10 +72,31 @@ Until you set a strength, rolodex shows an estimate from how often and how recen
 
 The database is one SQLite file that only you can read (mode 0600): `$ROLODEX_DB` if set, else `$XDG_DATA_HOME/rolodex/rolodex.db`, else `~/.local/share/rolodex/rolodex.db`. Use `--db <path>` to pick another file for one command. Rolodex makes no network calls.
 
+### Use it with Claude
+
+Ask "who do I know at Acme?", "who have I lost touch with?" or "what's my best way into each of my target companies?" and Claude looks it up in your own rolodex.
+
+**Claude Desktop** (macOS and Windows). The extension isn't published yet, so build it with `bun run mcpb:build`, then:
+
+1. In Claude Desktop, open **Settings > Extensions** and drag `dist/rolodex.mcpb` onto the window. Claude may warn that the file isn't signed.
+2. Under **LinkedIn export**, choose the zip LinkedIn sent you. Keep its original name, which holds the export date. If you already imported it with the command line on the same computer, skip this: both use the same database file (unless you moved it with `ROLODEX_DB` or `XDG_DATA_HOME`).
+3. Optional: under **Notes file**, choose the file from **Download my notes** in the web app. It is loaded once.
+
+Safari unpacks downloaded zips. If you have a folder instead, right-click it and choose **Compress**; the zip keeps the folder's name and its date.
+
+So far the extension has been tested on Linux only, not in Claude Desktop on macOS or Windows.
+
+**Claude Code:** `claude mcp add rolodex -- rolodex mcp`. Other assistants can run `rolodex mcp` as a stdio server.
+
+**Changes are off by default.** Turn on **Let Claude make changes** in the extension's settings, or run `rolodex mcp --allow-changes`, to let Claude add notes, set strengths, and add or remove target companies. Notes added this way are in the database on your computer, not in the web app.
+
+**What is sent.** Rolodex itself makes no network calls, but whatever it answers becomes part of your chat and goes to the AI provider: names, employers, job titles, profile links, contact dates and strengths, plus your note about a person when that person is looked up. Email addresses from your export are never sent. See [docs/PRIVACY.md](docs/PRIVACY.md#using-rolodex-with-an-ai-assistant).
+
 ## Development
 
 ```sh
-bun run check          # typecheck, lint and tests
+bun run check          # typecheck, lint, tests, site and extension checks
+bun run mcpb:build     # builds the Claude Desktop extension, dist/rolodex.mcpb
 bun test --coverage
 ```
 

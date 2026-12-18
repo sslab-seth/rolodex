@@ -1,0 +1,98 @@
+{
+  "manifest_version": "0.3",
+  "name": "rolodex",
+  "display_name": "Rolodex",
+  "version": "0.0.0",
+  "description": "Ask Claude about your own LinkedIn network: who you know at a company, who you've lost touch with, and your best way in. Answers go to Claude.",
+  "long_description": "Rolodex reads your LinkedIn export into a private database on this computer and lets Claude look things up in it. It makes no network calls of its own.\n\n**What Claude sees.** When Claude uses rolodex, the answer goes to Anthropic as part of your chat: names, employers, job titles, profile links, the dates you were in touch, strengths, and your note about a person when Claude looks that person up. Email addresses from your export are never sent, only whether one is on file. Rolodex never stores the text of your LinkedIn messages.\n\n**To start,** choose the zip file LinkedIn sent you. Keep its original name, which holds the export date. If you use the rolodex command line on this computer, the data is already there and you can skip this.\n\n**Read-only by default.** Turn on \"Let Claude make changes\" to let it add notes, strengths and target companies.",
+  "author": {
+    "name": "SSLaboratory",
+    "url": "https://rolodex.sethwatson.ai"
+  },
+  "homepage": "https://rolodex.sethwatson.ai",
+  "license": "MIT",
+  "privacy_policies": ["https://rolodex.sethwatson.ai/privacy"],
+  "keywords": ["linkedin", "network", "contacts", "job search"],
+  "server": {
+    "type": "node",
+    "entry_point": "server/index.js",
+    "mcp_config": {
+      "command": "node",
+      "args": ["${__dirname}/server/index.js"],
+      "env": {
+        "ROLODEX_EXPORT": "${user_config.export_file}",
+        "ROLODEX_NOTES": "${user_config.notes_file}",
+        "ROLODEX_ALLOW_CHANGES": "${user_config.allow_changes}"
+      }
+    }
+  },
+  "tools": [
+    {
+      "name": "who_at",
+      "description": "People you know at a company, now or in the past"
+    },
+    {
+      "name": "lost_touch",
+      "description": "People you haven't been in touch with for a while"
+    },
+    {
+      "name": "where_people_work",
+      "description": "Companies where your connections work now"
+    },
+    {
+      "name": "show_contact",
+      "description": "One person's job history, contact history, and your note about them"
+    },
+    {
+      "name": "list_targets",
+      "description": "Companies you want to work for, and your best way into each"
+    },
+    {
+      "name": "network_stats",
+      "description": "Totals, and when your exports were imported"
+    },
+    {
+      "name": "add_note",
+      "description": "Add a line to your note about a person (only if you allow changes)"
+    },
+    {
+      "name": "set_strength",
+      "description": "Set how well you know a person (only if you allow changes)"
+    },
+    {
+      "name": "add_target",
+      "description": "Add a target company (only if you allow changes)"
+    },
+    {
+      "name": "remove_target",
+      "description": "Remove a target company (only if you allow changes)"
+    }
+  ],
+  "user_config": {
+    "export_file": {
+      "type": "file",
+      "title": "LinkedIn export",
+      "description": "The zip file LinkedIn sent you, with its original name, like Complete_LinkedInDataExport_12-15-2026.zip. Leave empty if you already imported it with the rolodex command line.",
+      "required": false
+    },
+    "notes_file": {
+      "type": "file",
+      "title": "Notes file (optional)",
+      "description": "The file from Download my notes in the rolodex web app. It is loaded once.",
+      "required": false
+    },
+    "allow_changes": {
+      "type": "boolean",
+      "title": "Let Claude make changes",
+      "description": "Let Claude add notes, set strengths, and add or remove target companies. Off means Claude can only read.",
+      "default": false,
+      "required": false
+    }
+  },
+  "compatibility": {
+    "platforms": ["darwin", "win32"],
+    "runtimes": {
+      "node": ">=22.13.0"
+    }
+  }
+}

@@ -19,6 +19,7 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 - Target companies: list where you want to work and see the strongest path into each, in the web app and with `rolodex target`. Matches whole words, with no typo matching.
 - A note and a strength (1 to 5) for each contact, in the web app and with `rolodex note` and `rolodex strength`. Until you set a strength, rolodex shows an estimate.
 - Notes backup: download and restore your notes, strengths and targets as a JSON file, also with `rolodex backup` and `rolodex restore`.
+- Ask Claude about your network: a Claude Desktop extension (`bun run mcpb:build`, not published yet) and `rolodex mcp` for Claude Code and other assistants. Answers go to the AI provider, without email addresses. Read-only unless you allow changes.
 
 ### Changed
 
@@ -30,4 +31,5 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ### Fixed
 
+- Two copies of rolodex can now open a new database at the same time; one of them used to fail.
 - Opening browser storage while another tab holds it can no longer delete the saved data.

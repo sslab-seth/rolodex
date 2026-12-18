@@ -31,6 +31,7 @@ export {
 export {
   type ContactDetail,
   type ContactMatch,
+  countByName,
   type EmploymentEntry,
   type ImportSummary,
   type LostTouchRow,

@@ -49,7 +49,7 @@ export async function openExport(
 
   let files: Map<string, Uint8Array>;
   if (st.isDirectory()) files = readFolder(path);
-  else if (st.isFile()) files = readZip(new Uint8Array(await Bun.file(path).arrayBuffer()));
+  else if (st.isFile()) files = readZip(new Uint8Array(readFileSync(path)));
   else throw new UsageError(`not a file or folder: ${path}`);
 
   return buildSource(files, sourceName, exportDate);

@@ -326,6 +326,20 @@ type ContactRow = {
   is_connection: number;
 };
 
+const SQL_NAME_MATCH =
+  "lower(trim(coalesce(first_name, '') || ' ' || coalesce(last_name, ''))) LIKE $p ESCAPE '\\'";
+const namePattern = (q: string) =>
+  `%${q
+    .trim()
+    .toLowerCase()
+    .replace(/[\\%_]/g, (m) => `\\${m}`)}%`;
+
+/** How many contacts have this text in their name. `show` lists at most 20 of them. */
+export function countByName(db: SqlDatabase, query: string): number {
+  const sql = `SELECT COUNT(*) AS n FROM contacts WHERE ${SQL_NAME_MATCH}`;
+  return (db.get<{ n: number }>(sql, { p: namePattern(query) }) as { n: number }).n;
+}
+
 /** Look up a contact by profile URL or name substring. One match gives detail; several give a list. */
 export function show(
   db: SqlDatabase,
@@ -339,12 +353,11 @@ export function show(
   if (url) {
     found = db.all<ContactRow>("SELECT * FROM contacts WHERE profile_key = $k", { k: url });
   } else {
-    const pattern = `%${q.toLowerCase().replace(/[\\%_]/g, (m) => `\\${m}`)}%`;
     found = db.all<ContactRow>(
       `SELECT * FROM contacts
-         WHERE lower(trim(coalesce(first_name, '') || ' ' || coalesce(last_name, ''))) LIKE $p ESCAPE '\\'
+         WHERE ${SQL_NAME_MATCH}
          ORDER BY last_name, first_name LIMIT 21`,
-      { p: pattern },
+      { p: namePattern(q) },
     );
   }
 

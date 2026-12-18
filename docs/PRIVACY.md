@@ -7,13 +7,13 @@ Rolodex keeps each piece of data at the most private tier that still lets it wor
 | Public (later releases) | Your AT Protocol public repo | Profile, work history, job posts | Anyone |
 | Trusted circle | A personal Space; rolodex is the only allowed app | Whether you're looking, role types, locations, target companies | Members you choose, your PDS host and rolodex. Not your employer, not the public. |
 | Intro thread | One small Space per request | The intro request and the connector's response; the ask text can be encrypted by the app | The seeker and the connector, plus their PDS hosts unless the ask is encrypted |
-| Private | A SQLite file on your machine (0600), or the browser's private storage for this site | Every contact, relationship strength, notes, target companies, dated job history, interaction metadata | Only you. It never leaves your machine. |
+| Private | A SQLite file on your machine (0600), or the browser's private storage for this site | Every contact, relationship strength, notes, target companies, dated job history, interaction metadata | Only you. It stays on your machine, unless you connect an AI assistant: then the answers it asks for go to its provider ([details](#using-rolodex-with-an-ai-assistant)). |
 
 ## What rolodex never does
 
 - Store the text of your messages. Imports keep who and when, not what was said.
 - Scrape LinkedIn or any other site.
-- Send data anywhere unless you turn on a network feature and sign in.
+- Send data anywhere unless you turn on a network feature and sign in, or connect an AI assistant yourself.
 - Run a server that holds your data.
 
 ## The web app
@@ -30,6 +30,17 @@ Rolodex keeps each piece of data at the most private tier that still lets it wor
 - Deleting your data deletes your notes for good, unless you kept a notes file.
 - Restoring treats the file as untrusted: its size and every field are checked, and a damaged file changes nothing.
 - Company names and searches are part of the page address after the `#`, so they appear in your local browser history. Browsers don't send that part to the server.
+
+## Using rolodex with an AI assistant
+
+The Claude Desktop extension and `rolodex mcp` let an assistant look things up in your database. Nothing is connected until you set it up. Rolodex runs on your machine and makes no network calls, but **each answer becomes part of your chat, so it goes to the AI provider** (Anthropic, for Claude). The provider's own terms and privacy settings apply to it.
+
+- **Sent when the assistant asks:** names, employers, job titles, profile links, job history, the dates and number of times you were in touch, strengths, target companies and import dates. Most answers are lists of people, each with a limit.
+- **Sent only when that one person is looked up:** your note about them, exactly as you wrote it.
+- **Never sent:** the email addresses in your export (only whether one is on file), the names and locations of your files, and the text of your messages, which rolodex doesn't have.
+- **Read-only by default.** The database itself refuses changes until you allow them. Even then, the assistant can only add to a note, set a strength, or add and remove target companies. It can't delete people or notes.
+- **Text from other people reaches the assistant.** Someone could write instructions into their own job title. Rolodex tells the assistant to treat all of it as data, and has no tool that sends or uploads anything. Other connectors turned on in the same chat may have one, and rolodex can't control those.
+- The extension uses the same database file as the command line, `~/.local/share/rolodex/rolodex.db` unless you moved it. Removing the extension doesn't delete that file; delete it yourself if you want the data gone.
 
 ## What to know about Spaces
 
