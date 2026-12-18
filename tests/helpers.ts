@@ -1,14 +1,20 @@
-import type { Database } from "bun:sqlite";
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { openDb } from "../src/core/index";
+import sqlite3InitModule from "@sqlite.org/sqlite-wasm";
+import { openDb } from "../src/core/bun";
+import { migrate, type SqlDatabase, WasmSqlDatabase } from "../src/core/index";
 
 export const FIXTURE_DIR = join(import.meta.dir, "fixtures", "basic");
 export const FIXTURE_DATE = "2026-12-15";
 
+/** Which storage adapter `freshDb` uses: `bun` (default) or `wasm` (`ROLODEX_TEST_ADAPTER=wasm`). */
+export const ADAPTER: "bun" | "wasm" = process.env.ROLODEX_TEST_ADAPTER === "wasm" ? "wasm" : "bun";
+
+const sqlite3 = ADAPTER === "wasm" ? await sqlite3InitModule() : null;
+
 const dirs: string[] = [];
-const dbs: Database[] = [];
+const dbs: SqlDatabase[] = [];
 
 /** A new temp folder, removed by `cleanup()` (register with `afterEach(cleanup)`). */
 export function tmpDir(): string {
@@ -17,8 +23,31 @@ export function tmpDir(): string {
   return d;
 }
 
-/** A fresh database in a temp folder, closed by `cleanup()`. */
-export function freshDb(): { db: Database; path: string } {
+/** In-memory SQLite WASM database, migrated. Closed by `cleanup()`. */
+export async function wasmDb(): Promise<SqlDatabase> {
+  const s = sqlite3 ?? (await sqlite3InitModule());
+  const db = new WasmSqlDatabase(new s.oo1.DB(":memory:", "c"));
+  migrate(db);
+  dbs.push(db);
+  return db;
+}
+
+/**
+ * A fresh, migrated database, closed by `cleanup()`: bun:sqlite in a temp
+ * folder, or SQLite WASM in memory (`path` null) when `ADAPTER` is `wasm`.
+ */
+export function freshDb(): { db: SqlDatabase; path: string | null } {
+  if (sqlite3) {
+    const db = new WasmSqlDatabase(new sqlite3.oo1.DB(":memory:", "c"));
+    migrate(db);
+    dbs.push(db);
+    return { db, path: null };
+  }
+  return bunDb();
+}
+
+/** A fresh bun:sqlite database on a temp file, whatever `ADAPTER` is. */
+export function bunDb(): { db: ReturnType<typeof openDb>; path: string } {
   const path = join(tmpDir(), "data", "rolodex.db");
   const db = openDb(path);
   dbs.push(db);
@@ -59,5 +88,5 @@ export function withEdit(
   return out;
 }
 
-export const count = (db: Database, sql: string): number =>
-  (db.query(sql).get() as { n: number }).n;
+export const count = (db: SqlDatabase, sql: string): number =>
+  (db.get<{ n: number }>(sql) as { n: number }).n;

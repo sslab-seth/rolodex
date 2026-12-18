@@ -1,10 +1,11 @@
-import type { Database } from "bun:sqlite";
 import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { ImportError, importExport, openExport } from "../src/core/index";
+import { openExport } from "../src/core/bun";
+import { ImportError, importExport, type SqlDatabase } from "../src/core/index";
 import { generateExport, writeFolder } from "./fixtures/generate";
 import {
+  ADAPTER,
   cleanup,
   count,
   FIXTURE_DATE,
@@ -17,18 +18,16 @@ import {
 
 afterEach(cleanup);
 
-async function importFolder(db: Database, files: Map<string, string>, name: string) {
+async function importFolder(db: SqlDatabase, files: Map<string, string>, name: string) {
   const dir = writeFolder(join(tmpDir(), name), files);
   return importExport(db, await openExport(dir));
 }
 
-const current = (db: Database) =>
-  db
-    .query(
-      `SELECT c.profile_key AS k, e.company AS company FROM contacts c
+const current = (db: SqlDatabase) =>
+  db.all(
+    `SELECT c.profile_key AS k, e.company AS company FROM contacts c
        LEFT JOIN current_employment e ON e.contact_id = c.id ORDER BY c.profile_key`,
-    )
-    .all();
+  );
 
 describe("importExport", () => {
   test("imports basic fixture counts", async () => {
@@ -45,16 +44,16 @@ describe("importExport", () => {
     });
     expect(res.warnings).toEqual([]);
     expect(count(db, "SELECT COUNT(*) AS n FROM contacts WHERE is_connection = 1")).toBe(8);
-    const imp = db.query("SELECT kind, export_date, counts FROM imports").get() as {
+    const imp = db.get("SELECT kind, export_date, counts FROM imports") as {
       kind: string;
       export_date: string;
       counts: string;
     };
     expect(imp.export_date).toBe(FIXTURE_DATE);
     expect(JSON.parse(imp.counts).interactions).toBe(10);
-    const chloe = db
-      .query("SELECT first_name FROM contacts WHERE profile_key = 'linkedin.com/in/test-chloé'")
-      .get();
+    const chloe = db.get(
+      "SELECT first_name FROM contacts WHERE profile_key = 'linkedin.com/in/test-chloé'",
+    );
     expect(chloe).toEqual({ first_name: "Chloé" });
   });
 
@@ -62,15 +61,13 @@ describe("importExport", () => {
     const { db } = freshDb();
     const src = await openExport(FIXTURE_DIR, { exportDate: FIXTURE_DATE });
     importExport(db, src);
-    const before = (db.query("PRAGMA data_version").get() as { data_version: number }).data_version;
-    const changesBefore = db.query("SELECT total_changes() AS n").get();
+    const before = (db.get("PRAGMA data_version") as { data_version: number }).data_version;
+    const changesBefore = db.get("SELECT total_changes() AS n");
     const again = importExport(db, await openExport(FIXTURE_DIR, { exportDate: FIXTURE_DATE }));
     expect(again.status).toBe("duplicate");
     expect(again.importId).toBeUndefined();
-    expect(db.query("SELECT total_changes() AS n").get()).toEqual(changesBefore);
-    expect((db.query("PRAGMA data_version").get() as { data_version: number }).data_version).toBe(
-      before,
-    );
+    expect(db.get("SELECT total_changes() AS n")).toEqual(changesBefore);
+    expect((db.get("PRAGMA data_version") as { data_version: number }).data_version).toBe(before);
     expect(count(db, "SELECT COUNT(*) AS n FROM imports")).toBe(1);
   });
 
@@ -104,12 +101,9 @@ describe("importExport", () => {
     );
     const res = await importFolder(db, older, "Complete_01-15-2025");
     expect(res.counts.observations).toBe(7);
-    const ada = db
-      .query(
-        `SELECT e.company FROM current_employment e JOIN contacts c ON c.id = e.contact_id
-         WHERE c.profile_key = 'linkedin.com/in/test-ada'`,
-      )
-      .get();
+    const ada =
+      db.get(`SELECT e.company FROM current_employment e JOIN contacts c ON c.id = e.contact_id
+         WHERE c.profile_key = 'linkedin.com/in/test-ada'`);
     expect(ada).toEqual({ company: "Acme, Inc." });
     expect(
       count(db, "SELECT COUNT(*) AS n FROM employment_observations WHERE company = 'Oldco'"),
@@ -122,14 +116,14 @@ describe("importExport", () => {
     const blank = withEdit(fixtureFiles(), "Connections.csv", "ada@example.com", "");
     await importFolder(db, blank, "Complete_12-21-2026");
     expect(
-      db.query("SELECT email FROM contacts WHERE profile_key = 'linkedin.com/in/test-ada'").get(),
+      db.get("SELECT email FROM contacts WHERE profile_key = 'linkedin.com/in/test-ada'"),
     ).toEqual({ email: "ada@example.com" });
   });
 
   test("self never becomes a contact", async () => {
     const { db } = freshDb();
     importExport(db, await openExport(FIXTURE_DIR, { exportDate: FIXTURE_DATE }));
-    expect(db.query("SELECT value FROM meta WHERE key = 'self_url'").get()).toEqual({
+    expect(db.get("SELECT value FROM meta WHERE key = 'self_url'")).toEqual({
       value: "linkedin.com/in/test-self",
     });
     expect(
@@ -142,7 +136,7 @@ describe("importExport", () => {
     const files = new Map(fixtureFiles());
     files.delete("Invitations.csv");
     await importFolder(db, files, "Complete_12-15-2026");
-    expect(db.query("SELECT value FROM meta WHERE key = 'self_url'").get()).toEqual({
+    expect(db.get("SELECT value FROM meta WHERE key = 'self_url'")).toEqual({
       value: "linkedin.com/in/test-self",
     });
   });
@@ -166,12 +160,9 @@ describe("importExport", () => {
   test("group message creates interaction per recipient", async () => {
     const { db } = freshDb();
     importExport(db, await openExport(FIXTURE_DIR, { exportDate: FIXTURE_DATE }));
-    const rows = db
-      .query(
-        `SELECT c.profile_key AS k, i.direction AS d FROM interactions i JOIN contacts c ON c.id = i.contact_id
-         WHERE i.kind = 'message' AND i.occurred_at = '2025-01-15T12:00:00Z' ORDER BY k`,
-      )
-      .all();
+    const rows =
+      db.all(`SELECT c.profile_key AS k, i.direction AS d FROM interactions i JOIN contacts c ON c.id = i.contact_id
+         WHERE i.kind = 'message' AND i.occurred_at = '2025-01-15T12:00:00Z' ORDER BY k`);
     expect(rows).toEqual([
       { k: "linkedin.com/in/test-ben", d: "out" },
       { k: "linkedin.com/in/test-dan", d: "out" },
@@ -198,9 +189,9 @@ describe("importExport", () => {
   test("no profile url gets noprofile key", async () => {
     const { db } = freshDb();
     importExport(db, await openExport(FIXTURE_DIR, { exportDate: FIXTURE_DATE }));
-    const finn = db
-      .query("SELECT profile_key, profile_url FROM contacts WHERE first_name = 'Finn'")
-      .get() as {
+    const finn = db.get(
+      "SELECT profile_key, profile_url FROM contacts WHERE first_name = 'Finn'",
+    ) as {
       profile_key: string;
       profile_url: string | null;
     };
@@ -232,8 +223,9 @@ describe("importExport", () => {
     expect(count(db, "SELECT COUNT(*) AS n FROM meta WHERE key = 'self_url'")).toBe(0);
   });
 
-  test("message and invitation text never stored", async () => {
+  test.skipIf(ADAPTER === "wasm")("message and invitation text never stored", async () => {
     const { db, path } = freshDb();
+    if (path === null) throw new Error("needs a file database");
     importExport(db, await openExport(FIXTURE_DIR, { exportDate: FIXTURE_DATE }));
     const scan = () => {
       for (const p of [path, `${path}-wal`, `${path}-shm`]) {

@@ -1,5 +1,4 @@
 #!/usr/bin/env bun
-import type { Database } from "bun:sqlite";
 import { parseArgs } from "node:util";
 import pkg from "../../package.json" with { type: "json" };
 import {
@@ -9,12 +8,13 @@ import {
   openDb,
   openExport,
   RolodexError,
+  type SqlDatabase,
   show,
   stats,
   UsageError,
   where,
   whoAt,
-} from "../core/index";
+} from "../core/bun";
 import { printJson, printTable } from "./format";
 
 export interface Io {
@@ -82,7 +82,7 @@ function positiveInt(value: string | undefined, flag: string): number | undefine
 
 /** Run the CLI. Returns the exit code: 0 ok, 1 rolodex error, 2 usage error. */
 export async function main(argv: string[], io: Io = defaultIo): Promise<number> {
-  let db: Database | undefined;
+  let db: SqlDatabase | undefined;
   try {
     let parsed: ReturnType<
       typeof parseArgs<{ options: typeof OPTIONS; allowPositionals: true; strict: true }>

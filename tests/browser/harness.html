@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>rolodex core harness</title>
+  </head>
+  <body>
+    <h1>rolodex core harness</h1>
+    <p>Manual OPFS check. Pick a synthetic export zip; nothing leaves this page.</p>
+    <input id="zip" type="file" accept=".zip" />
+    <pre id="log"></pre>
+    <script type="module">
+      const log = document.getElementById("log");
+      const print = (m) => {
+        log.textContent += `${JSON.stringify(m, null, 2)}\n`;
+      };
+      const worker = new Worker("./harness.js", { type: "module" });
+      worker.onmessage = (e) => print(e.data);
+      worker.onerror = (e) => print({ type: "worker-error", data: e.message });
+      document.getElementById("zip").addEventListener("change", async (e) => {
+        const file = e.target.files[0];
+        if (!file) return;
+        const zip = await file.arrayBuffer();
+        worker.postMessage({ zip, name: file.name }, [zip]);
+      });
+    </script>
+  </body>
+</html>

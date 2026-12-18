@@ -2,9 +2,10 @@ import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { openDb, SCHEMA_VERSION } from "../src/core/db";
+import { openDb } from "../src/core/bun";
 import { RolodexError } from "../src/core/errors";
-import { cleanup, freshDb, tmpDir } from "./helpers";
+import { SCHEMA_VERSION } from "../src/core/schema";
+import { cleanup, bunDb as freshDb, tmpDir } from "./helpers";
 
 afterEach(cleanup);
 
@@ -40,16 +41,12 @@ describe("openDb", () => {
   test("migrates to user_version 1", () => {
     const { db } = freshDb();
     expect(SCHEMA_VERSION).toBe(1);
-    expect((db.query("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(
-      1,
-    );
-    const tables = (
-      db
-        .query("SELECT name FROM sqlite_master WHERE type IN ('table','view') ORDER BY name")
-        .all() as {
-        name: string;
-      }[]
-    ).map((r) => r.name);
+    expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(1);
+    const tables = db
+      .all<{ name: string }>(
+        "SELECT name FROM sqlite_master WHERE type IN ('table','view') ORDER BY name",
+      )
+      .map((r) => r.name);
     expect(tables).toEqual([
       "contacts",
       "current_employment",
@@ -58,9 +55,9 @@ describe("openDb", () => {
       "interactions",
       "meta",
     ]);
-    expect((db.query("PRAGMA journal_mode").get() as { journal_mode: string }).journal_mode).toBe(
-      "wal",
-    );
+    expect(
+      db.raw.query<{ journal_mode: string }, []>("PRAGMA journal_mode").get()?.journal_mode,
+    ).toBe("wal");
   });
 
   test("reopening keeps data and version", () => {
@@ -68,7 +65,7 @@ describe("openDb", () => {
     db.exec("INSERT INTO meta (key, value) VALUES ('k', 'v')");
     db.close();
     const again = openDb(path);
-    expect(again.query("SELECT value FROM meta WHERE key = 'k'").get()).toEqual({ value: "v" });
+    expect(again.get("SELECT value FROM meta WHERE key = 'k'")).toEqual({ value: "v" });
     again.close();
   });
 

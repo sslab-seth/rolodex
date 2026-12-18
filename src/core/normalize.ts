@@ -1,4 +1,6 @@
-import { createHash } from "node:crypto";
+import { sha256Hex } from "./hash";
+
+export { sha256Hex } from "./hash";
 
 // Never use Date.parse on LinkedIn strings: its result depends on locale and timezone.
 
@@ -22,9 +24,9 @@ export function normalizeProfileUrl(raw: string): string | null {
 
 /** Stable key for a contact without a usable profile URL. */
 export function noProfileKey(first: string, last: string, connectedOn: string): string {
-  const h = createHash("sha256")
-    .update(`${first.trim().toLowerCase()}|${last.trim().toLowerCase()}|${connectedOn.trim()}`)
-    .digest("hex");
+  const h = sha256Hex(
+    `${first.trim().toLowerCase()}|${last.trim().toLowerCase()}|${connectedOn.trim()}`,
+  );
   return `noprofile:${h.slice(0, 16)}`;
 }
 
@@ -130,8 +132,4 @@ export function parseIsoDate(s: string): string | null {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s.trim());
   if (!m) return null;
   return validYmd(Number(m[1]), Number(m[2]), Number(m[3]));
-}
-
-export function sha256Hex(data: string | Uint8Array): string {
-  return createHash("sha256").update(data).digest("hex");
 }
