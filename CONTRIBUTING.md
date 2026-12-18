@@ -18,7 +18,9 @@ Everything runs on Bun: package scripts run TypeScript and Biome as `bun --bun t
 
 ## Website
 
-The website (`rolodex.sethwatson.ai`) is the static files in `site/`. Edit them, run `bun run site:dev` and open `http://127.0.0.1:8787`. The Content Security Policy allows no scripts or inline styles, so all CSS goes in `site/styles.css`. `tests/site.test.ts` checks links, headers and colour contrast. Deployment is in [docs/DEPLOY.md](docs/DEPLOY.md).
+The website (`rolodex.sethwatson.ai`) is the static files in `site/`. Edit them, run `bun run site:dev` and open `http://127.0.0.1:8787`. Outside `/app/`, the Content Security Policy allows no scripts or inline styles, so all CSS goes in `site/styles.css`. `tests/site.test.ts` checks links, headers and colour contrast.
+
+The web app is `src/web/` plus `site/app/`. `bun run app:build` bundles it into `site/app/` (ignored by git), and `site:dev` does that for you. Export text is untrusted: render it with text nodes (`el()` in `views.ts`), never `innerHTML`. Open `/app/#/sample/` to work with sample data. Deployment is in [docs/DEPLOY.md](docs/DEPLOY.md).
 
 The import performance test is opt-in: `ROLODEX_PERF=1 bun test tests/perf.test.ts` (5,000 connections and 20,000 messages must import in under 10 seconds).
 

@@ -54,8 +54,15 @@ function fileFor(path: string): string {
   return `${rel.replace(/\/$/, "")}.html`;
 }
 
-function cspDirectives(): Map<string, string[]> {
-  const line = headers.split("\n").find((l) => l.trim().startsWith("Content-Security-Policy:"));
+/** The CSP set by one rule of the headers file (`/*`). */
+function cspDirectives(rule: string): Map<string, string[]> {
+  const lines = headers.split("\n");
+  const start = lines.indexOf(rule);
+  if (start < 0) throw new Error(`no rule ${rule}`);
+  const end = lines.findIndex((l, i) => i > start && !/^\s+\S/.test(l));
+  const line = lines
+    .slice(start + 1, end < 0 ? undefined : end)
+    .find((l) => l.trim().startsWith("Content-Security-Policy:"));
   if (!line) throw new Error("no CSP");
   const value = line.split(":").slice(1).join(":");
   const map = new Map<string, string[]>();
@@ -196,7 +203,7 @@ describe("site", () => {
   });
 
   test("CSP allows no scripts, forms or framing", () => {
-    const d = cspDirectives();
+    const d = cspDirectives("/*");
     expect(d.get("default-src")).toEqual(["'self'"]);
     expect(d.get("script-src")).toEqual(["'none'"]);
     expect(d.get("form-action")).toEqual(["'none'"]);
@@ -282,9 +289,11 @@ describe("site", () => {
       workers_dev: boolean;
       preview_urls: boolean;
       previews?: object;
+      build?: { command: string };
     };
     expect(cfg.name).toBe("rolodex");
     expect(cfg.main).toBeUndefined();
+    expect(cfg.build?.command).toBe("bun run app:build");
     expect(cfg.assets.directory).toBe("./site");
     expect(cfg.assets.not_found_handling).toBe("404-page");
     expect(cfg.assets.html_handling).toBe("auto-trailing-slash");

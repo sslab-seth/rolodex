@@ -34,7 +34,7 @@ flowchart TB
 | Queries | Who do I know at X, who have I lost touch with, where do my connections work, target-list matching, notes and relationship strength. |
 | Intro logic | Builds and tracks intro requests and responses; expires them after 30 days. |
 | Spaces adapter | AT Protocol OAuth sign-in, Space creation and membership, pull-based sync, optional app-level encryption. Isolated so changes to the Spaces beta touch one module. |
-| Web app | Runs in the browser. The core runs client-side, with SQLite WASM stored in OPFS (the browser's private file storage), so the export is never uploaded. Served as static files by a Cloudflare Worker at rolodex.sethwatson.ai; the same build is the public demo with synthetic data. |
+| Web app | Runs in the browser. The core runs client-side, with SQLite WASM stored in OPFS (the browser's private file storage), so the export is never uploaded. Served as static files by a Cloudflare Worker at rolodex.sethwatson.ai; the same build is the public demo with synthetic data. Plain TypeScript and DOM calls, no UI framework. |
 | CLI | Import, queries and scripting, with JSON output. |
 | MCP server | stdio, read-only tools by default; write tools (such as drafting an intro) behind an explicit flag. |
 
@@ -66,7 +66,16 @@ flowchart TB
 | `src/core/index.ts` | Portable API: no Bun or Node APIs (`tests/portable.test.ts` checks). Interfaces import from `bun.ts` (CLI, MCP server) or `browser.ts` (web app). |
 | `src/core/bun.ts`, `src/core/bun/` | Bun entry point: the portable API plus `openDb` (file 0600, folder 0700, WAL), `openExport(path)` and `defaultDbPath`. |
 | `src/core/browser.ts` | Browser entry point: the portable API plus `openBrowserDb()` (OPFS from a dedicated Worker, in-memory fallback). |
+| `src/sample/generate.ts` | Seeded generator for synthetic exports: the app's sample data, and test fixtures. |
+| `src/web/` | The web app. `main.ts` (routes and state), `views.ts` (rendering, text nodes only), `files.ts` (drops and picks) and `client.ts` run on the page. `worker.ts` and `handler.ts` run the core in a dedicated Worker. `protocol.ts` types the messages between them. |
 | `src/cli/` | The `rolodex` command: argument parsing, text tables and JSON. |
+
+## Web app
+
+- **One Worker, one queue.** The page sends typed requests and the Worker answers them in order. Only `RolodexError` messages cross back; anything else becomes `INTERNAL`. The page picks its wording by error code.
+- **Two databases.** `mine` is stored in OPFS. `sample` is a separate in-memory database, filled through the real importer. The address says which one is in use (`#/...` or `#/sample/...`), because contact ids differ between them.
+- **Storage can be locked.** One tab at a time can open it. The app retries briefly (a reloaded page holds the lock for a moment), then asks: try again, or continue without saving. A failed open must never delete the pool, so `openBrowserDb` sets `preserveOnInitFailure`.
+- **Nothing leaves the page.** The Content Security Policy for `/app/*` allows connections to this site only, and the app makes no requests beyond its own files.
 
 ## Schema (v1)
 

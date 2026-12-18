@@ -78,7 +78,12 @@ export function resolveExportDate(sourceName: string, opts: { exportDate?: strin
     return d;
   }
   const d = exportDateFromName(sourceName);
-  if (!d) throw new UsageError("could not determine export date; pass --export-date YYYY-MM-DD");
+  if (!d) {
+    throw new UsageError(
+      "could not determine export date; pass --export-date YYYY-MM-DD",
+      "EXPORT_DATE_REQUIRED",
+    );
+  }
   return d;
 }
 

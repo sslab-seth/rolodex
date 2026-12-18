@@ -1,8 +1,15 @@
 # Cloudflare response headers (Workers static assets)
 # No scripts, no forms, no framing. All CSS lives in styles.css.
+# The web app under /app/ has its own policy below.
 /*
   Content-Security-Policy: default-src 'self'; img-src 'self' data:; style-src 'self'; font-src 'self'; script-src 'none'; object-src 'none'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'
   Referrer-Policy: strict-origin-when-cross-origin
   X-Content-Type-Options: nosniff
   Permissions-Policy: camera=(), microphone=(), geolocation=(), interest-cohort=()
   Strict-Transport-Security: max-age=31536000
+
+# The web app: our own scripts, one Worker and WASM. It can only reach this site.
+# Matching rules are joined, so the site-wide policy is removed first ("! " needs the space).
+/app/*
+  ! Content-Security-Policy
+  Content-Security-Policy: default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; connect-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; object-src 'none'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'

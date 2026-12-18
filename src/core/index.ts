@@ -22,6 +22,7 @@ export {
   lostTouch,
   type Stats,
   show,
+  showById,
   stats,
   type WhereResult,
   type WhereRow,

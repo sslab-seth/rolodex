@@ -14,7 +14,14 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 - Website at rolodex.sethwatson.ai: a page on saving your LinkedIn export before the December 20, 2026 change, and a privacy notice. Static files only: no scripts, cookies or third-party requests.
 - Deploy config for the website (`wrangler.jsonc`, Cloudflare Workers static assets with branch previews) and `docs/DEPLOY.md`.
 - Core runs in the browser: SQLite WASM in OPFS, export opened from a File.
+- Web app at rolodex.sethwatson.ai/app/: drop in a LinkedIn export (zip or folder) to see where your connections work, who you know at a company, who you've lost touch with and each contact's history. It runs in the browser and uploads nothing. Includes sample data to try, and a button that deletes everything stored.
+- Contact `id` in the `--json` output of `who-at`, `lost-touch` and `show`. Text output is unchanged.
 
 ### Changed
 
 - Website copy for after LinkedIn's December 20, 2026 change: "LinkedIn's export just got thinner. If you saved yours, keep it." Past tense throughout, and a note to keep an earlier export alongside a new one.
+- Only pages under `/app/` may run scripts; the rest of the site still allows none. Wrangler now builds the app's scripts during each deploy.
+
+### Fixed
+
+- Opening browser storage while another tab holds it can no longer delete the saved data.

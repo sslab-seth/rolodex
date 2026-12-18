@@ -16,6 +16,14 @@ Rolodex keeps each piece of data at the most private tier that still lets it wor
 - Send data anywhere unless you turn on a network feature and sign in.
 - Run a server that holds your data.
 
+## The web app
+
+- The export is opened and read in your browser. Only the five files rolodex needs are read, and none of it is uploaded.
+- Your network is stored in the browser's private storage for this site. It isn't encrypted, so anyone who can use your browser profile can open it.
+- **Delete my data** in the app removes it. So does clearing the site's data in the browser.
+- Browsers can clear a site's storage on their own; Safari may after a week of use without a visit. Keep the export file. Importing it again is safe.
+- Company names and searches are part of the page address after the `#`, so they appear in your local browser history. Browsers don't send that part to the server.
+
 ## What to know about Spaces
 
 AT Protocol Spaces provide **access control, not encryption**. Your PDS host, and any app you allow into a Space, can read what's in it. Rolodex limits each Space to rolodex as the only allowed app and can encrypt intro text before writing it. For anything truly confidential, use an end-to-end encrypted messenger instead.

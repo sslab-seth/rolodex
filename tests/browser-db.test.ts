@@ -53,6 +53,17 @@ describe("openBrowserDb", () => {
     });
   });
 
+  test("a failed open never deletes stored data", async () => {
+    const seen: unknown[] = [];
+    const sqlite3 = Object.create(node) as Sqlite3Static;
+    sqlite3.installOpfsSAHPoolVfs = async (opts) => {
+      seen.push(opts);
+      throw new Error("locked");
+    };
+    await expect(openBrowserDb({ sqlite3, fallback: false })).rejects.toThrow();
+    expect(seen).toEqual([{ name: "rolodex-sahpool", preserveOnInitFailure: true }]);
+  });
+
   test("memory:true never calls install", async () => {
     const { sqlite3, calls } = rejecting();
     const b = await openBrowserDb({ sqlite3, memory: true, fallback: false });

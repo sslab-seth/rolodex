@@ -6,6 +6,12 @@
 {
   "name": "rolodex", // must match the Worker name in Cloudflare
   "compatibility_date": "2025-09-01",
+  // Builds the web app's scripts into site/app/ (not committed) before every
+  // deploy, preview and `wrangler dev`, so the dashboard needs no build command.
+  "build": {
+    "command": "bun run app:build",
+    "watch_dir": "src"
+  },
   "assets": {
     "directory": "./site",
     "html_handling": "auto-trailing-slash", // serves /privacy; /privacy.html redirects to it

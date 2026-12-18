@@ -41,6 +41,10 @@ coverage/
 *.tsbuildinfo
 .wrangler/
 /.harness/
+# Web app bundles, built by `bun run app:build`
+/site/app/main.js
+/site/app/worker.js
+/site/app/sqlite3.wasm
 .bun/
 *.log
 npm-debug.log*

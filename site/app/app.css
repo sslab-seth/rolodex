@@ -1,0 +1,225 @@
+/* rolodex web app. Loaded after /styles.css and uses its colour tokens only, so
+   the contrast checks in tests/site.test.ts cover this page too. */
+
+.app {
+  padding: 2rem 0 4rem;
+}
+
+.app h1 {
+  font-size: clamp(1.75rem, 5vw, 2.5rem);
+  overflow-wrap: anywhere;
+}
+
+.app:focus,
+.app h1:focus {
+  outline: none;
+}
+
+.app h2 {
+  font-size: 1.375rem;
+}
+
+.app .panel {
+  padding: 1.5rem 0;
+}
+
+/* Buttons */
+
+button.button {
+  border: 2px solid var(--accent);
+  font: inherit;
+  font-weight: 700;
+  line-height: 1.6;
+  padding: 0.5rem 1.25rem;
+  cursor: pointer;
+}
+
+button.secondary {
+  background: var(--paper);
+  color: var(--accent);
+}
+
+button.secondary:hover {
+  background: var(--tint);
+  color: var(--accent);
+}
+
+button.danger {
+  background: var(--paper);
+  border-color: var(--ink);
+  color: var(--ink);
+}
+
+button.danger:hover {
+  background: var(--ink);
+  color: var(--paper);
+}
+
+/* Banner and status */
+
+.banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem 1.5rem;
+  margin-bottom: 1.5rem;
+  padding: 0.75rem 1.25rem;
+  background: var(--badge);
+  border-radius: var(--radius);
+}
+
+.banner p,
+.status p {
+  margin: 0;
+}
+
+.status {
+  display: grid;
+  gap: 0.25rem;
+  margin-bottom: 1.5rem;
+  padding: 0.75rem 1.25rem;
+  background: var(--tint);
+  border-left: 4px solid var(--accent);
+}
+
+.status.error {
+  border-left-color: var(--ink);
+  font-weight: 700;
+}
+
+/* Import */
+
+.drop {
+  margin: 1.5rem 0;
+  padding: 2rem 1.5rem;
+  background: var(--tint);
+  border: 2px dashed var(--ink-soft);
+  border-radius: var(--radius);
+}
+
+.drop.over {
+  border-color: var(--accent);
+  border-style: solid;
+}
+
+.hint {
+  color: var(--ink-soft);
+  font-size: 0.9375rem;
+}
+
+.app label {
+  display: block;
+  margin-bottom: 0.25rem;
+  font-weight: 700;
+}
+
+input {
+  max-width: 100%;
+  padding: 0.5rem 0.75rem;
+  font: inherit;
+  color: var(--ink);
+  background: var(--paper);
+  border: 2px solid var(--ink-soft);
+  border-radius: var(--radius);
+}
+
+/* Search */
+
+.search-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+
+#search {
+  flex: 1 1 14rem;
+  min-width: 0;
+}
+
+/* Totals and contact facts */
+
+.totals,
+.facts {
+  display: grid;
+  gap: 1rem;
+  margin: 1.5rem 0 0;
+}
+
+.totals > div {
+  padding: 1rem 1.25rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+.totals dt,
+.facts dt {
+  color: var(--ink-soft);
+  font-size: 0.9375rem;
+}
+
+.totals dd {
+  margin: 0;
+  font-size: 1.75rem;
+  font-weight: 800;
+}
+
+.facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+/* Tables scroll inside their own box on narrow screens. */
+
+.table-wrap {
+  position: relative; /* contains the visually hidden caption */
+  overflow-x: auto;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+th,
+td {
+  padding: 0.5rem 1rem 0.5rem 0;
+  text-align: left;
+  vertical-align: top;
+  border-bottom: 1px solid var(--line);
+}
+
+th {
+  color: var(--ink-soft);
+  font-size: 0.9375rem;
+  white-space: nowrap;
+}
+
+td {
+  min-width: 7rem;
+}
+
+/* Delete dialog */
+
+dialog {
+  max-width: min(32rem, calc(100vw - 2.5rem));
+  padding: 1.5rem;
+  color: var(--ink);
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+dialog::backdrop {
+  background: rgb(23 33 46 / 60%);
+}
+
+@media (min-width: 720px) {
+  .totals {
+    grid-template-columns: repeat(3, 1fr);
+  }
+
+  .facts {
+    grid-template-columns: 1fr 1fr;
+  }
+}

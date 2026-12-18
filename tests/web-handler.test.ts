@@ -1,0 +1,318 @@
+import { describe, expect, test } from "bun:test";
+import sqlite3InitModule from "@sqlite.org/sqlite-wasm";
+import { type BrowserDb, openBrowserDb } from "../src/core/browser";
+import type {
+  ContactDetail,
+  ImportResult,
+  LostTouchRow,
+  Stats,
+  WhereResult,
+  WhoAtRow,
+} from "../src/core/index";
+import { RolodexError } from "../src/core/index";
+import { generateExport, toZip } from "../src/sample/generate";
+import { AppError, Client, type WorkerLike } from "../src/web/client";
+import { createHandler, type HandlerDeps } from "../src/web/handler";
+import type { Reply, Request, SearchResult, Source } from "../src/web/protocol";
+import { fixtureFiles, withEdit } from "./helpers";
+
+const sqlite3 = await sqlite3InitModule();
+const memory = () => openBrowserDb({ sqlite3, memory: true });
+const blocked = () =>
+  Promise.reject(new RolodexError("rolodex storage is unavailable", "STORAGE_UNAVAILABLE"));
+
+const ZIP_NAME = "Complete_LinkedInDataExport_12-15-2026.zip";
+const zipFile = (files: Map<string, string>, name = ZIP_NAME) =>
+  new File([new Uint8Array(toZip(files))], name);
+const fixtureZip = (name?: string) => zipFile(fixtureFiles(), name);
+
+type Body = Request extends infer R
+  ? R extends Request
+    ? Omit<R, "id" | "source">
+    : never
+  : never;
+
+function setup(deps: Partial<HandlerDeps> = {}) {
+  const handle = createHandler({ openMine: memory, openSample: memory, ...deps });
+  let id = 0;
+  const send = (body: Body, source: Source = "mine"): Promise<Reply> =>
+    handle({ ...body, id: ++id, source } as Request);
+  /** The reply's data; fails the test on an error reply. */
+  async function ok<T>(body: Body, source: Source = "mine"): Promise<T> {
+    const r = await send(body, source);
+    if (!r.ok) throw new Error(`${body.type}: ${r.error.code}`);
+    return r.data as T;
+  }
+  async function code(body: Body, source: Source = "mine"): Promise<string> {
+    const r = await send(body, source);
+    return r.ok ? "ok" : r.error.code;
+  }
+  const importZip = (file: File, exportDate?: string): Body => ({
+    type: "import",
+    input: { kind: "zip", file },
+    exportDate,
+  });
+  return { send, ok, code, importZip };
+}
+
+describe("web handler", () => {
+  test("import then query round trip", async () => {
+    const { ok, importZip } = setup();
+    const opened = await ok<{ storage: string; stats: Stats }>({ type: "open" });
+    expect(opened.storage).toBe("memory");
+    expect(opened.stats.imports).toEqual([]);
+
+    const result = await ok<ImportResult>(importZip(fixtureZip()));
+    expect(result.status).toBe("imported");
+    expect((await ok<Stats>({ type: "stats" })).contacts).toBe(10);
+    expect((await ok<WhereResult>({ type: "where" })).companies[0]?.company).toBe("Globex");
+    expect(await ok<LostTouchRow[]>({ type: "lostTouch", limit: 2 })).toHaveLength(2);
+
+    const exact = await ok<WhoAtRow[]>({ type: "whoAt", company: "Acme, Inc.", exact: true });
+    expect(exact.map((r) => r.name)).toEqual(["Ada Example"]);
+    const ada = await ok<ContactDetail>({ type: "contact", contactId: exact[0]?.id as number });
+    expect(ada.email).toBe("ada@example.com");
+
+    const found = await ok<SearchResult>({ type: "search", text: "acme" });
+    expect(found.atCompany.map((r) => r.name)).toEqual(["Ada Example", "Ben Sample"]);
+    expect(found.people).toEqual([]);
+    const one = await ok<SearchResult>({ type: "search", text: "Ada Ex" });
+    expect(one.people).toEqual([
+      {
+        id: ada.id,
+        name: "Ada Example",
+        profileUrl: ada.profileUrl,
+        company: "Acme, Inc.",
+        title: "Staff Engineer",
+      },
+    ]);
+    expect(await ok<SearchResult>({ type: "search", text: " , " })).toMatchObject({
+      atCompany: [],
+    });
+
+    await ok({ type: "destroy" });
+    expect((await ok<{ stats: Stats }>({ type: "open" })).stats.contacts).toBe(0);
+  });
+
+  test("missing date returns EXPORT_DATE_REQUIRED, then succeeds with a date", async () => {
+    const { ok, code, importZip } = setup();
+    await ok({ type: "open" });
+    const file = fixtureZip("my export.zip");
+    expect(await code(importZip(file))).toBe("EXPORT_DATE_REQUIRED");
+    expect(await code(importZip(file, "not a date"))).toBe("USAGE_ERROR");
+    expect((await ok<ImportResult>(importZip(file, "2026-12-15"))).status).toBe("imported");
+    expect((await ok<Stats>({ type: "stats" })).imports[0]?.exportDate).toBe("2026-12-15");
+  });
+
+  test("same export twice reports duplicate", async () => {
+    const { ok, importZip } = setup();
+    await ok({ type: "open" });
+    await ok(importZip(fixtureZip()));
+    expect((await ok<ImportResult>(importZip(fixtureZip()))).status).toBe("duplicate");
+    expect((await ok<Stats>({ type: "stats" })).imports).toHaveLength(1);
+  });
+
+  test("not a zip and truncated zip return ARCHIVE_ERROR", async () => {
+    const { ok, code, importZip } = setup();
+    await ok({ type: "open" });
+    expect(await code(importZip(new File(["hello"], ZIP_NAME)))).toBe("ARCHIVE_ERROR");
+    const cut = fixtureZip().slice(0, 400);
+    expect(await code(importZip(new File([cut], ZIP_NAME)))).toBe("ARCHIVE_ERROR");
+    expect((await ok<Stats>({ type: "stats" })).contacts).toBe(0);
+  });
+
+  test("sample data never appears in mine", async () => {
+    const { ok, code, importZip } = setup();
+    await ok({ type: "open" });
+    expect((await ok<Stats>({ type: "stats" }, "sample")).contacts).toBeGreaterThan(100);
+    expect((await ok<Stats>({ type: "stats" })).contacts).toBe(0);
+
+    await ok(importZip(fixtureZip()));
+    expect((await ok<Stats>({ type: "stats" })).contacts).toBe(10);
+    expect(await code(importZip(fixtureZip()), "sample")).toBe("SAMPLE_READ_ONLY");
+    await ok({ type: "destroy" }, "sample");
+    expect((await ok<Stats>({ type: "stats" })).contacts).toBe(10);
+  });
+
+  test("sample works when storage is blocked", async () => {
+    let opens = 0;
+    const { ok } = setup({
+      openMine: () => {
+        opens++;
+        return blocked();
+      },
+    });
+    expect((await ok<WhereResult>({ type: "where" }, "sample")).companies.length).toBeGreaterThan(
+      3,
+    );
+    expect((await ok<LostTouchRow[]>({ type: "lostTouch" }, "sample")).length).toBeGreaterThan(0);
+    expect(opens).toBe(0);
+  });
+
+  test("blocked storage returns STORAGE_UNAVAILABLE until memory is allowed", async () => {
+    const { ok, code } = setup({ openMine: (o) => (o.memory ? memory() : blocked()) });
+    expect(await code({ type: "open" })).toBe("STORAGE_UNAVAILABLE");
+    expect(await code({ type: "stats" })).toBe("NOT_OPEN");
+    expect((await ok<{ storage: string }>({ type: "open", allowMemory: true })).storage).toBe(
+      "memory",
+    );
+    expect((await ok<Stats>({ type: "stats" })).contacts).toBe(0);
+  });
+
+  test("unexpected errors hide their message", async () => {
+    const { send } = setup({ openMine: () => Promise.reject(new Error("secret Ada Example")) });
+    const r = await send({ type: "open" });
+    expect(r).toMatchObject({
+      ok: false,
+      error: { code: "INTERNAL", message: "unexpected error" },
+    });
+    expect(JSON.stringify(r)).not.toContain("secret");
+  });
+
+  test("requests run in order", async () => {
+    const { send, importZip } = setup({
+      openMine: async () => {
+        await Bun.sleep(10);
+        return memory();
+      },
+    });
+    const done: number[] = [];
+    const bodies: Body[] = [
+      { type: "open" },
+      { type: "stats" },
+      importZip(fixtureZip()),
+      { type: "stats" },
+    ];
+    const replies = await Promise.all(
+      bodies.map(async (b) => {
+        const r = await send(b);
+        done.push(r.id);
+        return r;
+      }),
+    );
+    expect(done).toEqual([1, 2, 3, 4]);
+    const contacts = (r?: Reply) => (r?.ok ? (r.data as Stats).contacts : null);
+    expect([contacts(replies[1]), contacts(replies[3])]).toEqual([0, 10]);
+  });
+
+  test("contact by id works without a profile URL and with repeated names", async () => {
+    const files = new Map([
+      [
+        "Connections.csv",
+        "First Name,Last Name,URL,Email Address,Company,Position,Connected On\n" +
+          "Sam,Twin,,,Acme,Engineer,01 Jan 2020\n" +
+          "Sam,Twin,,,Hooli,Designer,02 Jan 2020\n" +
+          "Sam,Twin,https://www.linkedin.com/in/test-sam,,Initech,Analyst,03 Jan 2020\n",
+      ],
+    ]);
+    const { ok, importZip } = setup();
+    await ok({ type: "open" });
+    await ok(importZip(zipFile(files)));
+    const { people } = await ok<SearchResult>({ type: "search", text: "Sam Twin" });
+    expect(people).toHaveLength(3);
+    const companies = await Promise.all(
+      people.map(async (p) => {
+        const c = await ok<ContactDetail>({ type: "contact", contactId: p.id });
+        expect(c.current?.company).toBe(p.company as string);
+        return c.current?.company;
+      }),
+    );
+    expect(companies.sort()).toEqual(["Acme", "Hooli", "Initech"]);
+    expect(people.filter((p) => p.profileUrl === null)).toHaveLength(2);
+  });
+
+  test("unknown contact id returns null", async () => {
+    const { ok } = setup();
+    await ok({ type: "open" });
+    expect(await ok<ContactDetail | null>({ type: "contact", contactId: 12345 })).toBeNull();
+  });
+
+  test("thin export keeps earlier companies", async () => {
+    const gen = { seed: 5, connections: 30, messages: 20 };
+    const { ok, importZip } = setup();
+    await ok({ type: "open" });
+    await ok(importZip(zipFile(generateExport(gen))));
+    const before = await ok<WhereResult>({ type: "where" });
+    const thin = zipFile(
+      generateExport({ ...gen, thin: true }),
+      "Complete_LinkedInDataExport_12-21-2026.zip",
+    );
+    const r = await ok<ImportResult>(importZip(thin));
+    expect(r.status).toBe("imported");
+    expect(r.counts.observations).toBe(0);
+    expect(await ok<WhereResult>({ type: "where" })).toEqual(before);
+  });
+
+  test("a failed import leaves earlier data in place", async () => {
+    const { ok, code, importZip } = setup();
+    await ok({ type: "open" });
+    await ok(importZip(fixtureZip()));
+    const bad = withEdit(fixtureFiles(), "Connections.csv", "First Name", "Renamed");
+    expect(await code(importZip(zipFile(bad)))).not.toBe("ok");
+    expect((await ok<Stats>({ type: "stats" })).contacts).toBe(10);
+  });
+});
+
+/** A Worker stand-in running the real handler, or failing on demand. */
+class FakeWorker implements WorkerLike {
+  onmessage: ((e: MessageEvent) => void) | null = null;
+  onerror: ((e: ErrorEvent) => void) | null = null;
+  onmessageerror: ((e: MessageEvent) => void) | null = null;
+  terminated = false;
+  private readonly handle: ReturnType<typeof createHandler>;
+
+  constructor(openMine: () => Promise<BrowserDb>) {
+    this.handle = createHandler({ openMine, openSample: memory });
+  }
+  postMessage(msg: unknown): void {
+    void this.handle(msg as Request).then((data) =>
+      this.onmessage?.({ data } as unknown as MessageEvent),
+    );
+  }
+  terminate(): void {
+    this.terminated = true;
+  }
+}
+
+describe("web client", () => {
+  test("open retries with a new Worker while the lock is held", async () => {
+    const workers: FakeWorker[] = [];
+    const client = new Client(() => {
+      const w = new FakeWorker(workers.length < 2 ? blocked : memory);
+      workers.push(w);
+      return w;
+    }, 1);
+    expect((await client.openMine()).stats.contacts).toBe(0);
+    expect(workers.map((w) => w.terminated)).toEqual([true, true, false]);
+  });
+
+  test("open gives up after three retries", async () => {
+    let made = 0;
+    const client = new Client(() => {
+      made++;
+      return new FakeWorker(blocked);
+    }, 1);
+    await expect(client.openMine()).rejects.toMatchObject({ code: "STORAGE_UNAVAILABLE" });
+    expect(made).toBe(4);
+  });
+
+  test("a Worker failure rejects every pending request, then a new Worker starts", async () => {
+    const workers: FakeWorker[] = [];
+    const client = new Client(() => {
+      const w = new FakeWorker(memory);
+      workers.push(w);
+      return w;
+    });
+    const pending = [client.request("stats", "sample", {}), client.request("where", "sample", {})];
+    const settled = Promise.allSettled(pending);
+    workers[0]?.onerror?.({} as ErrorEvent);
+    for (const r of await settled) {
+      expect(r.status).toBe("rejected");
+      const reason = (r as PromiseRejectedResult).reason;
+      expect(reason).toBeInstanceOf(AppError);
+      expect(reason.code).toBe("WORKER_FAILED");
+    }
+    expect((await client.request("stats", "sample", {})).contacts).toBeGreaterThan(0);
+    expect(workers).toHaveLength(2);
+  });
+});

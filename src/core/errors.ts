@@ -48,8 +48,8 @@ export class ImportError extends RolodexError {
 
 /** Bad command-line usage or missing input the user must supply. */
 export class UsageError extends RolodexError {
-  constructor(message: string) {
-    super(message, "USAGE_ERROR");
+  constructor(message: string, code = "USAGE_ERROR") {
+    super(message, code);
     this.name = "UsageError";
   }
 }

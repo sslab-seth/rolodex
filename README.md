@@ -11,7 +11,7 @@ Rolodex is an open-source, local-first tool for job seekers. It imports your Lin
 
 Optional network features, built on the [AT Protocol](https://atproto.com/) and its new [Spaces](https://atproto.com/blog/the-spaces-public-beta-is-now-live) feature, let you tell a trusted circle you're looking without your employer or the public seeing, and ask a mutual contact for an introduction they can approve, decline or forward.
 
-> **Status:** pre-alpha. The offline core (import and queries from the command line) is the v0.1 work in progress. See the [roadmap](docs/ROADMAP.md).
+> **Status:** pre-alpha. The web app and the command line both import an export and answer these questions offline, except for target lists, which come next. See the [roadmap](docs/ROADMAP.md).
 
 ## Why
 
@@ -25,13 +25,13 @@ LinkedIn began as a promise that your network was yours. Today it's the platform
 4. **Plain about privacy.** Every shared item says who can read it. See [docs/PRIVACY.md](docs/PRIVACY.md).
 5. **No scraping, no feed.**
 
-## Planned interfaces
+## Interfaces
 
 | Interface | Use |
 | --- | --- |
-| Web app | Runs in your browser at [rolodex.sethwatson.ai](https://rolodex.sethwatson.ai); the export is read on your device, never uploaded. Dashboard, company views, contact detail and an intro inbox |
+| Web app | Runs in your browser at [rolodex.sethwatson.ai/app/](https://rolodex.sethwatson.ai/app/); the export is read on your device, never uploaded. Dashboard, company views and contact detail, with sample data to try. Intro inbox planned |
 | Command line | Import, queries and scripting, with JSON output |
-| MCP server | Ask your network questions from Claude or another AI assistant (read-only by default) |
+| MCP server (planned) | Ask your network questions from Claude or another AI assistant (read-only by default) |
 
 ## Getting started
 

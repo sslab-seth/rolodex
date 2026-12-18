@@ -49,7 +49,12 @@ export async function openBrowserDb(opts: BrowserDbOptions = {}): Promise<Browse
       failure = new Error("opfs-sahpool VFS is not available in this build");
     } else {
       try {
-        pool = await sqlite3.installOpfsSAHPoolVfs({ name: POOL_NAME });
+        // Without `preserveOnInitFailure`, a failed setup deletes the pool. If the other
+        // tab lets go of its lock at that moment, the user's saved data goes with it.
+        pool = await sqlite3.installOpfsSAHPoolVfs({
+          name: POOL_NAME,
+          preserveOnInitFailure: true,
+        });
       } catch (e) {
         failure = e;
       }

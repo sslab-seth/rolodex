@@ -1,0 +1,152 @@
+// Answers page requests against the core. No Worker globals, so tests drive it directly.
+import { baseName } from "../core/archive";
+import type { BrowserDb } from "../core/browser";
+import {
+  type ExportSource,
+  importExport,
+  lostTouch,
+  openExportBytes,
+  openExportFile,
+  openExportFiles,
+  RolodexError,
+  type SqlDatabase,
+  show,
+  showById,
+  stats,
+  UsageError,
+  where,
+  whoAt,
+} from "../core/index";
+import { generateExport, toZip } from "../sample/generate";
+import type {
+  Api,
+  ApiType,
+  ImportInput,
+  Reply,
+  ReplyError,
+  Request,
+  SearchResult,
+} from "./protocol";
+
+export interface HandlerDeps {
+  /** Open the user's database. `memory` is true only after they agreed not to save. */
+  openMine(opts: { memory: boolean }): Promise<BrowserDb>;
+  /** Open an empty in-memory database for the sample data. */
+  openSample(): Promise<BrowserDb>;
+}
+
+const SAMPLE = { seed: 203, connections: 180, messages: 700 };
+const SAMPLE_NAME = "Complete_LinkedInDataExport_12-15-2026.zip";
+
+/** Only rolodex's own messages are safe to show; anything else could quote user data. */
+function toReplyError(e: unknown): ReplyError {
+  if (e instanceof RolodexError) return { code: e.code, message: e.message };
+  return { code: "INTERNAL", message: "unexpected error" };
+}
+
+function openInput(input: ImportInput, exportDate?: string): Promise<ExportSource> {
+  const opts = exportDate === undefined ? {} : { exportDate };
+  if (input.kind === "zip") return openExportFile(input.file, opts);
+  return openExportFiles(
+    input.files.map(({ path, file }) => ({
+      name: baseName(path),
+      size: file.size,
+      webkitRelativePath: path,
+      arrayBuffer: () => file.arrayBuffer(),
+    })),
+    { ...opts, sourceName: input.name },
+  );
+}
+
+function search(db: SqlDatabase, text: string): SearchResult {
+  if (text.trim() === "") return { people: [], atCompany: [] };
+  const found = show(db, text);
+  const people = Array.isArray(found)
+    ? found
+    : [
+        {
+          id: found.id,
+          name: found.name,
+          profileUrl: found.profileUrl,
+          company: found.current?.company ?? null,
+          title: found.current?.title ?? null,
+        },
+      ];
+  let atCompany: SearchResult["atCompany"] = [];
+  try {
+    atCompany = whoAt(db, text);
+  } catch (e) {
+    // Punctuation only: not a company name, so no company matches.
+    if (!(e instanceof UsageError)) throw e;
+  }
+  return { people, atCompany };
+}
+
+/** Build `handle(request)`. Requests run one at a time, in the order received. It never rejects. */
+export function createHandler(deps: HandlerDeps): (req: Request) => Promise<Reply> {
+  let mine: BrowserDb | null = null;
+  let sample: BrowserDb | null = null;
+
+  async function ensureSample(): Promise<BrowserDb> {
+    if (sample) return sample;
+    const opened = await deps.openSample();
+    const zip = toZip(generateExport(SAMPLE));
+    importExport(opened.db, await openExportBytes(zip, SAMPLE_NAME));
+    sample = opened;
+    return opened;
+  }
+
+  async function current(req: Request): Promise<BrowserDb> {
+    if (req.source === "sample") return ensureSample();
+    if (!mine) throw new RolodexError("storage is not open", "NOT_OPEN");
+    return mine;
+  }
+
+  async function run(req: Request): Promise<Api[ApiType]["data"]> {
+    if (req.type === "open" && req.source === "mine") {
+      mine ??= await deps.openMine({ memory: req.allowMemory === true });
+    }
+    const store = await current(req);
+    const { db } = store;
+    switch (req.type) {
+      case "open":
+        return { storage: store.storage, stats: stats(db) };
+      case "import":
+        if (req.source === "sample") {
+          throw new RolodexError("sample data can't be changed", "SAMPLE_READ_ONLY");
+        }
+        return importExport(db, await openInput(req.input, req.exportDate));
+      case "stats":
+        return stats(db);
+      case "where":
+        return where(db, { limit: req.limit });
+      case "whoAt":
+        return whoAt(db, req.company, { exact: req.exact });
+      case "lostTouch":
+        return lostTouch(db, { minDays: req.minDays, limit: req.limit });
+      case "contact":
+        return showById(db, req.contactId);
+      case "search":
+        return search(db, req.text);
+      case "destroy":
+        // Forget it first: after a failed delete the handle is closed and unusable anyway.
+        if (req.source === "sample") sample = null;
+        else mine = null;
+        await store.destroy();
+        return null;
+    }
+  }
+
+  let queue: Promise<unknown> = Promise.resolve();
+  return (req) => {
+    const reply = queue.then(async (): Promise<Reply> => {
+      try {
+        return { id: req.id, ok: true, data: await run(req) };
+      } catch (e) {
+        return { id: req.id, ok: false, error: toReplyError(e) };
+      }
+    });
+    queue = reply;
+    return reply;
+  };
+}

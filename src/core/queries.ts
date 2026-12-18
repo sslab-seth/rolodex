@@ -5,6 +5,7 @@ import type { SqlDatabase } from "./sql";
 const DAY_MS = 86_400_000;
 
 export interface WhoAtRow {
+  id: number;
   name: string;
   profileUrl: string | null;
   title: string | null;
@@ -14,6 +15,7 @@ export interface WhoAtRow {
 }
 
 export interface LostTouchRow {
+  id: number;
   name: string;
   profileUrl: string | null;
   company: string | null;
@@ -43,6 +45,7 @@ export interface EmploymentEntry {
 }
 
 export interface ContactDetail {
+  id: number;
   name: string;
   profileUrl: string | null;
   email: string | null;
@@ -59,6 +62,7 @@ export interface ContactDetail {
 }
 
 export interface ContactMatch {
+  id: number;
   name: string;
   profileUrl: string | null;
   company: string | null;
@@ -118,11 +122,15 @@ export function companyMatches(query: string, candidate: string): boolean {
   return query.length >= 5 && levenshtein(query, candidate, 2) <= 2;
 }
 
-/** Who do I know at a company? Current employees first, former ones flagged. */
+/**
+ * Who do I know at a company? Current employees first, former ones flagged.
+ * `exact` matches only the same normalized name (a company picked from a list),
+ * not similar ones.
+ */
 export function whoAt(
   db: SqlDatabase,
   company: string,
-  opts: { includeFormer?: boolean } = {},
+  opts: { includeFormer?: boolean; exact?: boolean } = {},
 ): WhoAtRow[] {
   const query = normalizeCompany(company);
   if (query === "") throw new UsageError("company name is empty");
@@ -133,7 +141,7 @@ export function whoAt(
       "SELECT DISTINCT company_norm AS n FROM employment_observations WHERE company_norm IS NOT NULL",
     )
     .map((r) => r.n)
-    .filter((n) => companyMatches(query, n));
+    .filter((n) => (opts.exact ? n === query : companyMatches(query, n)));
   if (norms.length === 0) return [];
   const matched = new Set(norms);
 
@@ -166,6 +174,7 @@ export function whoAt(
     const isCurrent = r.cur_norm !== null && matched.has(r.cur_norm);
     if (!isCurrent && !includeFormer) continue;
     byContact.set(r.id, {
+      id: r.id,
       name: displayName(r.first_name, r.last_name, r.profile_url),
       profileUrl: r.profile_url,
       title: r.title,
@@ -197,6 +206,7 @@ export function lostTouch(
   const limit = opts.limit ?? 25;
 
   const rows = db.all<{
+    id: number;
     first_name: string | null;
     last_name: string | null;
     profile_url: string | null;
@@ -205,7 +215,7 @@ export function lostTouch(
     n: number;
     last: string;
   }>(
-    `SELECT c.first_name, c.last_name, c.profile_url, cur.company, cur.title,
+    `SELECT c.id, c.first_name, c.last_name, c.profile_url, cur.company, cur.title,
               COUNT(i.id) AS n, MAX(i.occurred_at) AS last
        FROM contacts c
        JOIN interactions i ON i.contact_id = c.id
@@ -221,6 +231,7 @@ export function lostTouch(
     const daysSince = Math.floor((now - lastMs) / DAY_MS);
     if (daysSince < minDays) continue;
     out.push({
+      id: r.id,
       name: displayName(r.first_name, r.last_name, r.profile_url),
       profileUrl: r.profile_url,
       company: r.company,
@@ -320,6 +331,7 @@ export function show(db: SqlDatabase, query: string): ContactDetail | ContactMat
     return found.slice(0, 20).map((c) => {
       const e = db.get<{ company: string | null; title: string | null }>(SQL_CURRENT, { id: c.id });
       return {
+        id: c.id,
         name: displayName(c.first_name, c.last_name, c.profile_url),
         profileUrl: c.profile_url,
         company: e?.company ?? null,
@@ -328,7 +340,16 @@ export function show(db: SqlDatabase, query: string): ContactDetail | ContactMat
     });
   }
 
-  const c = found[0] as ContactRow;
+  return detail(db, found[0] as ContactRow);
+}
+
+/** One contact by its database id, or null. For links: names repeat and profile URLs can be missing. */
+export function showById(db: SqlDatabase, id: number): ContactDetail | null {
+  const c = db.get<ContactRow>("SELECT * FROM contacts WHERE id = $id", { id });
+  return c ? detail(db, c) : null;
+}
+
+function detail(db: SqlDatabase, c: ContactRow): ContactDetail {
   const history = db
     .all<{ company: string | null; title: string | null; observed_on: string }>(
       `SELECT company, title, observed_on FROM employment_observations
@@ -357,6 +378,7 @@ export function show(db: SqlDatabase, query: string): ContactDetail | ContactMat
   }
 
   return {
+    id: c.id,
     name: displayName(c.first_name, c.last_name, c.profile_url),
     profileUrl: c.profile_url,
     email: c.email,

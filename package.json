@@ -17,8 +17,9 @@
     "test": "bun test",
     "test:wasm": "ROLODEX_TEST_ADAPTER=wasm bun test tests/import.test.ts tests/queries.test.ts",
     "check": "bun run typecheck && bun run lint && bun test && bun run test:wasm && bun run site:check",
+    "app:build": "bun scripts/build-app.ts",
     "site:dev": "wrangler dev --ip 127.0.0.1 --port 8787",
-    "site:check": "wrangler deploy --dry-run && bun --bun x html-validate site/*.html",
+    "site:check": "wrangler deploy --dry-run && bun --bun x html-validate site/*.html site/app/*.html",
     "core:harness": "bun build tests/browser/harness.ts --target=browser --outdir .harness && cp node_modules/@sqlite.org/sqlite-wasm/dist/sqlite3.wasm tests/browser/harness.html .harness/"
   },
   "dependencies": {

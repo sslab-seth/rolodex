@@ -2,7 +2,16 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { openExport } from "../src/core/bun";
 import type { ContactDetail, ContactMatch, SqlDatabase } from "../src/core/index";
-import { importExport, lostTouch, show, stats, UsageError, where, whoAt } from "../src/core/index";
+import {
+  importExport,
+  lostTouch,
+  show,
+  showById,
+  stats,
+  UsageError,
+  where,
+  whoAt,
+} from "../src/core/index";
 import { levenshtein } from "../src/core/queries";
 import { writeFolder } from "./fixtures/generate";
 import {
@@ -77,6 +86,15 @@ describe("whoAt", () => {
   test("whoAt sorts by last interaction", () => {
     // Ada (2026-12-11) before Ben (2025-01-15) via token match on "acme".
     expect(names(whoAt(db, "acme"))).toEqual(["Ada Example", "Ben Sample"]);
+  });
+
+  test("whoAt exact skips similar companies", () => {
+    // "acme" also matches Ben's company by token; exact opens only the one picked.
+    expect(names(whoAt(db, "Acme, Inc.", { exact: true }))).toEqual(["Ada Example"]);
+    expect(whoAt(db, "Initek", { exact: true })).toEqual([]);
+    for (const c of where(db).companies) {
+      expect(whoAt(db, c.company, { exact: true, includeFormer: false })).toHaveLength(c.count);
+    }
   });
 
   test("whoAt empty query is a usage error", () => {
@@ -161,6 +179,18 @@ describe("show", () => {
     const eve = show(db, "Eve Demo") as ContactDetail;
     expect(eve.history.map((h) => h.company)).toEqual(["Hooli", "Globex"]);
     expect(eve.current?.company).toBe("Hooli");
+  });
+});
+
+describe("showById", () => {
+  test("showById matches show", () => {
+    const ada = show(db, "https://www.linkedin.com/in/test-ada/") as ContactDetail;
+    expect(showById(db, ada.id)).toEqual(ada);
+    for (const r of [...whoAt(db, "globex"), ...lostTouch(db, { now: NOW })]) {
+      expect(showById(db, r.id)?.name).toBe(r.name);
+    }
+    for (const m of show(db, "ex") as ContactMatch[]) expect(showById(db, m.id)?.name).toBe(m.name);
+    expect(showById(db, 999_999)).toBeNull();
   });
 });
 
