@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { openDb } from "../src/core/bun";
 import { RolodexError } from "../src/core/errors";
@@ -38,22 +38,24 @@ describe("openDb", () => {
     expect(mode(dirname(path))).toBe(0o700);
   });
 
-  test("migrates to user_version 1", () => {
+  test("migrates to the current version", () => {
     const { db } = freshDb();
-    expect(SCHEMA_VERSION).toBe(1);
-    expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(1);
+    expect(SCHEMA_VERSION).toBe(2);
+    expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(2);
     const tables = db
       .all<{ name: string }>(
         "SELECT name FROM sqlite_master WHERE type IN ('table','view') ORDER BY name",
       )
       .map((r) => r.name);
     expect(tables).toEqual([
+      "contact_notes",
       "contacts",
       "current_employment",
       "employment_observations",
       "imports",
       "interactions",
       "meta",
+      "targets",
     ]);
     expect(
       db.raw.query<{ journal_mode: string }, []>("PRAGMA journal_mode").get()?.journal_mode,
@@ -67,6 +69,24 @@ describe("openDb", () => {
     const again = openDb(path);
     expect(again.get("SELECT value FROM meta WHERE key = 'k'")).toEqual({ value: "v" });
     again.close();
+  });
+
+  test("upgrades a version 1 file without changing its data", () => {
+    const path = join(tmpDir(), "v1.db");
+    const raw = new Database(path);
+    raw.exec(readFileSync(join(import.meta.dir, "fixtures", "v1.sql"), "utf8"));
+    const tables = ["meta", "imports", "contacts", "employment_observations", "interactions"];
+    const before = tables.map((t) => raw.query(`SELECT * FROM ${t} ORDER BY rowid`).all());
+    expect(raw.query("PRAGMA user_version").get()).toEqual({ user_version: 1 });
+    expect(before.map((rows) => rows.length)).toEqual([2, 1, 10, 7, 10]);
+    raw.close();
+
+    const db = openDb(path);
+    expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(2);
+    expect(tables.map((t) => db.all(`SELECT * FROM ${t} ORDER BY rowid`))).toEqual(before);
+    expect(db.all("SELECT * FROM contact_notes")).toEqual([]);
+    expect(db.all("SELECT * FROM targets")).toEqual([]);
+    db.close();
   });
 
   test("refuses newer schema", () => {

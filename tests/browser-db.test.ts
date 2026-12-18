@@ -74,7 +74,7 @@ describe("openBrowserDb", () => {
 
   test("opened DB is migrated", async () => {
     const b = await openBrowserDb({ sqlite3: node });
-    expect(b.db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(1);
+    expect(b.db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(2);
     expect(b.db.get<{ n: number }>("SELECT COUNT(*) AS n FROM contacts")?.n).toBe(0);
     await b.destroy();
   });

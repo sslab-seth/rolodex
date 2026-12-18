@@ -11,8 +11,23 @@ export {
   openExportFile,
   openExportFiles,
 } from "./archive";
+export {
+  checkBackupSize,
+  createBackup,
+  type NotesBackup,
+  parseBackup,
+  type RestoreResult,
+  restoreBackup,
+} from "./backup";
 export { ArchiveError, CsvError, ImportError, RolodexError, UsageError } from "./errors";
 export { type ImportCounts, type ImportResult, importExport } from "./import";
+export {
+  type ContactNote,
+  estimateStrength,
+  getNote,
+  MAX_NOTE_CHARS,
+  setNote,
+} from "./notes";
 export {
   type ContactDetail,
   type ContactMatch,
@@ -32,4 +47,15 @@ export {
 } from "./queries";
 export { migrate, SCHEMA_VERSION } from "./schema";
 export type { SqlDatabase, SqlParams, SqlValue } from "./sql";
+export {
+  addTarget,
+  findTarget,
+  listTargets,
+  MAX_TARGET_CHARS,
+  removeTarget,
+  type Target,
+  type TargetPath,
+  type TargetRow,
+  targetMatches,
+} from "./targets";
 export { WasmSqlDatabase } from "./wasm";

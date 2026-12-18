@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   allowedName,
@@ -9,6 +9,7 @@ import {
   readZip,
   resolveExportDate,
 } from "../archive";
+import { checkBackupSize } from "../backup";
 import { ArchiveError, UsageError } from "../errors";
 
 function readFolder(dir: string): Map<string, Uint8Array> {
@@ -52,4 +53,24 @@ export async function openExport(
   else throw new UsageError(`not a file or folder: ${path}`);
 
   return buildSource(files, sourceName, exportDate);
+}
+
+/** Write a new notes file that only the user can read (0600). Never overwrites one. */
+export function writeBackupFile(path: string, text: string): void {
+  try {
+    writeFileSync(path, text, { flag: "wx", mode: 0o600 });
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code;
+    if (code === "EEXIST") throw new UsageError(`file already exists: ${path}`);
+    if (code === "ENOENT") throw new UsageError(`no such folder for: ${path}`);
+    throw e;
+  }
+}
+
+/** Read a notes file as text, checking its size first. */
+export function readBackupFile(path: string): string {
+  const st = statSync(path, { throwIfNoEntry: false });
+  if (!st?.isFile()) throw new UsageError(`no such file: ${path}`);
+  checkBackupSize(st.size);
+  return readFileSync(path, "utf8");
 }

@@ -15,7 +15,7 @@
     "lint": "bun --bun biome check .",
     "format": "bun --bun biome format --write .",
     "test": "bun test",
-    "test:wasm": "ROLODEX_TEST_ADAPTER=wasm bun test tests/import.test.ts tests/queries.test.ts",
+    "test:wasm": "ROLODEX_TEST_ADAPTER=wasm bun test tests/import.test.ts tests/queries.test.ts tests/notes.test.ts tests/targets.test.ts tests/backup.test.ts",
     "check": "bun run typecheck && bun run lint && bun test && bun run test:wasm && bun run site:check",
     "app:build": "bun scripts/build-app.ts",
     "site:dev": "wrangler dev --ip 127.0.0.1 --port 8787",

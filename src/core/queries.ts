@@ -1,5 +1,6 @@
 import { UsageError } from "./errors";
 import { companyTokens, normalizeCompany, normalizeProfileUrl } from "./normalize";
+import { estimateStrength, getNote } from "./notes";
 import type { SqlDatabase } from "./sql";
 
 const DAY_MS = 86_400_000;
@@ -59,6 +60,11 @@ export interface ContactDetail {
     first: string | null;
     last: string | null;
   };
+  /** Set by the user, 1-5, or null. */
+  strength: number | null;
+  /** 1-4, from interactions. Shown when `strength` is null. */
+  estimate: number;
+  note: string | null;
 }
 
 export interface ContactMatch {
@@ -122,6 +128,15 @@ export function companyMatches(query: string, candidate: string): boolean {
   return query.length >= 5 && levenshtein(query, candidate, 2) <= 2;
 }
 
+/** Every distinct normalized company name on record. */
+export function companyNorms(db: SqlDatabase): string[] {
+  return db
+    .all<{ n: string }>(
+      "SELECT DISTINCT company_norm AS n FROM employment_observations WHERE company_norm IS NOT NULL",
+    )
+    .map((r) => r.n);
+}
+
 /**
  * Who do I know at a company? Current employees first, former ones flagged.
  * `exact` matches only the same normalized name (a company picked from a list),
@@ -136,12 +151,14 @@ export function whoAt(
   if (query === "") throw new UsageError("company name is empty");
   const includeFormer = opts.includeFormer ?? true;
 
-  const norms = db
-    .all<{ n: string }>(
-      "SELECT DISTINCT company_norm AS n FROM employment_observations WHERE company_norm IS NOT NULL",
-    )
-    .map((r) => r.n)
-    .filter((n) => (opts.exact ? n === query : companyMatches(query, n)));
+  const norms = companyNorms(db).filter((n) =>
+    opts.exact ? n === query : companyMatches(query, n),
+  );
+  return peopleAt(db, norms, includeFormer);
+}
+
+/** People with a job at any of these normalized company names, sorted as `whoAt` does. */
+export function peopleAt(db: SqlDatabase, norms: string[], includeFormer = true): WhoAtRow[] {
   if (norms.length === 0) return [];
   const matched = new Set(norms);
 
@@ -310,7 +327,11 @@ type ContactRow = {
 };
 
 /** Look up a contact by profile URL or name substring. One match gives detail; several give a list. */
-export function show(db: SqlDatabase, query: string): ContactDetail | ContactMatch[] {
+export function show(
+  db: SqlDatabase,
+  query: string,
+  opts: { now?: Date } = {},
+): ContactDetail | ContactMatch[] {
   const q = query.trim();
   if (q === "") throw new UsageError("show needs a name or profile URL");
   const url = normalizeProfileUrl(q);
@@ -340,16 +361,20 @@ export function show(db: SqlDatabase, query: string): ContactDetail | ContactMat
     });
   }
 
-  return detail(db, found[0] as ContactRow);
+  return detail(db, found[0] as ContactRow, opts.now);
 }
 
 /** One contact by its database id, or null. For links: names repeat and profile URLs can be missing. */
-export function showById(db: SqlDatabase, id: number): ContactDetail | null {
+export function showById(
+  db: SqlDatabase,
+  id: number,
+  opts: { now?: Date } = {},
+): ContactDetail | null {
   const c = db.get<ContactRow>("SELECT * FROM contacts WHERE id = $id", { id });
-  return c ? detail(db, c) : null;
+  return c ? detail(db, c, opts.now) : null;
 }
 
-function detail(db: SqlDatabase, c: ContactRow): ContactDetail {
+function detail(db: SqlDatabase, c: ContactRow, now: Date = new Date()): ContactDetail {
   const history = db
     .all<{ company: string | null; title: string | null; observed_on: string }>(
       `SELECT company, title, observed_on FROM employment_observations
@@ -365,6 +390,10 @@ function detail(db: SqlDatabase, c: ContactRow): ContactDetail {
        FROM interactions WHERE contact_id = $id GROUP BY kind`,
     { id: c.id },
   );
+  const directions = db.all("SELECT DISTINCT direction FROM interactions WHERE contact_id = $id", {
+    id: c.id,
+  }).length;
+  const own = getNote(db, c.id);
 
   const byKind: Record<string, number> = {};
   let total = 0;
@@ -387,6 +416,9 @@ function detail(db: SqlDatabase, c: ContactRow): ContactDetail {
     current: current ? { company: current.company, title: current.title } : null,
     history,
     interactions: { total, byKind, first, last },
+    strength: own?.strength ?? null,
+    estimate: estimateStrength({ interactions: total, bothWays: directions > 1, last }, now),
+    note: own?.note ?? null,
   };
 }
 

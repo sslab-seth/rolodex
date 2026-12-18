@@ -1,4 +1,5 @@
 // Page controller: reads the address, asks the Worker, shows a view.
+import type { ContactDetail } from "../core/index";
 import { AppError, Client } from "./client";
 import { readDrop, readPick } from "./files";
 import type { Api, ImportInput, Source } from "./protocol";
@@ -17,10 +18,17 @@ import {
   importerView,
   importSummary,
   loadingView,
+  type NoteInput,
+  noteForm,
   type Page,
   parseRoute,
+  restoreSummary,
   searchView,
   startView,
+  type TargetActions,
+  targetControl,
+  targetsSection,
+  targetsView,
 } from "./views";
 
 const byId = (id: string): HTMLElement => {
@@ -38,6 +46,8 @@ const client = new Client(
 
 /** Set while the user's own storage is open in the current Worker. */
 let storage: Api["open"]["data"]["storage"] | null = null;
+/** An in-memory session ended with its Worker. Its contact ids mean nothing in another database. */
+let memoryLost = false;
 /** The open in progress, shared so overlapping renders can't restart each other's Worker. */
 let opening: Promise<Api["open"]["data"]> | null = null;
 /** An import or delete is running. One at a time. */
@@ -45,6 +55,11 @@ let busy = false;
 /** Goes up with each render, so a slow reply can't replace a newer view. */
 let turn = 0;
 let firstRender = true;
+/** The address of the view on screen, to go back to if the user stays to save a note. */
+let shownHash = location.hash;
+
+/** The note form marks itself while it holds changes that aren't saved (views.ts). */
+const unsavedForm = () => view.querySelector("[data-unsaved]");
 
 const isCode = (e: unknown, code: string) => e instanceof AppError && e.code === code;
 
@@ -101,19 +116,54 @@ function restart(): void {
   storage = null;
 }
 
+/** Open the user's storage if this Worker hasn't yet. */
+async function ensureOpen(): Promise<void> {
+  if (storage !== null) return;
+  opening ??= client.openMine().finally(() => {
+    opening = null;
+  });
+  storage = (await opening).storage;
+}
+
+/** The Worker stopped, and its open databases with it. */
+function workerLost(): void {
+  if (storage === "memory") memoryLost = true;
+  storage = null;
+}
+
+/** Before changing data from a view already on screen: reopen storage if its Worker stopped. */
+async function ensureSameData(source: Source): Promise<void> {
+  if (source !== "mine") return;
+  if (memoryLost) throw new AppError("WORKER_FAILED", "the in-memory session is gone");
+  await ensureOpen();
+}
+
 /** Build the view for a page whose data source is open. */
 async function pageView(source: Source, page: Page): Promise<HTMLElement> {
   switch (page.name) {
-    case "company":
-      return companyView(
+    case "company": {
+      const { company } = page;
+      const [rows, target] = await Promise.all([
+        client.request("whoAt", source, { company, exact: true }),
+        client.request("findTarget", source, { company }),
+      ]);
+      const control = targetControl(
         source,
-        page.company,
-        await client.request("whoAt", source, { company: page.company, exact: true }),
+        target !== null,
+        () => void addCompany(source, company, control),
       );
-    case "contact":
-      return contactView(
+      return companyView(source, company, rows, control);
+    }
+    case "contact": {
+      const contact = await client.request("contact", source, { contactId: page.contactId });
+      const form = contact && noteForm(source, contact, (v) => saveNote(source, contact, v));
+      return contactView(source, contact, form);
+    }
+    case "targets":
+      return targetsView(
         source,
-        await client.request("contact", source, { contactId: page.contactId }),
+        await client.request("targets", source, {}),
+        targetActions(source, page),
       );
     case "search":
       return searchView(
@@ -122,17 +172,29 @@ async function pageView(source: Source, page: Page): Promise<HTMLElement> {
         await client.request("search", source, { text: page.text }),
       );
     case "home": {
-      const [stats, where, lostTouch] = await Promise.all([
+      const [stats, where, lostTouch, targets] = await Promise.all([
         client.request("stats", source, {}),
         client.request("where", source, { limit: 25 }),
         client.request("lostTouch", source, { limit: 10 }),
+        client.request("targets", source, {}),
       ]);
       if (source === "mine" && stats.imports.length === 0) return startView(importer());
       return dashboardView(
         source,
-        { stats, where, lostTouch },
+        {
+          stats,
+          where,
+          lostTouch,
+          targets: targetsSection(source, targets, targetActions(source, page)),
+        },
         source === "mine"
-          ? { importer: importer(), saved: storage === "opfs", onDelete: confirmDelete }
+          ? {
+              importer: importer(),
+              saved: storage === "opfs",
+              onDownload: () => void downloadNotes().then((line) => notify([line])),
+              onRestore: (file) => void restoreNotes(file),
+              onDelete: confirmDelete,
+            }
           : null,
       );
     }
@@ -147,14 +209,12 @@ async function render(): Promise<void> {
   try {
     if (source === "mine" && storage === null) {
       view.replaceChildren(loadingView());
-      opening ??= client.openMine().finally(() => {
-        opening = null;
-      });
-      storage = (await opening).storage;
+      await ensureOpen();
+      memoryLost = false;
     }
     next = await pageView(source, page);
   } catch (e) {
-    if (isCode(e, "WORKER_FAILED")) storage = null; // its databases went with it
+    if (isCode(e, "WORKER_FAILED")) workerLost();
     if (mineTurn !== turn) return;
     if (isCode(e, "STORAGE_UNAVAILABLE")) {
       next = blockedView({ retry, memory: () => void continueInMemory() });
@@ -176,11 +236,120 @@ function retry(): void {
 async function continueInMemory(): Promise<void> {
   try {
     storage = (await client.request("open", "mine", { allowMemory: true })).storage;
+    memoryLost = false;
   } catch (e) {
     showView(errorView(e, retry));
     return;
   }
   await render();
+}
+
+// --- Notes and targets ---
+
+/** Show an error without leaving the view, so nothing typed is lost. */
+function fail(e: unknown): void {
+  // NOT_OPEN: the Worker stopped while idle, and a new one answered.
+  if (isCode(e, "WORKER_FAILED") || isCode(e, "NOT_OPEN")) workerLost();
+  notify([errorText(e)], "error");
+}
+
+async function saveNote(
+  source: Source,
+  contact: ContactDetail,
+  value: NoteInput,
+): Promise<ContactDetail | null> {
+  try {
+    await ensureSameData(source);
+    const saved = await client.request("setNote", source, { contactId: contact.id, ...value });
+    notify([`Saved your notes on ${contact.name}.`]);
+    return saved;
+  } catch (e) {
+    fail(e);
+    return null;
+  }
+}
+
+/** Change the target list, then redraw only its part of the page and keep the focus there. */
+function targetActions(source: Source, page: Page): TargetActions {
+  const change = async (run: () => Promise<string>) => {
+    const shown = turn;
+    try {
+      await ensureSameData(source);
+      const line = await run();
+      const targets = await client.request("targets", source, {});
+      if (shown !== turn) return; // the user has gone to another view
+      const draw = page.name === "targets" ? targetsView : targetsSection;
+      view
+        .querySelector(".targets")
+        ?.replaceWith(draw(source, targets, targetActions(source, page)));
+      notify([line]);
+      document.getElementById("add-target")?.focus();
+    } catch (e) {
+      fail(e);
+    }
+  };
+  return {
+    add: (company) =>
+      void change(async () => {
+        const { target, added } = await client.request("addTarget", source, { company });
+        return added
+          ? `Added ${target.name} to your targets.`
+          : `${target.name} is already on your target list.`;
+      }),
+    remove: (target) =>
+      void change(async () => {
+        await client.request("removeTarget", source, { targetId: target.id });
+        return `Removed ${target.name} from your targets.`;
+      }),
+  };
+}
+
+async function addCompany(source: Source, company: string, control: HTMLElement): Promise<void> {
+  try {
+    await ensureSameData(source);
+    const { target } = await client.request("addTarget", source, { company });
+    notify([`Added ${target.name} to your targets.`]);
+    const next = targetControl(source, true, () => {});
+    control.replaceWith(next);
+    next.querySelector("a")?.focus();
+  } catch (e) {
+    fail(e);
+  }
+}
+
+/** Start the download. Resolves to a line saying what happened; never rejects. */
+async function downloadNotes(): Promise<string> {
+  try {
+    await ensureSameData("mine");
+    const { text, people, targets } = await client.request("backup", "mine", {});
+    if (people + targets === 0) return "You have no notes, strengths or targets to download yet.";
+    const url = URL.createObjectURL(new Blob([text], { type: "application/json" }));
+    const a = el("a", { href: url, download: `rolodex-notes-${today()}.json`, hidden: "" });
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60_000); // Safari reads it after the click returns
+    return `Downloading notes on ${people} ${people === 1 ? "person" : "people"} and ${targets} ${targets === 1 ? "target" : "targets"}. Check the file is there before you delete anything.`;
+  } catch (e) {
+    if (isCode(e, "WORKER_FAILED") || isCode(e, "NOT_OPEN")) workerLost();
+    return `The download didn't work. ${errorText(e)}`;
+  }
+}
+
+async function restoreNotes(file: File): Promise<void> {
+  if (busy) return;
+  busy = true;
+  notify(["Restoring…"]);
+  try {
+    await ensureSameData("mine");
+    const result = await client.request("restore", "mine", { file });
+    notify(restoreSummary(result));
+    if (parseRoute(location.hash).source === "mine" && !unsavedForm()) await render();
+  } catch (e) {
+    fail(e);
+  } finally {
+    busy = false;
+  }
 }
 
 // --- Import ---
@@ -231,7 +400,8 @@ async function importFrom(
         // Asks the browser not to clear the data on its own. It may say no.
         void navigator.storage?.persist?.().catch(() => false);
       }
-      if (parseRoute(location.hash).source === "mine") await render();
+      // The user may have opened a contact and started a note while this ran.
+      if (parseRoute(location.hash).source === "mine" && !unsavedForm()) await render();
     } catch (e) {
       if (!isCode(e, "EXPORT_DATE_REQUIRED")) throw e;
       notify(["This export needs a date."]);
@@ -240,8 +410,8 @@ async function importFrom(
   } catch (e) {
     notify([errorText(e)], "error");
     if (isCode(e, "WORKER_FAILED")) {
-      storage = null;
-      await render();
+      workerLost();
+      if (!unsavedForm()) await render();
     }
   } finally {
     busy = false;
@@ -252,7 +422,7 @@ async function importFrom(
 
 function confirmDelete(): void {
   if (busy) return;
-  const dialog = deleteDialog(storage === "opfs", () => void deleteData());
+  const dialog = deleteDialog(storage === "opfs", downloadNotes, () => void deleteData());
   document.body.append(dialog);
   dialog.showModal();
 }
@@ -279,7 +449,23 @@ async function deleteData(): Promise<void> {
 
 // --- Events ---
 
+const LEAVE = "Your changes to this note aren't saved. Leave without saving?";
+
+window.addEventListener("beforeunload", (e) => {
+  if (unsavedForm()) e.preventDefault();
+});
+
 window.addEventListener("hashchange", () => {
+  const form = unsavedForm();
+  if (form) {
+    if (!window.confirm(LEAVE)) {
+      // The address has already changed. Put it back; this fires no hashchange.
+      history.pushState(null, "", shownHash || "#/");
+      return;
+    }
+    form.removeAttribute("data-unsaved"); // asked once
+  }
+  shownHash = location.hash;
   if (!busy) notify([]);
   void render();
 });

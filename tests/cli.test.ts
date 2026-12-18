@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { existsSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import pkg from "../package.json" with { type: "json" };
 import { main } from "../src/cli/main";
@@ -82,6 +83,98 @@ describe("cli", () => {
         else expect(r.out().length).toBeGreaterThan(0);
       }
     }
+  });
+
+  test("notes, strengths, targets, backup and restore", async () => {
+    const t = makeIo();
+    await main(IMPORT, t.io);
+    const run = async (env: Record<string, string | undefined>, ...argv: string[]) => {
+      const r = makeIo();
+      r.io.env = env;
+      const code = await main(argv, r.io);
+      return { code, out: r.out(), err: r.err() };
+    };
+    const mine = (...argv: string[]) => run(t.io.env, ...argv);
+
+    const plain = (await mine("show", "Ada")).out;
+    expect(plain).not.toContain("strength");
+    expect((await mine("strength", "Ada", "Example", "5")).out).toBe(
+      "Set Ada Example to 5 of 5.\n",
+    );
+    expect((await mine("note", "Ada", "--text", "Likes tea\nand maps")).code).toBe(0);
+    const shown = (await mine("show", "Ada")).out;
+    expect(shown).toContain(
+      "  strength:     5 of 5\n  note:         Likes tea\n                and maps\n",
+    );
+    expect(JSON.parse((await mine("show", "Ada", "--json")).out)).toMatchObject({ strength: 5 });
+
+    expect((await mine("target", "list")).out).toContain("No targets yet");
+    expect((await mine("target", "add", "Acme")).out).toBe("Added Acme.\n");
+    expect((await mine("target", "add", "Acme,", "Inc.")).out).toBe("Acme is already a target.\n");
+    expect((await mine("target", "list")).out).toMatch(
+      /Acme +Ada Example +Acme, Inc\. +current +5 +2/,
+    );
+    const list = JSON.parse((await mine("target", "list", "--json")).out);
+    expect(list[0].paths.map((p: { name: string }) => p.name)).toEqual([
+      "Ada Example",
+      "Ben Sample",
+    ]);
+
+    const file = join(tmpDir(), "notes.json");
+    expect(JSON.parse((await mine("backup", file, "--json")).out)).toEqual({
+      file,
+      people: 1,
+      targets: 1,
+    });
+    expect(statSync(file).mode & 0o777).toBe(0o600);
+    expect((await mine("backup", file)).code).toBe(2); // never overwrites
+
+    const other = makeIo().io.env;
+    const early = await run(other, "restore", file);
+    expect(early.out).toContain("targets added: 1");
+    expect(early.out).toContain("linkedin.com/in/test-ada");
+    await run(other, ...IMPORT);
+    expect(JSON.parse((await run(other, "restore", file, "--json")).out)).toMatchObject({
+      restored: 1,
+      notFound: [],
+    });
+    expect((await run(other, "show", "Ada")).out).toBe(shown);
+
+    expect((await mine("target", "remove", "acme inc")).out).toBe("Removed Acme.\n");
+    expect((await mine("target", "remove", "acme")).code).toBe(1);
+    expect((await mine("note", "Ada", "--clear")).code).toBe(0);
+    expect((await mine("strength", "Ada", "clear")).code).toBe(0);
+    expect((await mine("show", "Ada")).out).toBe(plain);
+  });
+
+  test("note and target mistakes", async () => {
+    const t = makeIo();
+    await main(IMPORT, t.io);
+    for (const cmd of [
+      ["note", "Ada"],
+      ["note", "Ada", "--text", "x", "--clear"],
+      ["note", "Ada", "--text", "x".repeat(5001)],
+      ["strength", "Ada", "6"],
+      ["strength", "5"],
+      ["target"],
+      ["target", "add"],
+      ["target", "add", ",,"],
+      ["target", "list", "x"],
+      ["backup"],
+      ["restore", "no-such-file.json"],
+      ["stats", "--clear"],
+    ]) {
+      expect(await main(cmd, t.io), cmd.join(" ").slice(0, 40)).toBe(2);
+    }
+    expect(await main(["strength", "ex", "3"], t.io)).toBe(1); // two people match
+    expect(await main(["strength", "nobody", "3"], t.io)).toBe(1);
+
+    const bad = join(tmpDir(), "bad.json");
+    writeFileSync(bad, '{"format":"rolodex-notes","version":1,"note":"SENTINEL');
+    const fresh = makeIo();
+    expect(await main(["restore", bad], fresh.io)).toBe(1);
+    expect(fresh.err()).not.toContain("SENTINEL");
+    expect(existsSync(bad)).toBe(true);
   });
 
   test("import twice says already imported", async () => {

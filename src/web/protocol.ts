@@ -4,7 +4,10 @@ import type {
   ContactMatch,
   ImportResult,
   LostTouchRow,
+  RestoreResult,
   Stats,
+  Target,
+  TargetRow,
   WhereResult,
   WhoAtRow,
 } from "../core/index";
@@ -40,6 +43,21 @@ export interface Api {
   lostTouch: { payload: { minDays?: number; limit?: number }; data: LostTouchRow[] };
   contact: { payload: { contactId: number }; data: ContactDetail | null };
   search: { payload: { text: string }; data: SearchResult };
+  /** Replies with the contact as saved. `null` clears the strength; blank text clears the note. */
+  setNote: {
+    payload: { contactId: number; strength: number | null; note: string };
+    data: ContactDetail | null;
+  };
+  targets: { payload: Record<never, never>; data: TargetRow[] };
+  findTarget: { payload: { company: string }; data: Target | null };
+  addTarget: { payload: { company: string }; data: { target: Target; added: boolean } };
+  removeTarget: { payload: { targetId: number }; data: boolean };
+  /** The notes file's text, with how many people and targets are in it. */
+  backup: {
+    payload: Record<never, never>;
+    data: { text: string; people: number; targets: number };
+  };
+  restore: { payload: { file: File }; data: RestoreResult };
   destroy: { payload: Record<never, never>; data: null };
 }
 

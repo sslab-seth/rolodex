@@ -1,7 +1,7 @@
 import { RolodexError } from "./errors";
 import type { SqlDatabase } from "./sql";
 
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
 
 export const MIGRATIONS: Record<number, string> = {
   1: `
@@ -64,6 +64,21 @@ export const MIGRATIONS: Record<number, string> = {
         ORDER BY o2.observed_on DESC, o2.import_id DESC, o2.id DESC
         LIMIT 1
       );
+  `,
+  2: `
+    CREATE TABLE contact_notes (
+      contact_id INTEGER PRIMARY KEY REFERENCES contacts(id),
+      strength INTEGER CHECK (strength BETWEEN 1 AND 5),
+      note TEXT,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE targets (
+      id INTEGER PRIMARY KEY,
+      name TEXT NOT NULL,
+      name_norm TEXT NOT NULL UNIQUE,
+      created_at TEXT NOT NULL
+    );
   `,
 };
 

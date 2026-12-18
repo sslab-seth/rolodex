@@ -7,7 +7,7 @@ Four releases reach v1. Target months are estimates. Each release stands on its 
 | Release | Target | Ships | Done when |
 | --- | --- | --- | --- |
 | v0.1 Local core | Jan 2027 | TypeScript core on Bun: LinkedIn importer, dated job history, SQLite store; network queries and the command-line tool; synthetic test fixtures | Real exports import cleanly, both full and post-2026-12-20 thin formats |
-| v0.2 Web app and MCP | Feb 2027 | Web app in the browser (nothing uploaded), MCP server, target-company list, notes and relationship strength; public demo with synthetic data. **The web app and demo are built:** [/app/](https://rolodex.sethwatson.ai/app/) | Public demo is live |
+| v0.2 Web app and MCP | Feb 2027 | Web app in the browser (nothing uploaded), MCP server, target-company list, notes and relationship strength; public demo with synthetic data. **The web app, demo, target list and notes are built:** [/app/](https://rolodex.sethwatson.ai/app/) | Public demo is live |
 | v0.3 Trusted circle | Mar 2027 | Sign in with any AT Protocol account; personal Space; circle status; lexicons published | A seeker can share status with a circle of real members |
 | v0.4 Warm intros (v1) | Apr 2027 | Intro Spaces, request and response, optional encryption, invite links for connectors | Intros run end to end; docs complete |
 

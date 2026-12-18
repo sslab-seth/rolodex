@@ -2,14 +2,22 @@
 import { baseName } from "../core/archive";
 import type { BrowserDb } from "../core/browser";
 import {
+  addTarget,
+  checkBackupSize,
+  createBackup,
   type ExportSource,
+  findTarget,
   importExport,
+  listTargets,
   lostTouch,
   openExportBytes,
   openExportFile,
   openExportFiles,
   RolodexError,
+  removeTarget,
+  restoreBackup,
   type SqlDatabase,
+  setNote,
   show,
   showById,
   stats,
@@ -37,11 +45,19 @@ export interface HandlerDeps {
 
 const SAMPLE = { seed: 203, connections: 180, messages: 700 };
 const SAMPLE_NAME = "Complete_LinkedInDataExport_12-15-2026.zip";
+const SAMPLE_TARGETS = ["Acme", "Hooli", "Wayne Enterprises"];
 
 /** Only rolodex's own messages are safe to show; anything else could quote user data. */
 function toReplyError(e: unknown): ReplyError {
   if (e instanceof RolodexError) return { code: e.code, message: e.message };
   return { code: "INTERNAL", message: "unexpected error" };
+}
+
+/** Files never go into the sample: notes and targets there are edited by hand, in memory. */
+function refuseSample(req: Request): void {
+  if (req.source === "sample") {
+    throw new RolodexError("sample data can't be changed", "SAMPLE_READ_ONLY");
+  }
 }
 
 function openInput(input: ImportInput, exportDate?: string): Promise<ExportSource> {
@@ -92,6 +108,7 @@ export function createHandler(deps: HandlerDeps): (req: Request) => Promise<Repl
     const opened = await deps.openSample();
     const zip = toZip(generateExport(SAMPLE));
     importExport(opened.db, await openExportBytes(zip, SAMPLE_NAME));
+    for (const name of SAMPLE_TARGETS) addTarget(opened.db, name);
     sample = opened;
     return opened;
   }
@@ -112,9 +129,7 @@ export function createHandler(deps: HandlerDeps): (req: Request) => Promise<Repl
       case "open":
         return { storage: store.storage, stats: stats(db) };
       case "import":
-        if (req.source === "sample") {
-          throw new RolodexError("sample data can't be changed", "SAMPLE_READ_ONLY");
-        }
+        refuseSample(req);
         return importExport(db, await openInput(req.input, req.exportDate));
       case "stats":
         return stats(db);
@@ -128,6 +143,29 @@ export function createHandler(deps: HandlerDeps): (req: Request) => Promise<Repl
         return showById(db, req.contactId);
       case "search":
         return search(db, req.text);
+      case "setNote":
+        setNote(db, req.contactId, { strength: req.strength, note: req.note });
+        return showById(db, req.contactId);
+      case "targets":
+        return listTargets(db);
+      case "findTarget":
+        return findTarget(db, req.company);
+      case "addTarget":
+        return addTarget(db, req.company);
+      case "removeTarget":
+        return removeTarget(db, req.targetId);
+      case "backup": {
+        const backup = createBackup(db);
+        return {
+          text: `${JSON.stringify(backup, null, 2)}\n`,
+          people: backup.notes.length,
+          targets: backup.targets.length,
+        };
+      }
+      case "restore":
+        refuseSample(req);
+        checkBackupSize(req.file.size); // before reading any of it
+        return restoreBackup(db, await req.file.text());
       case "destroy":
         // Forget it first: after a failed delete the handle is closed and unusable anyway.
         if (req.source === "sample") sample = null;

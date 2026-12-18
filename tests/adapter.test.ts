@@ -139,7 +139,7 @@ describe.each([
     const db = await make();
     migrate(db);
     migrate(db);
-    expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(1);
+    expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(2);
     db.exec("PRAGMA user_version = 99");
     let err: unknown;
     try {

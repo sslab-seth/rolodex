@@ -4,10 +4,15 @@ import type {
   ContactDetail,
   ImportResult,
   LostTouchRow,
+  RestoreResult,
   Stats,
+  Target,
+  TargetPath,
+  TargetRow,
   WhereResult,
   WhoAtRow,
 } from "../core/index";
+import { MAX_NOTE_CHARS } from "../core/notes";
 import { AppError } from "./client";
 import type { SearchResult, Source } from "./protocol";
 
@@ -15,6 +20,7 @@ import type { SearchResult, Source } from "./protocol";
 
 export type Page =
   | { name: "home" }
+  | { name: "targets" }
   | { name: "company"; company: string }
   | { name: "contact"; contactId: number }
   | { name: "search"; text: string };
@@ -25,7 +31,7 @@ export interface Route {
 }
 
 /**
- * `#/`, `#/company/<name>`, `#/contact/<id>`, `#/search/<text>`, each also under
+ * `#/`, `#/targets`, `#/company/<name>`, `#/contact/<id>`, `#/search/<text>`, each also under
  * `#/sample/`. The source is in the address because contact ids differ between
  * the two databases: Back and reload must not open the wrong person.
  */
@@ -35,6 +41,7 @@ export function parseRoute(hash: string): Route {
   if (source === "sample") parts.shift();
   const home: Route = { source, page: { name: "home" } };
   const [name, raw] = parts;
+  if (name === "targets" && !raw) return { source, page: { name } };
   if (parts.length !== 2 || !raw) return home;
   let value: string;
   try {
@@ -56,6 +63,8 @@ export function hashFor(source: Source, page: Page): string {
   switch (page.name) {
     case "home":
       return base;
+    case "targets":
+      return `${base}targets`;
     case "company":
       return `${base}company/${encodeURIComponent(page.company)}`;
     case "contact":
@@ -78,7 +87,14 @@ const ERROR_TEXT: Record<string, string> = {
   TOO_MANY: "Add one export at a time.",
   SCHEMA_TOO_NEW:
     "Your saved data was made by a newer version of rolodex. Reload the page to update.",
+  NOTE_TOO_LONG: `That note is too long. Notes can have up to ${MAX_NOTE_CHARS.toLocaleString("en-US")} characters.`,
+  CONTACT_NOT_FOUND: "This person isn't in your imported exports any more.",
+  BACKUP_ERROR:
+    "That isn't a notes file rolodex can use, or it's damaged. Nothing was changed. Choose the .json file you downloaded from rolodex.",
+  BACKUP_TOO_NEW:
+    "That notes file was made by a newer version of rolodex. Reload the page to update, then try again.",
   WORKER_FAILED: "Rolodex stopped unexpectedly. Try again, or reload the page.",
+  NOT_OPEN: "Rolodex stopped unexpectedly. Try again, or reload the page.",
 };
 
 /** Plain wording for an error, by code. Never the underlying message, which may be CLI phrasing. */
@@ -117,6 +133,27 @@ export function importSummary(r: ImportResult): string[] {
   for (const w of r.warnings) lines.push(`Note: ${w}.`);
   return lines;
 }
+
+/** What a restore did, as separate lines. */
+export function restoreSummary(r: RestoreResult): string[] {
+  const lines = [
+    `Restored notes for ${plural(r.restored, "person", "people")} and added ${plural(r.targetsAdded, "target")}.`,
+  ];
+  if (r.kept > 0) {
+    lines.push(
+      `Kept what you already had for ${plural(r.kept, "person", "people")}, because it's the same or newer.`,
+    );
+  }
+  if (r.notFound.length > 0) {
+    lines.push(
+      `Couldn't find ${plural(r.notFound.length, "person", "people")} from the file. Import the export that lists them, then restore the file again.`,
+    );
+  }
+  return lines;
+}
+
+const strengthText = (p: { strength: number | null; estimate: number }) =>
+  p.strength === null ? `${p.estimate} of 5 (estimate)` : `${p.strength} of 5 (yours)`;
 
 /** A link to a stored profile, or null unless it is a LinkedIn profile address. */
 export function profileHref(profileUrl: string | null): string | null {
@@ -179,6 +216,9 @@ const companyLink = (source: Source, company: string) =>
 
 const backLink = (source: Source) =>
   el("p", {}, el("a", { href: hashFor(source, { name: "home" }) }, "Back to your network"));
+
+const targetsLink = (source: Source, text: string) =>
+  el("a", { href: hashFor(source, { name: "targets" }) }, text);
 
 // --- Views ---
 
@@ -332,16 +372,136 @@ function searchForm(source: Source, value: string): HTMLElement {
   return form;
 }
 
+export interface TargetActions {
+  add(company: string): void;
+  remove(target: Target): void;
+}
+
+const ESTIMATE_HINT =
+  "Strength is your own 1 to 5 where you've set one. Otherwise it's a rough estimate from how often and how recently you were in touch. Open a person to set yours.";
+
+function addTargetForm(on: TargetActions): HTMLFormElement {
+  const input = el("input", { id: "add-target", autocomplete: "off", maxlength: "200" });
+  const form = el(
+    "form",
+    {},
+    el("label", { for: "add-target" }, "Add a company you want to work for"),
+    el(
+      "div",
+      { class: "search-row" },
+      input,
+      el("button", { type: "submit", class: "button" }, "Add"),
+    ),
+  );
+  form.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const company = input.value.trim();
+    if (company !== "") on.add(company);
+  });
+  return form;
+}
+
+const pathCells = (source: Source, p: TargetPath): Child[] => [
+  contactLink(source, p),
+  p.title ?? "Unknown",
+  // The matched name, because "Target" also finds "Target Media".
+  `${p.company ?? "Unknown"}${p.status === "former" ? " (used to work there)" : ""}`,
+  strengthText(p),
+];
+
+/** The dashboard's target list: the best way into each company. */
+export function targetsSection(
+  source: Source,
+  targets: TargetRow[],
+  on: TargetActions,
+): HTMLElement {
+  const node = section(
+    "Your target companies",
+    addTargetForm(on),
+    targets.length === 0
+      ? el("p", { class: "hint" }, "Add one to see your best way in.")
+      : table(
+          "Your target companies",
+          ["Target", "Best path", "Title", "Company", "Strength", "People"],
+          targets.map((t) => {
+            const [best] = t.paths;
+            return [
+              t.name,
+              ...(best ? pathCells(source, best) : ["No one you know yet", "", "", ""]),
+              number.format(t.paths.length),
+            ];
+          }),
+        ),
+    targets.length === 0
+      ? null
+      : el("p", {}, targetsLink(source, "See every path, or edit the list")),
+    targets.length === 0 ? null : el("p", { class: "hint" }, ESTIMATE_HINT),
+  );
+  node.classList.add("targets");
+  return node;
+}
+
+/** Every target with every path, strongest first. */
+export function targetsView(source: Source, targets: TargetRow[], on: TargetActions): HTMLElement {
+  return el(
+    "div",
+    { class: "targets" },
+    backLink(source),
+    heading("Your target companies"),
+    addTargetForm(on),
+    el("p", { class: "hint" }, ESTIMATE_HINT),
+    ...targets.map((t) => {
+      const remove = button("Remove", () => on.remove(t), "button secondary");
+      remove.setAttribute("aria-label", `Remove ${t.name} from your targets`);
+      return section(
+        t.name,
+        t.paths.length === 0
+          ? el("p", {}, "No one you know works or worked here, as far as your exports show.")
+          : table(
+              `Paths into ${t.name}`,
+              ["Name", "Title", "Company", "Strength", "Interactions", "Last contact"],
+              t.paths.map((p) => [
+                ...pathCells(source, p),
+                number.format(p.interactions),
+                p.lastInteraction ? formatDate(p.lastInteraction) : "None recorded",
+              ]),
+            ),
+        el("div", { class: "actions" }, remove),
+      );
+    }),
+  );
+}
+
+/** A company page's target control: a button, or a note that it's on the list. */
+export function targetControl(source: Source, isTarget: boolean, onAdd: () => void): HTMLElement {
+  return el(
+    "p",
+    { class: "target-control" },
+    ...(isTarget
+      ? ["On your ", targetsLink(source, "target list"), "."]
+      : [button("Add to targets", onAdd, "button secondary")]),
+  );
+}
+
 export interface DashboardData {
   stats: Stats;
   where: WhereResult;
   lostTouch: LostTouchRow[];
+  targets: HTMLElement;
+}
+
+export interface MineActions {
+  importer: HTMLElement;
+  saved: boolean;
+  onDownload(): void;
+  onRestore(file: File): void;
+  onDelete(): void;
 }
 
 export function dashboardView(
   source: Source,
   data: DashboardData,
-  mine: { importer: HTMLElement; saved: boolean; onDelete(): void } | null,
+  mine: MineActions | null,
 ): HTMLElement {
   const { stats, where, lostTouch } = data;
   const total = (n: number, label: string) =>
@@ -358,6 +518,7 @@ export function dashboardView(
       total(stats.contacts, "People in total"),
       total(where.unknown, "Connections with no known company"),
     ),
+    data.targets,
     section(
       "Where your connections work",
       where.companies.length === 0
@@ -416,11 +577,43 @@ export function dashboardView(
           "p",
           {},
           mine.saved
-            ? "Your network is stored in this browser only. Keep your export file too: browsers can clear a site's data, and Safari may do so if you don't visit for a week. Importing it again is safe."
-            : "Nothing is being saved. Keep your export file, so you can import it again.",
+            ? "Your network is stored in this browser only. Keep your export file too: browsers can clear a site's data, and Safari may do so if you don't visit for a week. Importing it again is safe, but it won't bring back your notes, strengths or targets."
+            : "Nothing is being saved. Keep your export file, so you can import it again, and download your notes before you close this tab.",
         ),
-        button("Delete my data", mine.onDelete, "button danger"),
+        el(
+          "p",
+          {},
+          "Download your notes, strengths and targets to keep a copy. The file isn't encrypted: anyone who has it can read it.",
+        ),
+        el(
+          "div",
+          { class: "actions" },
+          button("Download my notes", mine.onDownload),
+          restorePicker(mine.onRestore),
+          button("Delete my data", mine.onDelete, "button danger"),
+        ),
       ),
+  );
+}
+
+/** A button that picks a notes file. */
+function restorePicker(onRestore: (file: File) => void): HTMLElement {
+  const input = el("input", {
+    type: "file",
+    hidden: "",
+    accept: ".json,application/json",
+    "aria-label": "Rolodex notes file",
+  });
+  input.addEventListener("change", () => {
+    const file = input.files?.[0];
+    input.value = ""; // so the same file can be picked again
+    if (file) onRestore(file);
+  });
+  return el(
+    "span",
+    {},
+    button("Restore notes", () => input.click(), "button secondary"),
+    input,
   );
 }
 
@@ -436,7 +629,12 @@ const peopleTable = (source: Source, caption: string, rows: WhoAtRow[]) =>
     ]),
   );
 
-export function companyView(source: Source, company: string, rows: WhoAtRow[]): HTMLElement {
+export function companyView(
+  source: Source,
+  company: string,
+  rows: WhoAtRow[],
+  target: HTMLElement,
+): HTMLElement {
   const current = rows.filter((r) => r.status === "current");
   const former = rows.filter((r) => r.status === "former");
   return el(
@@ -444,6 +642,7 @@ export function companyView(source: Source, company: string, rows: WhoAtRow[]): 
     {},
     backLink(source),
     heading(company),
+    target,
     section(
       "Work here now",
       current.length === 0
@@ -463,7 +662,97 @@ const KINDS: Record<string, [string, string]> = {
   endorsement_given: ["endorsement given", "endorsements given"],
 };
 
-export function contactView(source: Source, c: ContactDetail | null): HTMLElement {
+const STRENGTHS: [number, string][] = [
+  [1, "We've barely met"],
+  [2, "We've talked a little"],
+  [3, "We know each other"],
+  [4, "We know each other well"],
+  [5, "They'd vouch for me"],
+];
+
+export interface NoteInput {
+  strength: number | null;
+  note: string;
+}
+
+/**
+ * Strength picker and note box. While it holds unsaved changes the form has a
+ * `data-unsaved` attribute, which main.ts checks before leaving the page.
+ * `onSave` resolves to the contact as saved, or null if saving failed.
+ */
+export function noteForm(
+  source: Source,
+  c: ContactDetail,
+  onSave: (value: NoteInput) => Promise<ContactDetail | null>,
+): HTMLFormElement {
+  const radio = (value: string, label: string, checked: boolean) => {
+    const input = el("input", { type: "radio", name: "strength", value });
+    input.checked = checked;
+    return el("label", { class: "choice" }, input, label);
+  };
+  const text = el("textarea", {
+    id: "note",
+    rows: "5",
+    maxlength: String(MAX_NOTE_CHARS),
+    "aria-describedby": "note-hint",
+  });
+  text.value = c.note ?? "";
+  const save = el("button", { type: "submit", class: "button" }, "Save");
+  const form = el(
+    "form",
+    { class: "note-form" },
+    el(
+      "fieldset",
+      {},
+      el("legend", {}, "How well do you know them?"),
+      radio("", `Not set. Rolodex estimates ${c.estimate} of 5.`, c.strength === null),
+      ...STRENGTHS.map(([n, label]) => radio(String(n), `${n}: ${label}`, c.strength === n)),
+    ),
+    el("label", { for: "note" }, "Your note"),
+    text,
+    el(
+      "p",
+      { id: "note-hint", class: "hint" },
+      source === "sample"
+        ? "Try it out. Changes to sample data are gone when you close or reload this tab."
+        : "Stays on this device and isn't encrypted. LinkedIn can't bring it back, so download a copy from your network page now and then.",
+    ),
+    save,
+  );
+
+  const read = (): NoteInput => {
+    const picked = form.querySelector<HTMLInputElement>("input[name=strength]:checked")?.value;
+    return { strength: picked ? Number(picked) : null, note: text.value };
+  };
+  let saved = read();
+  const mark = () => {
+    const now = read();
+    form.toggleAttribute(
+      "data-unsaved",
+      now.strength !== saved.strength || now.note !== saved.note,
+    );
+  };
+  form.addEventListener("input", mark);
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (save.getAttribute("aria-disabled") === "true") return;
+    save.setAttribute("aria-disabled", "true"); // not `disabled`, which would drop the focus
+    const sent = read();
+    try {
+      if (await onSave(sent)) saved = sent;
+    } finally {
+      save.removeAttribute("aria-disabled");
+      mark(); // anything typed while saving is still unsaved
+    }
+  });
+  return form;
+}
+
+export function contactView(
+  source: Source,
+  c: ContactDetail | null,
+  note: HTMLElement | null,
+): HTMLElement {
   if (!c) {
     return el(
       "div",
@@ -499,6 +788,7 @@ export function contactView(source: Source, c: ContactDetail | null): HTMLElemen
       i.total > 0 ? fact("Last contact", formatDate(i.last)) : null,
       href ? fact("Profile", el("a", { href, rel: "noreferrer" }, "View on LinkedIn")) : null,
     ),
+    note && section("Your notes", note),
     section(
       "Job history",
       c.history.length === 0
@@ -549,23 +839,49 @@ export function searchView(source: Source, text: string, r: SearchResult): HTMLE
   );
 }
 
-/** A modal that asks before deleting. Escape and Cancel both keep the data. */
-export function deleteDialog(saved: boolean, onConfirm: () => void): HTMLDialogElement {
+/**
+ * A modal that asks before deleting. Escape and Cancel both keep the data.
+ * `download` resolves to the line to show: the page's own status is hidden behind the dialog.
+ */
+export function deleteDialog(
+  saved: boolean,
+  download: () => Promise<string>,
+  onConfirm: () => void,
+): HTMLDialogElement {
   const dialog = el("dialog", { "aria-labelledby": "delete-title" });
   const close = () => {
     dialog.close();
     dialog.remove();
   };
   dialog.addEventListener("close", () => dialog.remove());
+  const status = el("p", { role: "status" });
   dialog.append(
     el("h2", { id: "delete-title" }, "Delete your data?"),
     el(
       "p",
       {},
       saved
-        ? "This removes every contact and import from this browser. Your export file isn't touched, so you can import it again."
+        ? "This removes every contact and import from this browser. Your export file isn't touched, so you can import your contacts again."
         : "This removes what you imported in this tab. Data saved earlier in this browser isn't touched.",
     ),
+    el(
+      "p",
+      {},
+      el("strong", {}, "Your notes, strengths and targets will be gone for good."),
+      " Importing your export again won't bring them back. Download them first if you want to keep them.",
+    ),
+    el(
+      "div",
+      { class: "actions" },
+      button(
+        "Download my notes",
+        async () => {
+          status.textContent = await download();
+        },
+        "button secondary",
+      ),
+    ),
+    status,
     el(
       "div",
       { class: "actions" },

@@ -2,18 +2,28 @@
 import { parseArgs } from "node:util";
 import pkg from "../../package.json" with { type: "json" };
 import {
+  addTarget,
+  type ContactDetail,
+  createBackup,
   defaultDbPath,
+  findTarget,
   importExport,
+  listTargets,
   lostTouch,
   openDb,
   openExport,
   RolodexError,
+  readBackupFile,
+  removeTarget,
+  restoreBackup,
   type SqlDatabase,
+  setNote,
   show,
   stats,
   UsageError,
   where,
   whoAt,
+  writeBackupFile,
 } from "../core/bun";
 import { printJson, printTable } from "./format";
 
@@ -38,6 +48,12 @@ Usage:
   rolodex where [--limit N]
   rolodex show <name|profile-url>
   rolodex stats
+  rolodex note <name|profile-url> --text "..." | --clear
+  rolodex strength <name|profile-url> <1-5|clear>
+  rolodex target add|remove <company...>
+  rolodex target list
+  rolodex backup <file.json>
+  rolodex restore <file.json>
 
 Global options:
   --db <path>   Database file (default: $ROLODEX_DB, $XDG_DATA_HOME/rolodex/rolodex.db
@@ -45,6 +61,9 @@ Global options:
   --json        Print JSON instead of a table
   -h, --help    Show this help
   -v, --version Show the version
+
+A backup holds your notes, strengths and targets, which no LinkedIn export can
+bring back. Anyone who has the file can read it.
 
 Rolodex makes no network calls. Request your export at
 https://www.linkedin.com/mypreferences/d/download-my-data
@@ -59,6 +78,8 @@ const OPTIONS = {
   "current-only": { type: "boolean" },
   days: { type: "string" },
   limit: { type: "string" },
+  text: { type: "string" },
+  clear: { type: "boolean" },
 } as const;
 
 /** Which command-specific flags each command accepts. */
@@ -69,6 +90,11 @@ const COMMAND_FLAGS: Record<string, string[]> = {
   where: ["limit"],
   show: [],
   stats: [],
+  note: ["text", "clear"],
+  strength: [],
+  target: [],
+  backup: [],
+  restore: [],
 };
 const GLOBAL_FLAGS = new Set(["db", "json", "help", "version"]);
 
@@ -79,6 +105,19 @@ function positiveInt(value: string | undefined, flag: string): number | undefine
   }
   return Number(value);
 }
+
+/** The one person a name or profile URL means. Unlike `show`, a list is not an answer here. */
+function onePerson(db: SqlDatabase, query: string): ContactDetail {
+  const found = show(db, query);
+  if (!Array.isArray(found)) return found;
+  if (found.length === 0) throw new RolodexError("no one matches that name or profile URL");
+  throw new RolodexError(
+    `${found.length} people match; use a full name or profile URL (rolodex show lists them)`,
+  );
+}
+
+const strengthText = (p: { strength: number | null; estimate: number }) =>
+  p.strength === null ? `${p.estimate} (estimate)` : String(p.strength);
 
 /** Run the CLI. Returns the exit code: 0 ok, 1 rolodex error, 2 usage error. */
 export async function main(argv: string[], io: Io = defaultIo): Promise<number> {
@@ -222,6 +261,10 @@ export async function main(argv: string[], io: Io = defaultIo): Promise<number> 
                 : ""
             }`,
           ];
+          if (res.strength !== null) lines.push(`  strength:     ${res.strength} of 5`);
+          if (res.note !== null) {
+            lines.push(`  note:         ${res.note.replaceAll("\n", `\n${" ".repeat(16)}`)}`);
+          }
           let text = `${lines.join("\n")}\n`;
           if (res.history.length > 0) {
             text += `\nJob history (newest first):\n${printTable(
@@ -264,6 +307,131 @@ export async function main(argv: string[], io: Io = defaultIo): Promise<number> 
             )}`;
           }
           return text;
+        });
+        return 0;
+      }
+      case "note": {
+        const clear = values.clear === true;
+        if (args.length === 0 || clear === (values.text !== undefined)) {
+          throw new UsageError('usage: rolodex note <name|profile-url> --text "..." | --clear');
+        }
+        db = openDb(dbPath);
+        const who = onePerson(db, args.join(" "));
+        const saved = setNote(db, who.id, { note: clear ? null : values.text });
+        out(
+          {
+            id: who.id,
+            name: who.name,
+            strength: saved?.strength ?? null,
+            note: saved?.note ?? null,
+          },
+          () => `${saved?.note ? "Saved" : "Cleared"} the note for ${who.name}.\n`,
+        );
+        return 0;
+      }
+      case "strength": {
+        const value = args.at(-1) ?? "";
+        if (args.length < 2 || !/^(?:[1-5]|clear)$/.test(value)) {
+          throw new UsageError("usage: rolodex strength <name|profile-url> <1-5|clear>");
+        }
+        db = openDb(dbPath);
+        const who = onePerson(db, args.slice(0, -1).join(" "));
+        const strength = value === "clear" ? null : Number(value);
+        const saved = setNote(db, who.id, { strength });
+        out({ id: who.id, name: who.name, strength, note: saved?.note ?? null }, () =>
+          strength === null
+            ? `Cleared the strength for ${who.name}.\n`
+            : `Set ${who.name} to ${strength} of 5.\n`,
+        );
+        return 0;
+      }
+      case "target": {
+        const [action, ...rest] = args;
+        const company = rest.join(" ");
+        if (action === "list" && rest.length === 0) {
+          db = openDb(dbPath);
+          const rows = listTargets(db);
+          out(rows, () => {
+            if (rows.length === 0)
+              return "No targets yet. Add one with: rolodex target add <company>\n";
+            return printTable(
+              rows.map((t) => {
+                const best = t.paths[0];
+                return {
+                  target: t.name,
+                  best: best?.name ?? "No one yet",
+                  company: best?.company,
+                  status: best?.status,
+                  strength: best && strengthText(best),
+                  people: t.paths.length,
+                };
+              }),
+              [
+                { key: "target", header: "Target" },
+                { key: "best", header: "Best path" },
+                { key: "company", header: "Company" },
+                { key: "status", header: "Status" },
+                { key: "strength", header: "Strength" },
+                { key: "people", header: "People" },
+              ],
+            );
+          });
+          return 0;
+        }
+        if ((action !== "add" && action !== "remove") || rest.length === 0) {
+          throw new UsageError(
+            "usage: rolodex target add|remove <company>, or rolodex target list",
+          );
+        }
+        db = openDb(dbPath);
+        if (action === "add") {
+          const res = addTarget(db, company);
+          out(res, () =>
+            res.added ? `Added ${res.target.name}.\n` : `${res.target.name} is already a target.\n`,
+          );
+          return 0;
+        }
+        const target = findTarget(db, company);
+        if (!target) throw new RolodexError("that company is not a target");
+        removeTarget(db, target.id);
+        out({ target, removed: true }, () => `Removed ${target.name}.\n`);
+        return 0;
+      }
+      case "backup": {
+        const [file] = args;
+        if (!file || args.length > 1) throw new UsageError("usage: rolodex backup <file.json>");
+        db = openDb(dbPath);
+        const backup = createBackup(db);
+        writeBackupFile(file, printJson(backup));
+        const people = backup.notes.length;
+        const targets = backup.targets.length;
+        out(
+          { file, people, targets },
+          () =>
+            `Saved notes for ${people} people and ${targets} target(s) to ${file}.\n` +
+            "Anyone who has this file can read it.\n",
+        );
+        return 0;
+      }
+      case "restore": {
+        const [file] = args;
+        if (!file || args.length > 1) throw new UsageError("usage: rolodex restore <file.json>");
+        const text = readBackupFile(file);
+        db = openDb(dbPath);
+        const res = restoreBackup(db, text);
+        out(res, () => {
+          const lines = [
+            "Restored:",
+            `  people:        ${res.restored} (${res.kept} kept as they were, already as new)`,
+            `  targets added: ${res.targetsAdded}`,
+          ];
+          if (res.notFound.length > 0) {
+            lines.push(
+              `  not found:     ${res.notFound.length}; import the export that has them, then restore again:`,
+              ...res.notFound.map((k) => `    ${k}`),
+            );
+          }
+          return `${lines.join("\n")}\n`;
         });
         return 0;
       }

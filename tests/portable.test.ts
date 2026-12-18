@@ -42,6 +42,9 @@ test("portable entry points reach no Bun or Node APIs", () => {
   for (const f of [
     "core/import.ts",
     "core/queries.ts",
+    "core/notes.ts",
+    "core/targets.ts",
+    "core/backup.ts",
     "core/archive.ts",
     "core/schema.ts",
     "core/wasm.ts",

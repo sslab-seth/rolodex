@@ -11,7 +11,7 @@ Rolodex is an open-source, local-first tool for job seekers. It imports your Lin
 
 Optional network features, built on the [AT Protocol](https://atproto.com/) and its new [Spaces](https://atproto.com/blog/the-spaces-public-beta-is-now-live) feature, let you tell a trusted circle you're looking without your employer or the public seeing, and ask a mutual contact for an introduction they can approve, decline or forward.
 
-> **Status:** pre-alpha. The web app and the command line both import an export and answer these questions offline, except for target lists, which come next. See the [roadmap](docs/ROADMAP.md).
+> **Status:** pre-alpha. The web app and the command line both import an export and answer these questions offline. See the [roadmap](docs/ROADMAP.md).
 
 ## Why
 
@@ -29,7 +29,7 @@ LinkedIn began as a promise that your network was yours. Today it's the platform
 
 | Interface | Use |
 | --- | --- |
-| Web app | Runs in your browser at [rolodex.sethwatson.ai/app/](https://rolodex.sethwatson.ai/app/); the export is read on your device, never uploaded. Dashboard, company views and contact detail, with sample data to try. Intro inbox planned |
+| Web app | Runs in your browser at [rolodex.sethwatson.ai/app/](https://rolodex.sethwatson.ai/app/); the export is read on your device, never uploaded. Dashboard, target companies, company views, contact detail and your own notes, with sample data to try. Intro inbox planned |
 | Command line | Import, queries and scripting, with JSON output |
 | MCP server (planned) | Ask your network questions from Claude or another AI assistant (read-only by default) |
 
@@ -57,10 +57,18 @@ rolodex lost-touch --days 180        # people you once talked to, ranked by time
 rolodex where --limit 25             # where your connections work now
 rolodex show "Ada"                   # one contact: job history and interaction counts
 rolodex stats                        # totals and import history
+rolodex target add Acme              # companies you want to work for
+rolodex target list                  # your best way into each
+rolodex strength "Ada Example" 4     # how well you know someone, 1 to 5
+rolodex note "Ada Example" --text "Met at a meetup"
+rolodex backup notes.json            # save your notes, strengths and targets
+rolodex restore notes.json
 rolodex where --json                 # every command takes --json
 ```
 
 The export date comes from the file name; pass `--export-date YYYY-MM-DD` if you renamed the file. Importing the same export twice changes nothing, and a later export without company or position (LinkedIn's format from December 20, 2026) never erases what an earlier one recorded.
+
+Until you set a strength, rolodex shows an estimate from how often and how recently you were in touch. Notes, strengths and targets can't be recovered from LinkedIn, so back them up: importing an export again brings back your contacts, not your notes. The backup isn't encrypted.
 
 The database is one SQLite file that only you can read (mode 0600): `$ROLODEX_DB` if set, else `$XDG_DATA_HOME/rolodex/rolodex.db`, else `~/.local/share/rolodex/rolodex.db`. Use `--db <path>` to pick another file for one command. Rolodex makes no network calls.
 

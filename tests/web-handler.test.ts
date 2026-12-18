@@ -5,7 +5,10 @@ import type {
   ContactDetail,
   ImportResult,
   LostTouchRow,
+  RestoreResult,
   Stats,
+  Target,
+  TargetRow,
   WhereResult,
   WhoAtRow,
 } from "../src/core/index";
@@ -132,6 +135,76 @@ describe("web handler", () => {
     expect(await code(importZip(fixtureZip()), "sample")).toBe("SAMPLE_READ_ONLY");
     await ok({ type: "destroy" }, "sample");
     expect((await ok<Stats>({ type: "stats" })).contacts).toBe(10);
+  });
+
+  test("notes, targets, backup, delete, import and restore", async () => {
+    const { ok, code, importZip } = setup();
+    await ok({ type: "open" });
+    await ok(importZip(fixtureZip()));
+    const ada = async () =>
+      (await ok<SearchResult>({ type: "search", text: "Ada Ex" })).people[0]?.id as number;
+    const note = "<img src=x onerror=alert(1)>";
+    expect(
+      await ok<ContactDetail>({ type: "setNote", contactId: await ada(), strength: 5, note }),
+    ).toMatchObject({ strength: 5, note });
+    expect(await code({ type: "setNote", contactId: 1, strength: 6, note })).toBe("USAGE_ERROR");
+    expect(await code({ type: "setNote", contactId: 1, strength: 1, note: "x".repeat(5001) })).toBe(
+      "NOTE_TOO_LONG",
+    );
+    expect(await code({ type: "setNote", contactId: 999, strength: 1, note: "" })).toBe(
+      "CONTACT_NOT_FOUND",
+    );
+
+    expect(await ok<Target | null>({ type: "findTarget", company: "Acme, Inc." })).toBeNull();
+    await ok({ type: "addTarget", company: "Acme" });
+    const gone = await ok<{ target: Target }>({ type: "addTarget", company: "Globex" });
+    expect(await ok<boolean>({ type: "removeTarget", targetId: gone.target.id })).toBe(true);
+    expect(await ok<Target>({ type: "findTarget", company: "Acme, Inc." })).toMatchObject({
+      name: "Acme",
+    });
+    const before = await ok<TargetRow[]>({ type: "targets" });
+    expect(before[0]?.paths[0]).toMatchObject({ name: "Ada Example", strength: 5 });
+
+    const saved = await ok<{ text: string; people: number; targets: number }>({ type: "backup" });
+    expect(saved).toMatchObject({ people: 1, targets: 1 });
+    await ok({ type: "destroy" });
+    await ok({ type: "open" });
+    expect(await ok<TargetRow[]>({ type: "targets" })).toEqual([]);
+    await ok(importZip(fixtureZip()));
+    const file = new File([saved.text], "notes.json");
+    expect(await ok<RestoreResult>({ type: "restore", file })).toEqual({
+      restored: 1,
+      kept: 0,
+      notFound: [],
+      targetsAdded: 1,
+    });
+    expect((await ok<ContactDetail>({ type: "contact", contactId: await ada() })).note).toBe(note);
+
+    expect(await code({ type: "restore", file: new File(["{"], "x.json") })).toBe("BACKUP_ERROR");
+    const huge = { size: 60 * 1024 * 1024, text: () => Promise.reject(new Error("was read")) };
+    expect(await code({ type: "restore", file: huge as unknown as File })).toBe("BACKUP_ERROR");
+  });
+
+  test("sample starts with targets, and its edits never reach the user's data", async () => {
+    const { ok, code, importZip } = setup();
+    await ok({ type: "open" });
+    await ok(importZip(fixtureZip()));
+    const targets = await ok<TargetRow[]>({ type: "targets" }, "sample");
+    expect(targets).toHaveLength(3);
+    expect(targets.every((t) => t.paths.length > 0)).toBe(true);
+    await ok({ type: "setNote", contactId: 1, strength: 5, note: "sample" }, "sample");
+    await ok({ type: "addTarget", company: "Initech" }, "sample");
+    expect(await ok<ContactDetail>({ type: "contact", contactId: 1 }, "sample")).toMatchObject({
+      note: "sample",
+    });
+    expect(await ok<ContactDetail>({ type: "contact", contactId: 1 })).toMatchObject({
+      strength: null,
+      note: null,
+    });
+    expect(await ok<TargetRow[]>({ type: "targets" })).toEqual([]);
+    expect(await code({ type: "restore", file: new File(["{}"], "x.json") }, "sample")).toBe(
+      "SAMPLE_READ_ONLY",
+    );
   });
 
   test("sample works when storage is blocked", async () => {
