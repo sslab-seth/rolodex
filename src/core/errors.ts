@@ -5,8 +5,8 @@
 export class RolodexError extends Error {
   readonly code: string;
 
-  constructor(message: string, code = "ROLODEX_ERROR") {
-    super(message);
+  constructor(message: string, code = "ROLODEX_ERROR", options?: { cause?: unknown }) {
+    super(message, options);
     this.name = "RolodexError";
     this.code = code;
   }

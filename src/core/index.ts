@@ -1,9 +1,18 @@
-// Public core API. The CLI (and later the MCP server and web app) import only from here.
-export { ALLOWED_FILES, type ExportKind, type ExportSource, openExport } from "./archive";
-export { openDb, SCHEMA_VERSION } from "./db";
+// Portable core API: runs on Bun and in browsers. It imports no `bun:*` or
+// `node:*` module and does not touch the `Bun` or `process` globals
+// (tests/portable.test.ts enforces this). Interfaces import from `bun.ts`
+// (CLI, MCP server) or `browser.ts` (web app), which add the runtime pieces.
+export {
+  ALLOWED_FILES,
+  type ExportFileLike,
+  type ExportKind,
+  type ExportSource,
+  openExportBytes,
+  openExportFile,
+  openExportFiles,
+} from "./archive";
 export { ArchiveError, CsvError, ImportError, RolodexError, UsageError } from "./errors";
 export { type ImportCounts, type ImportResult, importExport } from "./import";
-export { defaultDbPath } from "./paths";
 export {
   type ContactDetail,
   type ContactMatch,
@@ -20,3 +29,6 @@ export {
   where,
   whoAt,
 } from "./queries";
+export { migrate, SCHEMA_VERSION } from "./schema";
+export type { SqlDatabase, SqlParams, SqlValue } from "./sql";
+export { WasmSqlDatabase } from "./wasm";

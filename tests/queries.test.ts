@@ -1,17 +1,8 @@
-import type { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { join } from "node:path";
-import type { ContactDetail, ContactMatch } from "../src/core/index";
-import {
-  importExport,
-  lostTouch,
-  openExport,
-  show,
-  stats,
-  UsageError,
-  where,
-  whoAt,
-} from "../src/core/index";
+import { openExport } from "../src/core/bun";
+import type { ContactDetail, ContactMatch, SqlDatabase } from "../src/core/index";
+import { importExport, lostTouch, show, stats, UsageError, where, whoAt } from "../src/core/index";
 import { levenshtein } from "../src/core/queries";
 import { writeFolder } from "./fixtures/generate";
 import {
@@ -25,7 +16,7 @@ import {
 } from "./helpers";
 
 const NOW = new Date("2026-12-17T12:00:00Z");
-let db: Database;
+let db: SqlDatabase;
 
 beforeEach(async () => {
   db = freshDb().db;

@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { defaultDbPath } from "../src/core/paths";
+import { defaultDbPath } from "../src/core/bun/paths";
 
 test("ROLODEX_DB wins", () => {
   expect(defaultDbPath({ ROLODEX_DB: "/x/r.db", XDG_DATA_HOME: "/xdg" })).toBe("/x/r.db");

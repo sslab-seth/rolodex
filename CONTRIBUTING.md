@@ -12,7 +12,7 @@ Thanks for your interest. Rolodex is pre-alpha, so the best contributions right 
 
 1. Install [mise](https://mise.jdx.dev/), then run `mise install` to get the pinned Bun.
 2. Run `bun install`.
-3. Run `bun run check` for the typecheck, lint (Biome) and tests. `bun run format` fixes formatting.
+3. Run `bun run check` for the typecheck, lint (Biome) and tests. The tests run on `bun:sqlite`; `bun run test:wasm` (part of `check`) repeats the import and query tests on SQLite WASM. `bun run format` fixes formatting.
 
 Everything runs on Bun: package scripts run TypeScript and Biome as `bun --bun tsc` and `bun --bun biome`. The toolchain pins Node only to run Wrangler (`bun run site:dev`, `bun run site:check`), because `wrangler dev` doesn't work under Bun.
 

@@ -1,8 +1,6 @@
-import { createHash } from "node:crypto";
-import { readdirSync, readFileSync, statSync } from "node:fs";
-import { basename, join } from "node:path";
 import { unzipSync } from "fflate";
 import { ArchiveError, UsageError } from "./errors";
+import { createSha256 } from "./hash";
 import { exportDateFromName, parseIsoDate } from "./normalize";
 
 /**
@@ -31,11 +29,26 @@ export interface ExportSource {
   sourceName: string;
 }
 
+/** A file from a dropped or selected folder (a browser `File`, or a test fake). */
+export interface ExportFileLike {
+  name: string;
+  size: number;
+  /** `Folder/sub/file.csv` for folder picks and drops; may be empty or absent. */
+  webkitRelativePath?: string;
+  arrayBuffer(): Promise<ArrayBuffer>;
+}
+
 const allowedLower = new Map(ALLOWED_FILES.map((f) => [f.toLowerCase(), f]));
 
+/** Last path segment; splits on `/` and `\`, ignoring trailing separators. */
+export function baseName(p: string): string {
+  const parts = p.replace(/[/\\]+$/, "").split(/[/\\]/);
+  return parts[parts.length - 1] ?? "";
+}
+
 /** Canonical allowlisted name for a path, matched by basename (case-insensitive), or null. */
-function allowedName(entryPath: string): string | null {
-  return allowedLower.get(basename(entryPath).toLowerCase()) ?? null;
+export function allowedName(entryPath: string): string | null {
+  return allowedLower.get(baseName(entryPath).toLowerCase()) ?? null;
 }
 
 function kindFromName(name: string): ExportKind {
@@ -47,38 +60,46 @@ function kindFromName(name: string): ExportKind {
 
 /** Hash over sorted `name\0bytes` pairs, so a folder and its zip hash the same. */
 function hashFiles(files: Map<string, Uint8Array>): string {
-  const h = createHash("sha256");
+  const h = createSha256();
   for (const name of [...files.keys()].sort()) {
     h.update(name);
     h.update("\0");
     h.update(files.get(name) as Uint8Array);
     h.update("\0");
   }
-  return h.digest("hex");
+  return h.hex();
 }
 
-function readFolder(dir: string): Map<string, Uint8Array> {
-  const files = new Map<string, Uint8Array>();
-  const take = (full: string, name: string) => {
-    const canon = allowedName(name);
-    if (!canon || files.has(canon)) return;
-    const st = statSync(full);
-    if (!st.isFile()) return;
-    if (st.size > MAX_ENTRY_BYTES) throw new ArchiveError(`${canon} is larger than the size limit`);
-    files.set(canon, new Uint8Array(readFileSync(full)));
-  };
-  const entries = readdirSync(dir, { withFileTypes: true });
-  for (const e of entries) if (e.isFile()) take(join(dir, e.name), e.name);
-  for (const e of entries) {
-    if (!e.isDirectory()) continue;
-    for (const sub of readdirSync(join(dir, e.name), { withFileTypes: true })) {
-      if (sub.isFile()) take(join(dir, e.name, sub.name), sub.name);
-    }
+/** The export date from `--export-date`, else from the source name. Checked before any bytes are read. */
+export function resolveExportDate(sourceName: string, opts: { exportDate?: string } = {}): string {
+  if (opts.exportDate !== undefined) {
+    const d = parseIsoDate(opts.exportDate);
+    if (!d) throw new UsageError("--export-date must be a valid YYYY-MM-DD date");
+    return d;
   }
-  return files;
+  const d = exportDateFromName(sourceName);
+  if (!d) throw new UsageError("could not determine export date; pass --export-date YYYY-MM-DD");
+  return d;
 }
 
-function readZip(bytes: Uint8Array): Map<string, Uint8Array> {
+/** Finish an export from its allowlisted files: requires Connections.csv, adds kind and hash. */
+export function buildSource(
+  files: Map<string, Uint8Array>,
+  sourceName: string,
+  exportDate: string,
+): ExportSource {
+  if (!files.has("Connections.csv")) throw new ArchiveError("export has no Connections.csv");
+  return {
+    files,
+    exportDate,
+    kind: kindFromName(sourceName),
+    sha256: hashFiles(files),
+    sourceName,
+  };
+}
+
+/** Decompress only the allowlisted entries of a zip, within the size caps. */
+export function readZip(bytes: Uint8Array): Map<string, Uint8Array> {
   if (
     bytes.length < 4 ||
     bytes[0] !== 0x50 ||
@@ -121,42 +142,68 @@ function readZip(bytes: Uint8Array): Map<string, Uint8Array> {
   return files;
 }
 
-/** Open a LinkedIn export (zip of any name, or an unpacked folder). Nothing is written to disk. */
-export async function openExport(
-  path: string,
+/** Open an export zip from bytes (an upload, a fetch, a file read). Nothing is written anywhere. */
+export async function openExportBytes(
+  bytes: Uint8Array,
+  sourceName: string,
   opts: { exportDate?: string } = {},
 ): Promise<ExportSource> {
-  let st: ReturnType<typeof statSync>;
-  try {
-    st = statSync(path);
-  } catch {
-    throw new UsageError(`no such file or folder: ${path}`);
-  }
-  const sourceName = basename(path.replace(/[/\\]+$/, ""));
+  const exportDate = resolveExportDate(sourceName, opts);
+  return buildSource(readZip(bytes), sourceName, exportDate);
+}
 
-  let exportDate: string | null;
-  if (opts.exportDate !== undefined) {
-    exportDate = parseIsoDate(opts.exportDate);
-    if (!exportDate) throw new UsageError("--export-date must be a valid YYYY-MM-DD date");
-  } else {
-    exportDate = exportDateFromName(sourceName);
-    if (!exportDate) {
-      throw new UsageError("could not determine export date; pass --export-date YYYY-MM-DD");
+/** Open an export zip from a `File` (or any named `Blob`). The date comes from the name first. */
+export async function openExportFile(
+  file: Blob & { name: string },
+  opts: { exportDate?: string } = {},
+): Promise<ExportSource> {
+  const sourceName = baseName(file.name);
+  const exportDate = resolveExportDate(sourceName, opts);
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  return buildSource(readZip(bytes), sourceName, exportDate);
+}
+
+/**
+ * Open an unpacked export from a dropped or selected folder. Matches the folder
+ * rule on disk: top-level files first, then one level of subfolders. Only
+ * allowlisted files are ever read; others are never opened.
+ */
+export async function openExportFiles(
+  files: readonly ExportFileLike[],
+  opts: { exportDate?: string; sourceName?: string } = {},
+): Promise<ExportSource> {
+  const segments = (f: ExportFileLike) =>
+    (f.webkitRelativePath || f.name).split(/[/\\]/).filter((s) => s !== "");
+  let sourceName = opts.sourceName;
+  if (sourceName === undefined) {
+    const first = files.find((f) => f.webkitRelativePath);
+    const top = first ? segments(first)[0] : undefined;
+    if (!top || !first || segments(first).length < 2) {
+      throw new UsageError("could not determine the export folder name");
     }
+    sourceName = top;
   }
+  const exportDate = resolveExportDate(sourceName, opts);
 
-  let files: Map<string, Uint8Array>;
-  if (st.isDirectory()) files = readFolder(path);
-  else if (st.isFile()) files = readZip(new Uint8Array(await Bun.file(path).arrayBuffer()));
-  else throw new UsageError(`not a file or folder: ${path}`);
+  const candidates = files
+    .map((f, i) => ({ f, i, depth: segments(f).length }))
+    // folder/file or folder/sub/file; a bare name counts as top level.
+    .filter((c) => c.depth <= 3)
+    .sort((a, b) => Math.max(a.depth, 2) - Math.max(b.depth, 2) || a.i - b.i);
 
-  if (!files.has("Connections.csv")) throw new ArchiveError("export has no Connections.csv");
-
-  return {
-    files,
-    exportDate,
-    kind: kindFromName(sourceName),
-    sha256: hashFiles(files),
-    sourceName,
-  };
+  const out = new Map<string, Uint8Array>();
+  let total = 0;
+  for (const { f } of candidates) {
+    const canon = allowedName(f.name);
+    if (!canon || out.has(canon)) continue;
+    if (f.size > MAX_ENTRY_BYTES) throw new ArchiveError(`${canon} is larger than the size limit`);
+    total += f.size;
+    if (total > MAX_TOTAL_BYTES) throw new ArchiveError("export is larger than the size limit");
+    const data = new Uint8Array(await f.arrayBuffer());
+    if (data.length > MAX_ENTRY_BYTES) {
+      throw new ArchiveError(`${canon} is larger than the size limit`);
+    }
+    out.set(canon, data);
+  }
+  return buildSource(out, sourceName, exportDate);
 }

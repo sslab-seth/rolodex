@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { join } from "node:path";
-import { importExport, openExport } from "../src/core/index";
+import { importExport, openExport } from "../src/core/bun";
 import { generateExport, writeFolder } from "./fixtures/generate";
 import { cleanup, count, freshDb, tmpDir } from "./helpers";
 

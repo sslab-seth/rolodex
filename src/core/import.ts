@@ -1,4 +1,3 @@
-import type { Database } from "bun:sqlite";
 import type { ExportSource } from "./archive";
 import { readTable } from "./csv";
 import {
@@ -10,6 +9,7 @@ import {
   parseUtcTimestamp,
   sha256Hex,
 } from "./normalize";
+import type { SqlDatabase } from "./sql";
 
 export interface ImportCounts {
   /** Distinct contacts touched by this import. */
@@ -47,6 +47,39 @@ function splitName(full: string): [string, string] {
   const i = s.indexOf(" ");
   return i < 0 ? [s, ""] : [s.slice(0, i), s.slice(i + 1)];
 }
+
+const SQL_IMPORT_EXISTS = "SELECT 1 FROM imports WHERE sha256 = $sha";
+const SQL_INSERT_IMPORT = `INSERT INTO imports (sha256, source_name, kind, export_date, imported_at, counts)
+             VALUES ($sha, $name, $kind, $date, $at, '{}') RETURNING id`;
+const SQL_SELECT_SELF = "SELECT value FROM meta WHERE key = 'self_url'";
+const SQL_INSERT_SELF = "INSERT INTO meta (key, value) VALUES ('self_url', $v)";
+const SQL_SELECT_CONTACT = "SELECT id FROM contacts WHERE profile_key = $key";
+const SQL_INSERT_CONTACT = `INSERT INTO contacts (profile_key, profile_url, first_name, last_name, email, connected_on,
+                             is_connection, first_import_id, last_import_id)
+       VALUES ($key, $url, $first, $last, $email, $connected, $conn, $imp, $imp) RETURNING id`;
+// Connection rows: non-empty values overwrite.
+const SQL_UPDATE_CONNECTION = `UPDATE contacts SET
+         profile_url = COALESCE($url, profile_url),
+         first_name = COALESCE($first, first_name),
+         last_name = COALESCE($last, last_name),
+         email = COALESCE($email, email),
+         connected_on = COALESCE($connected, connected_on),
+         is_connection = 1,
+         last_import_id = $imp
+       WHERE id = $id`;
+// Other sources: only fill names that are still missing.
+const SQL_UPDATE_PARTICIPANT = `UPDATE contacts SET
+         profile_url = COALESCE(profile_url, $url),
+         first_name = COALESCE(first_name, $first),
+         last_name = COALESCE(last_name, $last),
+         last_import_id = $imp
+       WHERE id = $id`;
+const SQL_INSERT_OBSERVATION = `INSERT OR IGNORE INTO employment_observations
+         (contact_id, company, company_norm, title, observed_on, import_id)
+       VALUES ($cid, $company, $norm, $title, $obs, $imp)`;
+const SQL_INSERT_INTERACTION = `INSERT OR IGNORE INTO interactions (contact_id, kind, direction, occurred_at, source_key, import_id)
+       VALUES ($cid, $kind, $dir, $at, $sk, $imp)`;
+const SQL_UPDATE_IMPORT_COUNTS = "UPDATE imports SET counts = $c WHERE id = $id";
 
 /** Self = inviter on OUTGOING invitations; else the most frequent URL across message participants. */
 function detectSelf(src: ExportSource): string | null {
@@ -95,86 +128,41 @@ function detectSelf(src: ExportSource): string | null {
  * title, invitation message) are never read from parsed records.
  */
 export function importExport(
-  db: Database,
+  db: SqlDatabase,
   src: ExportSource,
   now: Date = new Date(),
 ): ImportResult {
-  const run = db.transaction((): ImportResult => {
+  return db.transaction((): ImportResult => {
     const counts = emptyCounts();
     const warnings: string[] = [];
 
-    if (db.query("SELECT 1 FROM imports WHERE sha256 = $sha").get({ sha: src.sha256 })) {
+    if (db.get(SQL_IMPORT_EXISTS, { sha: src.sha256 })) {
       return { status: "duplicate", counts, warnings };
     }
 
     const importId = Number(
       (
-        db
-          .query(
-            `INSERT INTO imports (sha256, source_name, kind, export_date, imported_at, counts)
-             VALUES ($sha, $name, $kind, $date, $at, '{}') RETURNING id`,
-          )
-          .get({
-            sha: src.sha256,
-            name: src.sourceName,
-            kind: src.kind,
-            date: src.exportDate,
-            at: now.toISOString(),
-          }) as { id: number }
+        db.get<{ id: number }>(SQL_INSERT_IMPORT, {
+          sha: src.sha256,
+          name: src.sourceName,
+          kind: src.kind,
+          date: src.exportDate,
+          at: now.toISOString(),
+        }) as { id: number }
       ).id,
     );
 
     // --- self ---
-    const existingSelf = db.query("SELECT value FROM meta WHERE key = 'self_url'").get() as {
-      value: string;
-    } | null;
+    const existingSelf = db.get<{ value: string }>(SQL_SELECT_SELF);
     let self = existingSelf?.value ?? null;
     if (!self) {
       self = detectSelf(src);
       if (self) {
-        db.query("INSERT INTO meta (key, value) VALUES ('self_url', $v)").run({ v: self });
+        db.run(SQL_INSERT_SELF, { v: self });
       } else {
         warnings.push("could not identify your own profile; every profile is treated as a contact");
       }
     }
-
-    // --- prepared statements (once per import) ---
-    const selectContact = db.query("SELECT id FROM contacts WHERE profile_key = $key");
-    const insertContact = db.query(
-      `INSERT INTO contacts (profile_key, profile_url, first_name, last_name, email, connected_on,
-                             is_connection, first_import_id, last_import_id)
-       VALUES ($key, $url, $first, $last, $email, $connected, $conn, $imp, $imp) RETURNING id`,
-    );
-    // Connection rows: non-empty values overwrite.
-    const updateConnection = db.query(
-      `UPDATE contacts SET
-         profile_url = COALESCE($url, profile_url),
-         first_name = COALESCE($first, first_name),
-         last_name = COALESCE($last, last_name),
-         email = COALESCE($email, email),
-         connected_on = COALESCE($connected, connected_on),
-         is_connection = 1,
-         last_import_id = $imp
-       WHERE id = $id`,
-    );
-    // Other sources: only fill names that are still missing.
-    const updateParticipant = db.query(
-      `UPDATE contacts SET
-         profile_url = COALESCE(profile_url, $url),
-         first_name = COALESCE(first_name, $first),
-         last_name = COALESCE(last_name, $last),
-         last_import_id = $imp
-       WHERE id = $id`,
-    );
-    const insertObservation = db.query(
-      `INSERT OR IGNORE INTO employment_observations
-         (contact_id, company, company_norm, title, observed_on, import_id)
-       VALUES ($cid, $company, $norm, $title, $obs, $imp)`,
-    );
-    const insertInteraction = db.query(
-      `INSERT OR IGNORE INTO interactions (contact_id, kind, direction, occurred_at, source_key, import_id)
-       VALUES ($cid, $kind, $dir, $at, $sk, $imp)`,
-    );
 
     const touched = new Set<number>();
     const idCache = new Map<string, number>();
@@ -193,12 +181,12 @@ export function importExport(
       const last = nz(fields.last);
       let id = idCache.get(key);
       if (id === undefined) {
-        const row = selectContact.get({ key }) as { id: number } | null;
+        const row = db.get<{ id: number }>(SQL_SELECT_CONTACT, { key });
         if (row) id = row.id;
       }
       if (id === undefined) {
         id = (
-          insertContact.get({
+          db.get<{ id: number }>(SQL_INSERT_CONTACT, {
             key,
             url,
             first,
@@ -211,7 +199,7 @@ export function importExport(
         ).id;
         counts.newContacts++;
       } else if (isConnection) {
-        updateConnection.run({
+        db.run(SQL_UPDATE_CONNECTION, {
           id,
           url,
           first,
@@ -221,7 +209,7 @@ export function importExport(
           imp: importId,
         });
       } else {
-        updateParticipant.run({ id, url, first, last, imp: importId });
+        db.run(SQL_UPDATE_PARTICIPANT, { id, url, first, last, imp: importId });
       }
       idCache.set(key, id);
       touched.add(id);
@@ -235,7 +223,7 @@ export function importExport(
       at: string,
       keyParts: string,
     ) => {
-      const r = insertInteraction.run({
+      const r = db.run(SQL_INSERT_INTERACTION, {
         cid,
         kind,
         dir,
@@ -274,7 +262,7 @@ export function importExport(
         const company = nz(r.company);
         const title = nz(r.position);
         if (company || title) {
-          const res = insertObservation.run({
+          const res = db.run(SQL_INSERT_OBSERVATION, {
             cid,
             company,
             norm: company ? normalizeCompany(company) : null,
@@ -414,11 +402,10 @@ export function importExport(
     }
 
     counts.contacts = touched.size;
-    db.query("UPDATE imports SET counts = $c WHERE id = $id").run({
+    db.run(SQL_UPDATE_IMPORT_COUNTS, {
       c: JSON.stringify(counts),
       id: importId,
     });
     return { status: "imported", importId, counts, warnings };
   });
-  return run();
 }

@@ -30,7 +30,7 @@ flowchart TB
 | Component | Responsibility |
 | --- | --- |
 | Importer | Reads a LinkedIn export (zip or folder). The profile URL is the join key across imports. Employment is stored as dated history, so a thinner export never erases an earlier role. Re-importing the same export is a no-op. |
-| Store | One SQLite file per user via `bun:sqlite`, created with permissions 0600. Interaction metadata only, never message bodies. |
+| Store | One SQLite database per user behind one storage adapter: `bun:sqlite` on a file created with permissions 0600 (CLI, MCP server), or SQLite WASM in OPFS (`opfs-sahpool`) in the browser. Interaction metadata only, never message bodies. |
 | Queries | Who do I know at X, who have I lost touch with, where do my connections work, target-list matching, notes and relationship strength. |
 | Intro logic | Builds and tracks intro requests and responses; expires them after 30 days. |
 | Spaces adapter | AT Protocol OAuth sign-in, Space creation and membership, pull-based sync, optional app-level encryption. Isolated so changes to the Spaces beta touch one module. |
@@ -44,7 +44,7 @@ flowchart TB
 | --- | --- |
 | Runtime | Bun |
 | Language | TypeScript, strict mode |
-| Storage | `bun:sqlite` |
+| Storage | `bun:sqlite` on Bun; SQLite WASM in OPFS (`opfs-sahpool`) in the browser, behind one storage adapter |
 | AT Protocol | `@atproto` packages, OAuth client, Spaces SDK |
 | MCP | Official MCP TypeScript SDK |
 | Tests | `bun test`, synthetic fixtures only |
@@ -54,13 +54,18 @@ flowchart TB
 
 | Module | Responsibility |
 | --- | --- |
-| `src/core/archive.ts` | Opens a zip (any name, including `.zip.zip`) or folder in memory. Reads only five allowlisted files; caps entries at 50 MiB and the total at 200 MiB. Works out the export date and a content hash. |
+| `src/core/archive.ts` | Opens an export in memory: zip bytes, a `File`, or a dropped folder's file list (the folder on disk is in `bun/fs.ts`). Zips may have any name, including `.zip.zip`. Reads only five allowlisted files; caps entries at 50 MiB and the total at 200 MiB. Works out the export date and a content hash. |
 | `src/core/csv.ts` | RFC 4180 parser; finds the header row after LinkedIn's preamble. Errors give file and line, never cell values. |
 | `src/core/normalize.ts` | Profile URL, company name and the three LinkedIn date formats. |
-| `src/core/db.ts` | Opens the SQLite file (0600, folder 0700, WAL) and runs migrations by `PRAGMA user_version`. |
+| `src/core/sql.ts` | The storage adapter interface (`SqlDatabase`: `exec`, `get`, `all`, `run`, `transaction`, `close`). SQL names params `$name`; callers pass bare keys. |
+| `src/core/schema.ts` | Migrations by `PRAGMA user_version`, shared by both drivers. |
+| `src/core/hash.ts` | Synchronous SHA-256 (`@noble/hashes`), identical to `node:crypto` output. |
+| `src/core/wasm.ts` | The adapter over an open SQLite WASM database (imports driver types only). |
 | `src/core/import.ts` | Maps export rows to contacts, employment observations and interactions in one transaction. Drops free-text columns at parse time. |
 | `src/core/queries.ts` | `whoAt`, `lostTouch`, `where`, `show`, `stats`. |
-| `src/core/index.ts` | The public core API. Interfaces import only from here. |
+| `src/core/index.ts` | Portable API: no Bun or Node APIs (`tests/portable.test.ts` checks). Interfaces import from `bun.ts` (CLI, MCP server) or `browser.ts` (web app). |
+| `src/core/bun.ts`, `src/core/bun/` | Bun entry point: the portable API plus `openDb` (file 0600, folder 0700, WAL), `openExport(path)` and `defaultDbPath`. |
+| `src/core/browser.ts` | Browser entry point: the portable API plus `openBrowserDb()` (OPFS from a dedicated Worker, in-memory fallback). |
 | `src/cli/` | The `rolodex` command: argument parsing, text tables and JSON. |
 
 ## Schema (v1)

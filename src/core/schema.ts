@@ -1,11 +1,9 @@
-import { Database } from "bun:sqlite";
-import { chmodSync, closeSync, mkdirSync, openSync } from "node:fs";
-import { dirname } from "node:path";
 import { RolodexError } from "./errors";
+import type { SqlDatabase } from "./sql";
 
 export const SCHEMA_VERSION = 1;
 
-const MIGRATIONS: Record<number, string> = {
+export const MIGRATIONS: Record<number, string> = {
   1: `
     CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 
@@ -69,9 +67,9 @@ const MIGRATIONS: Record<number, string> = {
   `,
 };
 
-function migrate(db: Database): void {
-  const row = db.query("PRAGMA user_version").get() as { user_version: number };
-  const current = row.user_version;
+/** Bring a database up to `SCHEMA_VERSION`. Refuses one made by a newer rolodex. */
+export function migrate(db: SqlDatabase): void {
+  const current = db.get<{ user_version: number }>("PRAGMA user_version")?.user_version ?? 0;
   if (current > SCHEMA_VERSION) {
     throw new RolodexError("database was created by a newer rolodex", "SCHEMA_TOO_NEW");
   }
@@ -81,37 +79,5 @@ function migrate(db: Database): void {
       db.exec(MIGRATIONS[v] as string);
     }
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
-  })();
-}
-
-/**
- * Open or create the rolodex database. The file, its WAL and SHM are created
- * with mode 0600 and the folder with 0700; existing files are tightened to 0600.
- */
-export function openDb(path: string): Database {
-  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-  const oldMask = process.umask(0o077);
-  let db: Database | undefined;
-  try {
-    closeSync(openSync(path, "a", 0o600));
-    chmodSync(path, 0o600);
-    db = new Database(path, { strict: true });
-    db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;");
-    migrate(db);
-    // Make sure -wal/-shm exist now, while the umask is in effect.
-    db.exec("INSERT OR IGNORE INTO meta(key, value) VALUES ('created_at', datetime('now'))");
-  } catch (e) {
-    db?.close();
-    throw e;
-  } finally {
-    process.umask(oldMask);
-  }
-  for (const suffix of ["-wal", "-shm"]) {
-    try {
-      chmodSync(path + suffix, 0o600);
-    } catch {
-      // Not created; nothing to tighten.
-    }
-  }
-  return db;
+  });
 }

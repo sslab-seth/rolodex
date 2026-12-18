@@ -1,6 +1,6 @@
-import type { Database } from "bun:sqlite";
 import { UsageError } from "./errors";
 import { companyTokens, normalizeCompany, normalizeProfileUrl } from "./normalize";
+import type { SqlDatabase } from "./sql";
 
 const DAY_MS = 86_400_000;
 
@@ -120,7 +120,7 @@ export function companyMatches(query: string, candidate: string): boolean {
 
 /** Who do I know at a company? Current employees first, former ones flagged. */
 export function whoAt(
-  db: Database,
+  db: SqlDatabase,
   company: string,
   opts: { includeFormer?: boolean } = {},
 ): WhoAtRow[] {
@@ -128,31 +128,16 @@ export function whoAt(
   if (query === "") throw new UsageError("company name is empty");
   const includeFormer = opts.includeFormer ?? true;
 
-  const norms = (
-    db
-      .query(
-        "SELECT DISTINCT company_norm AS n FROM employment_observations WHERE company_norm IS NOT NULL",
-      )
-      .all() as { n: string }[]
-  )
+  const norms = db
+    .all<{ n: string }>(
+      "SELECT DISTINCT company_norm AS n FROM employment_observations WHERE company_norm IS NOT NULL",
+    )
     .map((r) => r.n)
     .filter((n) => companyMatches(query, n));
   if (norms.length === 0) return [];
   const matched = new Set(norms);
 
-  const rows = db
-    .query(
-      `SELECT c.id, c.first_name, c.last_name, c.profile_url,
-              o.company, o.company_norm, o.title, o.observed_on, o.import_id,
-              cur.company_norm AS cur_norm,
-              (SELECT MAX(occurred_at) FROM interactions i WHERE i.contact_id = c.id) AS last_interaction
-       FROM employment_observations o
-       JOIN contacts c ON c.id = o.contact_id
-       LEFT JOIN current_employment cur ON cur.contact_id = c.id
-       WHERE o.company_norm IN (SELECT value FROM json_each($norms))
-       ORDER BY o.observed_on DESC, o.import_id DESC, o.id DESC`,
-    )
-    .all({ norms: JSON.stringify(norms) }) as {
+  const rows = db.all<{
     id: number;
     first_name: string | null;
     last_name: string | null;
@@ -162,7 +147,18 @@ export function whoAt(
     title: string | null;
     cur_norm: string | null;
     last_interaction: string | null;
-  }[];
+  }>(
+    `SELECT c.id, c.first_name, c.last_name, c.profile_url,
+              o.company, o.company_norm, o.title, o.observed_on, o.import_id,
+              cur.company_norm AS cur_norm,
+              (SELECT MAX(occurred_at) FROM interactions i WHERE i.contact_id = c.id) AS last_interaction
+       FROM employment_observations o
+       JOIN contacts c ON c.id = o.contact_id
+       LEFT JOIN current_employment cur ON cur.contact_id = c.id
+       WHERE o.company_norm IN (SELECT value FROM json_each($norms))
+       ORDER BY o.observed_on DESC, o.import_id DESC, o.id DESC`,
+    { norms: JSON.stringify(norms) },
+  );
 
   const byContact = new Map<number, WhoAtRow & { lastName: string }>();
   for (const r of rows) {
@@ -193,23 +189,14 @@ export function whoAt(
 
 /** Contacts you once interacted with but haven't for at least `minDays`, ranked by score. */
 export function lostTouch(
-  db: Database,
+  db: SqlDatabase,
   opts: { now?: Date; minDays?: number; limit?: number } = {},
 ): LostTouchRow[] {
   const now = (opts.now ?? new Date()).getTime();
   const minDays = opts.minDays ?? 180;
   const limit = opts.limit ?? 25;
 
-  const rows = db
-    .query(
-      `SELECT c.first_name, c.last_name, c.profile_url, cur.company, cur.title,
-              COUNT(i.id) AS n, MAX(i.occurred_at) AS last
-       FROM contacts c
-       JOIN interactions i ON i.contact_id = c.id
-       LEFT JOIN current_employment cur ON cur.contact_id = c.id
-       GROUP BY c.id`,
-    )
-    .all() as {
+  const rows = db.all<{
     first_name: string | null;
     last_name: string | null;
     profile_url: string | null;
@@ -217,7 +204,14 @@ export function lostTouch(
     title: string | null;
     n: number;
     last: string;
-  }[];
+  }>(
+    `SELECT c.first_name, c.last_name, c.profile_url, cur.company, cur.title,
+              COUNT(i.id) AS n, MAX(i.occurred_at) AS last
+       FROM contacts c
+       JOIN interactions i ON i.contact_id = c.id
+       LEFT JOIN current_employment cur ON cur.contact_id = c.id
+       GROUP BY c.id`,
+  );
 
   const out: LostTouchRow[] = [];
   for (const r of rows) {
@@ -242,16 +236,18 @@ export function lostTouch(
 }
 
 /** Where do my connections work? Grouped by current company. */
-export function where(db: Database, opts: { limit?: number } = {}): WhereResult {
+export function where(db: SqlDatabase, opts: { limit?: number } = {}): WhereResult {
   const limit = opts.limit ?? 25;
-  const rows = db
-    .query(
-      `SELECT cur.company, cur.company_norm, cur.title
+  const rows = db.all<{
+    company: string | null;
+    company_norm: string | null;
+    title: string | null;
+  }>(
+    `SELECT cur.company, cur.company_norm, cur.title
        FROM contacts c
        LEFT JOIN current_employment cur ON cur.contact_id = c.id
        WHERE c.is_connection = 1`,
-    )
-    .all() as { company: string | null; company_norm: string | null; title: string | null }[];
+  );
 
   let unknown = 0;
   const groups = new Map<
@@ -290,6 +286,8 @@ export function where(db: Database, opts: { limit?: number } = {}): WhereResult 
   return { companies, unknown };
 }
 
+const SQL_CURRENT = "SELECT company, title FROM current_employment WHERE contact_id = $id";
+
 type ContactRow = {
   id: number;
   first_name: string | null;
@@ -301,30 +299,26 @@ type ContactRow = {
 };
 
 /** Look up a contact by profile URL or name substring. One match gives detail; several give a list. */
-export function show(db: Database, query: string): ContactDetail | ContactMatch[] {
+export function show(db: SqlDatabase, query: string): ContactDetail | ContactMatch[] {
   const q = query.trim();
   if (q === "") throw new UsageError("show needs a name or profile URL");
   const url = normalizeProfileUrl(q);
   let found: ContactRow[];
   if (url) {
-    found = db
-      .query("SELECT * FROM contacts WHERE profile_key = $k")
-      .all({ k: url }) as ContactRow[];
+    found = db.all<ContactRow>("SELECT * FROM contacts WHERE profile_key = $k", { k: url });
   } else {
     const pattern = `%${q.toLowerCase().replace(/[\\%_]/g, (m) => `\\${m}`)}%`;
-    found = db
-      .query(
-        `SELECT * FROM contacts
+    found = db.all<ContactRow>(
+      `SELECT * FROM contacts
          WHERE lower(trim(coalesce(first_name, '') || ' ' || coalesce(last_name, ''))) LIKE $p ESCAPE '\\'
          ORDER BY last_name, first_name LIMIT 21`,
-      )
-      .all({ p: pattern }) as ContactRow[];
+      { p: pattern },
+    );
   }
 
   if (found.length !== 1) {
-    const cur = db.query("SELECT company, title FROM current_employment WHERE contact_id = $id");
     return found.slice(0, 20).map((c) => {
-      const e = cur.get({ id: c.id }) as { company: string | null; title: string | null } | null;
+      const e = db.get<{ company: string | null; title: string | null }>(SQL_CURRENT, { id: c.id });
       return {
         name: displayName(c.first_name, c.last_name, c.profile_url),
         profileUrl: c.profile_url,
@@ -335,23 +329,21 @@ export function show(db: Database, query: string): ContactDetail | ContactMatch[
   }
 
   const c = found[0] as ContactRow;
-  const history = (
-    db
-      .query(
-        `SELECT company, title, observed_on FROM employment_observations
+  const history = db
+    .all<{ company: string | null; title: string | null; observed_on: string }>(
+      `SELECT company, title, observed_on FROM employment_observations
          WHERE contact_id = $id ORDER BY observed_on DESC, import_id DESC, id DESC`,
-      )
-      .all({ id: c.id }) as { company: string | null; title: string | null; observed_on: string }[]
-  ).map((h) => ({ company: h.company, title: h.title, observedOn: h.observed_on }));
-  const current = db
-    .query("SELECT company, title FROM current_employment WHERE contact_id = $id")
-    .get({ id: c.id }) as { company: string | null; title: string | null } | null;
-  const kinds = db
-    .query(
-      `SELECT kind, COUNT(*) AS n, MIN(occurred_at) AS first, MAX(occurred_at) AS last
-       FROM interactions WHERE contact_id = $id GROUP BY kind`,
+      { id: c.id },
     )
-    .all({ id: c.id }) as { kind: string; n: number; first: string; last: string }[];
+    .map((h) => ({ company: h.company, title: h.title, observedOn: h.observed_on }));
+  const current = db.get<{ company: string | null; title: string | null }>(SQL_CURRENT, {
+    id: c.id,
+  });
+  const kinds = db.all<{ kind: string; n: number; first: string; last: string }>(
+    `SELECT kind, COUNT(*) AS n, MIN(occurred_at) AS first, MAX(occurred_at) AS last
+       FROM interactions WHERE contact_id = $id GROUP BY kind`,
+    { id: c.id },
+  );
 
   const byKind: Record<string, number> = {};
   let total = 0;
@@ -377,37 +369,35 @@ export function show(db: Database, query: string): ContactDetail | ContactMatch[
 }
 
 /** Database totals and import history, newest first. */
-export function stats(db: Database): Stats {
-  const n = (sql: string) => (db.query(sql).get() as { n: number }).n;
-  const imports = (
-    db
-      .query(
-        `SELECT id, export_date, kind, source_name, imported_at, counts FROM imports
-         ORDER BY export_date DESC, id DESC`,
-      )
-      .all() as {
+export function stats(db: SqlDatabase): Stats {
+  const n = (sql: string) => (db.get<{ n: number }>(sql) as { n: number }).n;
+  const imports = db
+    .all<{
       id: number;
       export_date: string;
       kind: string;
       source_name: string;
       imported_at: string;
       counts: string;
-    }[]
-  ).map((r) => ({
-    id: r.id,
-    exportDate: r.export_date,
-    kind: r.kind,
-    sourceName: r.source_name,
-    importedAt: r.imported_at,
-    counts: JSON.parse(r.counts) as Record<string, number>,
-  }));
+    }>(
+      `SELECT id, export_date, kind, source_name, imported_at, counts FROM imports
+         ORDER BY export_date DESC, id DESC`,
+    )
+    .map((r) => ({
+      id: r.id,
+      exportDate: r.export_date,
+      kind: r.kind,
+      sourceName: r.source_name,
+      importedAt: r.imported_at,
+      counts: JSON.parse(r.counts) as Record<string, number>,
+    }));
   return {
     contacts: n("SELECT COUNT(*) AS n FROM contacts"),
     connections: n("SELECT COUNT(*) AS n FROM contacts WHERE is_connection = 1"),
     withCurrentCompany: n(
       "SELECT COUNT(*) AS n FROM current_employment WHERE company_norm IS NOT NULL AND company_norm <> ''",
     ),
-    selfUrlSet: db.query("SELECT 1 FROM meta WHERE key = 'self_url'").get() !== null,
+    selfUrlSet: db.get("SELECT 1 FROM meta WHERE key = 'self_url'") !== null,
     imports,
   };
 }
