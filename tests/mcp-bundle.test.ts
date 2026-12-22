@@ -1,11 +1,21 @@
 // The packed extension, run on real Node the way Claude Desktop runs it.
 // ROLODEX_NODE picks another Node, such as the oldest one the manifest allows.
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { strToU8, unzipSync, zipSync } from "fflate";
 import pkg from "../package.json" with { type: "json" };
+import { isReleaseVersion } from "../scripts/release-version";
 import { getNote, openDb, show, stats } from "../src/core/bun";
 import { fixtureFiles } from "./helpers";
 import { type McpProcess, startMcp } from "./mcp-process";
@@ -34,7 +44,8 @@ beforeAll(() => {
     zipSync(Object.fromEntries([...fixtureFiles()].map(([n, text]) => [n, strToU8(text)]))),
   );
 }, 60_000);
-afterAll(() => rmSync(dir, { recursive: true, force: true }));
+// Windows may hold the WAL files for a moment after a server exits.
+afterAll(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }));
 
 const run = (db: string, env: Record<string, string> = {}): McpProcess =>
   startMcp([NODE, join(dir, "ext", "server", "index.js")], {
@@ -96,8 +107,11 @@ test.each(["2025-06-18", "2025-11-25"])(
     const done = await p.end();
     expect(done.exitCode).toBe(0);
     for (const line of done.stdout.trim().split("\n")) expect(() => JSON.parse(line)).not.toThrow();
-    expect(statSync(path).mode & 0o777).toBe(0o600);
-    expect(statSync(dirname(path)).mode & 0o777).toBe(0o700);
+    // Windows has no POSIX modes.
+    if (process.platform !== "win32") {
+      expect(statSync(path).mode & 0o777).toBe(0o600);
+      expect(statSync(dirname(path)).mode & 0o777).toBe(0o700);
+    }
   },
   20_000,
 );
@@ -146,3 +160,26 @@ test("several servers can start at once on a new database", async () => {
     db.close();
   }
 }, 30_000);
+
+test("release builds refuse prerelease versions", () => {
+  expect(isReleaseVersion("0.9.0")).toBe(true);
+  expect(isReleaseVersion("1.0.0")).toBe(true);
+  for (const v of ["0.1.0-dev", "1.0", "v1.0.0", "1.0.0 "]) expect(isReleaseVersion(v)).toBe(false);
+});
+
+test("the site build writes the bundle, a copy and a matching checksum", () => {
+  const site = join(dir, "site-download");
+  const built = Bun.spawnSync(["bun", join(ROOT, "scripts", "build-mcpb.ts"), "--site", site]);
+  if (built.exitCode !== 0) throw new Error(built.stderr.toString());
+  const versioned = `rolodex-${pkg.version}.mcpb`;
+  expect(readdirSync(site).sort()).toEqual([versioned, `${versioned}.sha256`, "rolodex.mcpb"]);
+  const bytes = readFileSync(join(site, versioned));
+  expect(readFileSync(join(site, "rolodex.mcpb")).equals(bytes)).toBe(true);
+  const line = readFileSync(join(site, `${versioned}.sha256`), "utf8");
+  expect(line).toMatch(new RegExp(`^[0-9a-f]{64}  ${versioned.replaceAll(".", "\\.")}\n$`));
+  expect(line.slice(0, 64)).toBe(createHash("sha256").update(bytes).digest("hex"));
+  const manifest = JSON.parse(
+    Buffer.from(unzipSync(bytes)["manifest.json"] as Uint8Array).toString(),
+  );
+  expect(manifest.version).toBe(pkg.version);
+}, 60_000);

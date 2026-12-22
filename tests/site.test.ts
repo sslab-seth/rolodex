@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import pkg from "../package.json" with { type: "json" };
 
 const ROOT = join(import.meta.dir, "..");
 const SITE = join(ROOT, "site");
@@ -121,6 +122,8 @@ describe("site", () => {
       for (const e of p.els) {
         const ref = e.attrs.href ?? e.attrs.src;
         if (!ref || /^[a-z]+:/i.test(ref)) continue;
+        // Built on deploy (bun run site:build), not committed.
+        if (ref.startsWith("/download/")) continue;
         if (ref.startsWith("#")) {
           expect(p.ids.has(ref.slice(1)), `${p.file} ${ref}`).toBe(true);
           continue;
@@ -200,6 +203,25 @@ describe("site", () => {
     }
     expect(headers).not.toContain("includeSubDomains");
     expect(headers).not.toContain("X-Robots-Tag");
+  });
+
+  test("downloads are always downloads, never zips", () => {
+    const lines = headers.split("\n");
+    const start = lines.indexOf("/download/*");
+    expect(start).toBeGreaterThan(-1);
+    const end = lines.findIndex((l, i) => i > start && !/^\s+\S/.test(l));
+    const block = lines.slice(start + 1, end < 0 ? undefined : end).map((l) => l.trim());
+    expect(block).toContain("Content-Type: application/octet-stream");
+    expect(block).toContain("Content-Disposition: attachment");
+    expect(headers).not.toContain("application/zip");
+  });
+
+  test("download links name the current version", () => {
+    const p = page("index.html");
+    const hrefs = p.els.filter((e) => e.tag === "a").map((e) => e.attrs.href);
+    expect(hrefs).toContain("/download/rolodex.mcpb");
+    expect(hrefs).toContain(`/download/rolodex-${pkg.version}.mcpb.sha256`);
+    expect(p.text).toContain(`Version ${pkg.version}`);
   });
 
   test("CSP allows no scripts, forms or framing", () => {
@@ -293,7 +315,7 @@ describe("site", () => {
     };
     expect(cfg.name).toBe("rolodex");
     expect(cfg.main).toBeUndefined();
-    expect(cfg.build?.command).toBe("bun run app:build");
+    expect(cfg.build?.command).toBe("bun run site:build");
     expect(cfg.assets.directory).toBe("./site");
     expect(cfg.assets.not_found_handling).toBe("404-page");
     expect(cfg.assets.html_handling).toBe("auto-trailing-slash");

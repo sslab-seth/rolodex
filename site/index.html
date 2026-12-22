@@ -94,14 +94,36 @@
       </div>
     </section>
 
-    <section aria-labelledby="privacy-title">
+    <section aria-labelledby="claude-title">
+      <div class="wrap narrow">
+        <h2 id="claude-title">Ask Claude about your network</h2>
+        <p>The rolodex extension for Claude Desktop lets you ask Claude about your own network: "who do I know at Acme?", "who have I lost touch with?", or "what's my best way into each of the companies I want to work for?" Claude looks it up in a private database on your computer.</p>
+        <div class="actions">
+          <a class="button" href="/download/rolodex.mcpb" download>Download the Claude extension</a>
+        </div>
+        <p>Version 0.9.0 (preview) &middot; macOS and Windows &middot; <a href="/download/rolodex-0.9.0.mcpb.sha256">SHA-256 checksum</a></p>
+        <h3>Install it</h3>
+        <ol class="steps">
+          <li>Double-click <strong>rolodex.mcpb</strong> to open Claude Desktop's install screen.</li>
+          <li>Under <strong>LinkedIn export</strong>, choose the zip LinkedIn sent you. Keep its original name, which holds the export date.</li>
+          <li>Optional: under <strong>Notes file</strong>, choose the file from <strong>Download my notes</strong> in the web app.</li>
+        </ol>
+        <h3>What Claude sees</h3>
+        <p>Rolodex makes no network calls of its own, but its answers become part of your chat, so they go to Anthropic: names, employers, job titles, profile links, the dates you were in touch, and your note about a person when Claude looks that person up. Email addresses are never sent. Claude can only read until you turn on <strong>Let Claude make changes</strong>. <a href="/privacy">Read the privacy notice</a>.</p>
+        <h3>Which computers</h3>
+        <p>macOS and Windows. Tested in Claude Desktop on macOS; on Windows, the extension's server is tested automatically, and Claude Desktop itself isn't tested yet. The file isn't signed yet, so Claude Desktop shows a warning when you install it; the checksum lets you check the file you downloaded.</p>
+        <p>Your data stays in one file on your computer: in <code>~/.local/share/rolodex</code> on macOS, and in <code>%LOCALAPPDATA%\rolodex</code> on Windows.</p>
+      </div>
+    </section>
+
+    <section class="alt" aria-labelledby="privacy-title">
       <div class="wrap narrow">
         <h2 id="privacy-title">Privacy</h2>
         <p>Rolodex never uploads your export and never stores the text of your messages. This site sets no cookies, and only the app page runs scripts. <a href="/privacy">Read the privacy notice</a>.</p>
       </div>
     </section>
 
-    <section class="alt" aria-labelledby="faq-title">
+    <section aria-labelledby="faq-title">
       <div class="wrap narrow faq">
         <h2 id="faq-title">Questions</h2>
         <details>

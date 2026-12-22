@@ -48,7 +48,7 @@ The Claude Desktop extension and `rolodex mcp` let an assistant look things up i
 - **Never sent:** the email addresses in your export (only whether one is on file), the names and locations of your files, and the text of your messages, which rolodex doesn't have.
 - **Read-only by default.** The database itself refuses changes until you allow them. Even then, the assistant can only add to a note, set a strength, set or clear a person's company and title, add and remove target companies, set the role you're after, add a person, fix a person's name, profile link or how you know them, or record an outreach stage. It can't delete or merge people, or delete notes: you do those in rolodex itself.
 - **Text from other people reaches the assistant.** Someone could write instructions into their own job title. Rolodex tells the assistant to treat all of it as data, and has no tool that sends or uploads anything. Other connectors turned on in the same chat may have one, and rolodex can't control those.
-- The extension uses the same database file as the command line, `~/.local/share/rolodex/rolodex.db` unless you moved it. Removing the extension doesn't delete that file; delete it yourself if you want the data gone.
+- The extension uses the same database file as the command line, unless you moved it: `~/.local/share/rolodex/rolodex.db` on macOS, and `%LOCALAPPDATA%\rolodex\rolodex.db` on Windows. Removing the extension doesn't delete that file; delete it yourself if you want the data gone.
 
 ## What to know about Spaces
 

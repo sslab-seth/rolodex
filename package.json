@@ -1,6 +1,6 @@
 {
   "name": "rolodex",
-  "version": "0.1.0-dev",
+  "version": "0.9.0",
   "private": true,
   "type": "module",
   "license": "MIT",
@@ -18,6 +18,7 @@
     "test:wasm": "ROLODEX_TEST_ADAPTER=wasm bun test tests/import.test.ts tests/queries.test.ts tests/notes.test.ts tests/targets.test.ts tests/backup.test.ts tests/roles.test.ts tests/people.test.ts tests/outreach.test.ts tests/yourdata.test.ts tests/fillcompany.test.ts",
     "check": "bun run typecheck && bun run lint && bun test && bun run test:wasm && bun run site:check && bun run mcpb:check",
     "app:build": "bun scripts/build-app.ts",
+    "site:build": "bun run app:build && bun scripts/build-mcpb.ts --site",
     "mcpb:build": "bun scripts/build-mcpb.ts",
     "mcpb:check": "bun --bun mcpb validate mcpb/manifest.json && bun run mcpb:build",
     "site:dev": "wrangler dev --ip 127.0.0.1 --port 8787",

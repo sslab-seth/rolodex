@@ -41,10 +41,12 @@ coverage/
 *.tsbuildinfo
 .wrangler/
 /.harness/
-# Web app bundles, built by `bun run app:build`
+# Web app bundles, built by `bun run app:build`, and the Claude extension download,
+# built by `bun run site:build`
 /site/app/main.js
 /site/app/worker.js
 /site/app/sqlite3.wasm
+/site/download/
 .bun/
 *.log
 npm-debug.log*

@@ -8,9 +8,38 @@ interface Reply {
 
 export type McpProcess = ReturnType<typeof startMcp>;
 
+// Node on Windows needs a few system variables to start. Never the whole environment:
+// tests isolate the database through ROLODEX_DB.
+const WINDOWS_VARS = [
+  "Path",
+  "SystemRoot",
+  "SYSTEMROOT",
+  "USERPROFILE",
+  "LOCALAPPDATA",
+  "APPDATA",
+  "TEMP",
+  "TMP",
+  "PATHEXT",
+  "COMSPEC",
+];
+
+function baseEnv(): Record<string, string> {
+  const base: Record<string, string> = {
+    PATH: process.env.PATH ?? "",
+    HOME: process.env.HOME ?? "",
+  };
+  if (process.platform === "win32") {
+    for (const name of WINDOWS_VARS) {
+      const value = process.env[name];
+      if (value !== undefined) base[name] = value;
+    }
+  }
+  return base;
+}
+
 export function startMcp(cmd: string[], env: Record<string, string>) {
   const proc = Bun.spawn(cmd, {
-    env: { PATH: process.env.PATH ?? "", HOME: process.env.HOME ?? "", ...env },
+    env: { ...baseEnv(), ...env },
     stdin: "pipe",
     stdout: "pipe",
     stderr: "pipe",

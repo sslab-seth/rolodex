@@ -6,10 +6,11 @@
 {
   "name": "rolodex", // must match the Worker name in Cloudflare
   "compatibility_date": "2025-09-01",
-  // Builds the web app's scripts into site/app/ (not committed) before every
-  // deploy, preview and `wrangler dev`, so the dashboard needs no build command.
+  // Builds the web app's scripts into site/app/ and the Claude extension, with its
+  // checksum, into site/download/ (neither committed) before every deploy, preview
+  // and `wrangler dev`, so the dashboard needs no build command.
   "build": {
-    "command": "bun run app:build",
+    "command": "bun run site:build",
     "watch_dir": "src"
   },
   "assets": {

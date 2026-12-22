@@ -141,7 +141,8 @@ Usage:
 <who> is a name, a profile URL or #id (the id from rolodex merge or --json).
 
 Global options:
-  --db <path>   Database file (default: $ROLODEX_DB, $XDG_DATA_HOME/rolodex/rolodex.db
+  --db <path>   Database file (default: $ROLODEX_DB, $XDG_DATA_HOME/rolodex/rolodex.db,
+                %LOCALAPPDATA%\\rolodex\\rolodex.db on Windows,
                 or ~/.local/share/rolodex/rolodex.db)
   --json        Print JSON instead of a table
   -h, --help    Show this help

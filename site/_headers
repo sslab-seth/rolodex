@@ -13,3 +13,9 @@
 /app/*
   ! Content-Security-Policy
   Content-Security-Policy: default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; connect-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; object-src 'none'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'
+
+# The Claude extension and its checksum: always a download, never opened or unpacked.
+# Never a zip type: Safari unpacks zips it downloads.
+/download/*
+  Content-Type: application/octet-stream
+  Content-Disposition: attachment

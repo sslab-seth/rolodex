@@ -94,21 +94,21 @@ You can add people who aren't LinkedIn connections, such as recruiters and peopl
 
 Until you set a strength, rolodex shows an estimate from how often and how recently you were in touch. Notes, roles, strengths and targets can't be recovered from LinkedIn, so back them up: importing an export again brings back your contacts, not your notes. The backup isn't encrypted.
 
-The database is one SQLite file that only you can read (mode 0600): `$ROLODEX_DB` if set, else `$XDG_DATA_HOME/rolodex/rolodex.db`, else `~/.local/share/rolodex/rolodex.db`. Use `--db <path>` to pick another file for one command. Rolodex makes no network calls.
+The database is one SQLite file that only you can read (mode 0600): `$ROLODEX_DB` if set, else `$XDG_DATA_HOME/rolodex/rolodex.db`, else `%LOCALAPPDATA%\rolodex\rolodex.db` on Windows or `~/.local/share/rolodex/rolodex.db` elsewhere. Use `--db <path>` to pick another file for one command. Rolodex makes no network calls.
 
 ### Use it with Claude
 
 Ask "who do I know at Acme?", "who have I lost touch with?", "who should I fill in first?" or "what's my best way into each of my target companies?" and Claude looks it up in your own rolodex.
 
-**Claude Desktop** (macOS and Windows). The extension isn't published yet, so build it with `bun run mcpb:build`, then:
+**Claude Desktop** (macOS and Windows). Download the extension from [rolodex.sethwatson.ai/download/rolodex.mcpb](https://rolodex.sethwatson.ai/download/rolodex.mcpb) (its SHA-256 checksum is beside it on the [home page](https://rolodex.sethwatson.ai/)), or build it with `bun run mcpb:build` (into `dist/`), then:
 
-1. Double-click `dist/rolodex.mcpb` to open Claude Desktop's install screen. You can also drag the file onto the Claude window, or go to **Settings > Desktop app**, click **Manage** next to **Extensions**, then **Advanced settings > Install Extension…**. Claude may warn that the file isn't signed.
+1. Double-click `rolodex.mcpb` to open Claude Desktop's install screen. You can also drag the file onto the Claude window, or go to **Settings > Desktop app**, click **Manage** next to **Extensions**, then **Advanced settings > Install Extension…**. Claude may warn that the file isn't signed.
 2. Under **LinkedIn export**, choose the zip LinkedIn sent you. Keep its original name, which holds the export date. If you already imported it with the command line on the same computer, skip this: both use the same database file (unless you moved it with `ROLODEX_DB` or `XDG_DATA_HOME`).
 3. Optional: under **Notes file**, choose the file from **Download my notes** in the web app. It is loaded once.
 
 Safari unpacks downloaded zips. If you have a folder instead, right-click it and choose **Compress**; the zip keeps the folder's name and its date.
 
-The extension has been tested in Claude Desktop on macOS, but not yet on Windows. By default, Claude Desktop asks your permission before each lookup or change.
+macOS and Windows. Tested in Claude Desktop on macOS; on Windows, the extension's server is tested automatically, and Claude Desktop itself isn't tested yet. The file isn't signed yet, so Claude Desktop shows a warning when you install it. By default, Claude Desktop asks your permission before each lookup or change.
 
 **Claude Code:** `claude mcp add rolodex -- rolodex mcp`. Other assistants can run `rolodex mcp` as a stdio server.
 

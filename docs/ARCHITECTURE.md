@@ -36,7 +36,7 @@ flowchart TB
 | Spaces adapter | AT Protocol OAuth sign-in, Space creation and membership, pull-based sync, optional app-level encryption. Isolated so changes to the Spaces beta touch one module. |
 | Web app | Runs in the browser. The core runs client-side, with SQLite WASM stored in OPFS (the browser's private file storage), so the export is never uploaded. Served as static files by a Cloudflare Worker at rolodex.sethwatson.ai; the same build is the public demo with synthetic data. Plain TypeScript and DOM calls, no UI framework. |
 | CLI | Import, queries and scripting, with JSON output. |
-| MCP server | stdio. Nine read-only tools; nine change tools behind an explicit setting. Run by `rolodex mcp`, and packaged as a `.mcpb` extension for Claude Desktop. |
+| MCP server | stdio. Nine read-only tools; nine change tools behind an explicit setting. Run by `rolodex mcp`, and packaged as a `.mcpb` extension for Claude Desktop. Every deploy builds it into `site/download/` (not committed) with a SHA-256 checksum, as a download on the website; a release build refuses a prerelease version. A GitHub Actions job runs the packed server on Node 22.13 and 24 on macOS and Windows (`.github/workflows/extension.yml`). |
 
 ## Stack
 
@@ -74,7 +74,7 @@ flowchart TB
 | `src/core/backup.ts` | Notes, strengths, hand-entered roles, targets and the roles wanted (for the search and per target), hand-added people, fixed names, deletions (hashes) and not-same pairs as versioned JSON (file version 5, which adds outreach and the pitch; versions 1 to 4 still restore), keyed by `profile_key`. A role wanted is restored only where there is none. Restoring applies deletions first. Checks every field of a file before merging it in one transaction. |
 | `src/core/index.ts` | Portable API: no Bun or Node APIs (`tests/portable.test.ts` checks). Interfaces add the runtime pieces from `bun.ts` (CLI), `node.ts` (Claude Desktop extension) or `browser.ts` (web app). |
 | `src/core/bun.ts`, `src/core/bun/` | Bun entry point: the portable API, the `bun:sqlite` driver and the shared file code below. |
-| `src/core/node.ts`, `src/core/node/` | Node entry point with the `node:sqlite` driver (`sqlite.ts`), and the file code Bun shares: `openDbFile` (file 0600, folder 0700, WAL), `openExport(path)`, notes files and `defaultDbPath`. Nothing the CLI or web app loads may import `node/sqlite.ts`. |
+| `src/core/node.ts`, `src/core/node/` | Node entry point with the `node:sqlite` driver (`sqlite.ts`), and the file code Bun shares: `openDbFile` (file 0600, folder 0700, WAL), `openExport(path)`, notes files and `defaultDbPath` (`%LOCALAPPDATA%\rolodex` on Windows, `~/.local/share/rolodex` elsewhere). Nothing the CLI or web app loads may import `node/sqlite.ts`. |
 | `src/core/browser.ts` | Browser entry point: the portable API plus `openBrowserDb()` (OPFS from a dedicated Worker, in-memory fallback). |
 | `src/sample/generate.ts` | Seeded generator for synthetic exports: the app's sample data, and test fixtures. |
 | `src/web/` | The web app. `main.ts` (routes and state), `views.ts` (rendering, text nodes only), `files.ts` (drops and picks) and `client.ts` run on the page. `worker.ts` and `handler.ts` run the core in a dedicated Worker. `protocol.ts` types the messages between them. |

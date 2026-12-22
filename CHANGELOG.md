@@ -6,6 +6,7 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ### Added
 
+- The Claude extension can be downloaded from rolodex.sethwatson.ai, with a SHA-256 checksum (unsigned). It supports macOS and Windows.
 - Project documentation: README, architecture, privacy model, lexicon plan and roadmap.
 - Importer for LinkedIn data exports (zip or folder): connections, message metadata, invitations and endorsements. Only these five files are ever read, and message and invitation text is never stored. Re-importing is a no-op, and a thin export never erases earlier employment.
 - Local SQLite store (mode 0600) with dated employment history and schema migrations.
@@ -42,6 +43,8 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ### Changed
 
+- Version 0.9.0, the first published preview.
+- On Windows, the database is now in `%LOCALAPPDATA%\rolodex`.
 - Website copy for after LinkedIn's December 20, 2026 change: "LinkedIn's export just got thinner. If you saved yours, keep it." Past tense throughout, and a note to keep an earlier export alongside a new one.
 - The database is now schema version 2. Existing data upgrades the first time it's opened; older versions of rolodex can't open it afterwards.
 - The database is now schema version 3, which adds hand-entered roles. Existing data upgrades the first time it's opened; older versions of rolodex can't open it afterwards.
