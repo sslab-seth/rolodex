@@ -2,6 +2,8 @@
 
 Start with `README.md` and `docs/ARCHITECTURE.md`. Run `bun run check` before committing: it covers typecheck, lint, tests, WASM tests, and the site and extension checks.
 
+`main` deploys to production. Push feature work to a branch first; its preview is at `https://<branch>-rolodex.tech-4c1.workers.dev/app/`.
+
 ## Core conventions
 
 - `src/core/index.ts` is the portable API. It runs on Bun, Node and in browsers and must not import `node:*` or `bun:*` (`tests/portable.test.ts` checks).
@@ -9,6 +11,8 @@ Start with `README.md` and `docs/ARCHITECTURE.md`. Run `bun run check` before co
 - Error messages never include names, profile links, notes or any other cell value. They reach logs and AI assistants. Carry an id on the error instead (for example `PersonExistsError.contactId`), and let the interface look up what to show.
 - Every table with a `contact_id` is listed in `CONTACT_TABLES` (`src/core/people.ts`). Delete and merge go through that list, so a new table must be added there.
 - MCP answers are built field by field (`src/mcp/server.ts`). A field added to the core never reaches the assistant on its own, and email addresses are never sent.
+- Rolodex stores outreach stages and dates, never message text. The pitch (`meta.pitch`) is the only stored text; drafts are built on demand and never stored. MCP answers never include the pitch or a draft.
+- Outreach days are `YYYY-MM-DD` text. The core never decides "today": each interface passes `localDay(new Date())` (`src/core/outreach.ts`), and tests pass a fixed day.
 - The web app words errors by `code` only (`errorText`, `src/web/views.ts`). An error the page must explain needs its own code; never match on a message.
 - `printTable` (`src/cli/format.ts`) cuts cells at 40 characters. Put long text (reasons, notes) on lines under the table, not in a column.
 - In the web app, `hashchange` clears the status line. To navigate and then show a message, use `goAndSay()` (`src/web/main.ts`), not `go()` followed by `notify()`.
@@ -19,4 +23,5 @@ Start with `README.md` and `docs/ARCHITECTURE.md`. Run `bun run check` before co
 - Imports skip an export whose content hash they have seen. To import "again" in a core test, pass `{ ...src, sha256: "something-new" }` to `importExport`. In a CLI test, change a fixture row with `withEdit` and `writeFolder`.
 - A new column on `contacts` breaks the "upgrades a version N file" tests in `tests/db.test.ts`, which compare `SELECT *`. Extend `withV5Columns` there.
 - A thin export after a full one keeps every earlier company and title (dated history). To get a person with no title at a company, add them by hand with a company and no title.
+- A new field on `RestoreResult` or `NotesBackup` breaks `toEqual` checks in `tests/backup.test.ts`, `tests/cli.test.ts` (`backup --json`), `tests/web-handler.test.ts` and `tests/web-files.test.ts`. Update all four, and bump the "refuses a newer version" test.
 - Tests use synthetic data only.
