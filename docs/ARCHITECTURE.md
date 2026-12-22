@@ -64,7 +64,7 @@ flowchart TB
 | `src/core/import.ts` | Maps export rows to contacts, employment observations and interactions in one transaction. Drops free-text columns at parse time. |
 | `src/core/queries.ts` | `whoAt`, `lostTouch`, `where`, `show`, `stats`. |
 | `src/core/notes.ts` | A note and a strength (1-5) per contact, and the estimated strength (1-4) shown until the user sets one. |
-| `src/core/roles.ts` | The company and title the user enters for a contact (one per contact; it always wins as the current job, and no import changes it), and the fill-in list: connections with no company, strongest first. |
+| `src/core/roles.ts` | The company and title the user enters for a contact (one per contact; it wins as the current job, except that a title-only role keeps the imported company, and no import changes it), and the fill-in list: connections with no company, strongest first. |
 | `src/core/targets.ts` | Target companies: whole-word matching (no typo matching, unlike `whoAt`) and ranked paths into each. |
 | `src/core/backup.ts` | Notes, strengths, hand-entered roles and targets as versioned JSON (file version 2; version 1 files still restore), keyed by `profile_key`. Checks every field of a file before merging it in one transaction. |
 | `src/core/index.ts` | Portable API: no Bun or Node APIs (`tests/portable.test.ts` checks). Interfaces add the runtime pieces from `bun.ts` (CLI), `node.ts` (Claude Desktop extension) or `browser.ts` (web app). |
@@ -110,7 +110,7 @@ flowchart TB
 | `contact_roles` | The company and title the user entered for a contact, with the date they changed. One per contact; company or title may be blank, not both. Imports never touch it. |
 | `targets` | Companies the user wants to work for, unique by normalized name. |
 | `employment` (view) | Every job on record: the imported observations, plus the hand-entered role (`manual = 1`). Used by who-at, company matching and job history. |
-| `current_employment` (view) | Each contact's current job: the hand-entered role if there is one, else the observation with the latest export date. |
+| `current_employment` (view) | Each contact's current job: the hand-entered role if there is one, else the observation with the latest export date. A title-only role takes its company from that latest observation. |
 
 ## Ranking paths into a target
 
@@ -120,7 +120,7 @@ flowchart TB
 ## Key decisions
 
 - **Notes have their own backup.** An export can rebuild contacts but never notes, strengths or targets. Restoring merges: the newer note wins, and people who aren't in the database are reported, not stored. A note cleared after the backup was made comes back.
-- **A hand-entered role always wins.** Since December 20, 2026, exports list no company or title, so the user enters them. The role lives in its own table (not `employment_observations`, whose `import_id` is required), is in the notes backup, and is the current job whatever the export dates say. Job history still shows every imported job. "Thin" means no imported export lists a company; hand entries don't change that, so the guidance stays until a fuller export arrives.
+- **A hand-entered role always wins.** Since December 20, 2026, exports list no company or title, so the user enters them. The role lives in its own table (not `employment_observations`, whose `import_id` is required), is in the notes backup, and is the current job whatever the export dates say. A title-only role keeps the latest imported company, since entering a title says nothing about a change of employer (decided 2026-12-22, until use says otherwise). Job history still shows every imported job. "Thin" means no imported export lists a company; hand entries don't change that, so the guidance stays until a fuller export arrives.
 
 - **Offline by default, network opt-in.** Everything except the trusted circle and intros works with no account.
 - **No rolodex server.** Each client syncs the Spaces it can access directly from PDS hosts. Users sign in with any AT Protocol account.

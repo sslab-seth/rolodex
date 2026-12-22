@@ -40,8 +40,10 @@ describe("openDb", () => {
 
   test("migrates to the current version", () => {
     const { db } = freshDb();
-    expect(SCHEMA_VERSION).toBe(3);
-    expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(3);
+    expect(SCHEMA_VERSION).toBe(4);
+    expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(
+      SCHEMA_VERSION,
+    );
     const tables = db
       .all<{ name: string }>(
         "SELECT name FROM sqlite_master WHERE type IN ('table','view') ORDER BY name",
@@ -84,7 +86,9 @@ describe("openDb", () => {
     raw.close();
 
     const db = openDb(path);
-    expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(3);
+    expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(
+      SCHEMA_VERSION,
+    );
     expect(tables.map((t) => db.all(`SELECT * FROM ${t} ORDER BY rowid`))).toEqual(before);
     expect(db.all("SELECT * FROM contact_notes")).toEqual([]);
     expect(db.all("SELECT * FROM targets")).toEqual([]);
@@ -110,7 +114,9 @@ describe("openDb", () => {
     raw.close();
 
     const db = openDb(path);
-    expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(3);
+    expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(
+      SCHEMA_VERSION,
+    );
     expect(tables.map((t) => db.all(`SELECT * FROM ${t} ORDER BY rowid`))).toEqual(before);
     expect(db.all("SELECT * FROM contact_roles")).toEqual([]);
     expect(
@@ -123,6 +129,41 @@ describe("openDb", () => {
         return rest;
       }),
     );
+    db.close();
+  });
+
+  test("upgrades a version 3 file: a title-only role keeps the imported company", () => {
+    const path = join(tmpDir(), "v3.db");
+    const raw = new Database(path);
+    for (const v of [1, 2, 3]) raw.exec(MIGRATIONS[v] as string);
+    raw.exec("PRAGMA user_version = 3");
+    raw.exec(`
+      INSERT INTO imports VALUES (1, 'sha', 'x.zip', 'full', '2026-12-15', '2026-12-16T00:00:00.000Z', '{}');
+      INSERT INTO contacts (id, profile_key, first_name, is_connection) VALUES
+        (1, 'linkedin.com/in/test-a', 'A', 1), (2, 'linkedin.com/in/test-b', 'B', 1);
+      INSERT INTO employment_observations VALUES
+        (1, 1, 'Acme', 'acme', 'Engineer', '2026-12-15', 1),
+        (2, 2, 'Globex', 'globex', 'Analyst', '2026-12-15', 1);
+      INSERT INTO contact_roles VALUES
+        (1, NULL, NULL, 'Staff Engineer', '2026-12-22T00:00:00.000Z'),
+        (2, 'Hooli', 'hooli', NULL, '2026-12-22T00:00:00.000Z');
+    `);
+    // Before: the title-only role blanked Acme.
+    expect(raw.query("SELECT company FROM current_employment WHERE contact_id = 1").get()).toEqual({
+      company: null,
+    });
+    raw.close();
+
+    const db = openDb(path);
+    expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(4);
+    expect(
+      db.all(
+        "SELECT contact_id, company, company_norm, title, manual FROM current_employment ORDER BY contact_id",
+      ),
+    ).toEqual([
+      { contact_id: 1, company: "Acme", company_norm: "acme", title: "Staff Engineer", manual: 1 },
+      { contact_id: 2, company: "Hooli", company_norm: "hooli", title: null, manual: 1 },
+    ]);
     db.close();
   });
 

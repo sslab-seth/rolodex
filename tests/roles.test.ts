@@ -159,6 +159,25 @@ describe("setRole", () => {
     expect(listTargets(db, { now: NOW })[0]?.paths.map((p) => p.id)).toEqual([gail]);
   });
 
+  test("a title-only role keeps the imported company as current", () => {
+    setRole(db, ada, { title: "Principal Engineer" }, NOW);
+    expect(showById(db, ada)?.current).toEqual({
+      company: "Acme, Inc.",
+      title: "Principal Engineer",
+    });
+    expect(whoAt(db, "Acme, Inc.").find((p) => p.id === ada)).toMatchObject({
+      status: "current",
+      title: "Principal Engineer",
+    });
+    expect(fillInList(db, { now: NOW }).people.some((p) => p.id === ada)).toBe(false);
+    expect(stats(db)).toMatchObject({ companiesByYou: 0 });
+    // A company you enter still wins, and clearing it brings the imported one back.
+    setRole(db, ada, { company: "Hooli" }, LATER);
+    expect(showById(db, ada)?.current?.company).toBe("Hooli");
+    setRole(db, ada, { company: null }, LATER);
+    expect(showById(db, ada)?.current?.company).toBe("Acme, Inc.");
+  });
+
   test("job history lists imported jobs and the hand-entered one, marked byYou", () => {
     setRole(db, ada, { company: "Hooli", title: "CTO" }, NOW);
     const d = showById(db, ada) as ContactDetail;

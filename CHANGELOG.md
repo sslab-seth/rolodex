@@ -20,7 +20,7 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 - A note and a strength (1 to 5) for each contact, in the web app and with `rolodex note` and `rolodex strength`. Until you set a strength, rolodex shows an estimate.
 - Notes backup: download and restore your notes, strengths and targets as a JSON file, also with `rolodex backup` and `rolodex restore`.
 - Ask Claude about your network: a Claude Desktop extension (`bun run mcpb:build`, not published yet) and `rolodex mcp` for Claude Code and other assistants. Answers go to the AI provider, without email addresses. Read-only unless you allow changes.
-- A company and job title you enter for a person, with `rolodex role`, for when an export doesn't list them (LinkedIn's format since December 20, 2026). It counts as their current job in who-at, where, targets and show, which marks it "(you)", and no import ever changes it.
+- A company and job title you enter for a person, with `rolodex role`, for when an export doesn't list them (LinkedIn's format since December 20, 2026). It counts as their current job in who-at, where, targets and show, which marks it "(you)", and no import ever changes it. If you enter only a title, the company from your exports stays as their current one.
 - `rolodex fill`: the connections with no company, strongest relationship first, so you know who to fill in first.
 - After importing an export that lists no companies, and when who-at, where or target list find nothing, the command line explains why and points to `rolodex fill`. JSON output is unchanged.
 - Claude extension: `fill_in_list` (read-only) and `set_role` (with changes allowed). `network_stats` says whether your exports list companies, and who-at, where and target answers explain a thin export.
@@ -32,6 +32,7 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 - Website copy for after LinkedIn's December 20, 2026 change: "LinkedIn's export just got thinner. If you saved yours, keep it." Past tense throughout, and a note to keep an earlier export alongside a new one.
 - The database is now schema version 2. Existing data upgrades the first time it's opened; older versions of rolodex can't open it afterwards.
 - The database is now schema version 3, which adds hand-entered roles. Existing data upgrades the first time it's opened; older versions of rolodex can't open it afterwards.
+- The database is now schema version 4: a title you enter without a company keeps the company from your exports as current, instead of clearing it. Existing data upgrades the first time it's opened; older versions of rolodex can't open it afterwards.
 - The notes file is now version 2 and includes roles. Version 1 files still restore; an older rolodex refuses a version 2 file.
 - `show --json` also returns `role`, and each job history entry has `byYou`. `stats --json` also returns `companiesFromExports` and `companiesByYou`. `backup --json` also returns `roles`, and `restore --json` returns `rolesRestored` and `rolesKept`.
 - `show --json` also returns `strength`, `estimate` and `note`. Text output is unchanged unless you've set a note or strength.

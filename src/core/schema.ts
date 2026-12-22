@@ -1,7 +1,7 @@
 import { RolodexError } from "./errors";
 import type { SqlDatabase } from "./sql";
 
-export const SCHEMA_VERSION = 3;
+export const SCHEMA_VERSION = 4;
 
 export const MIGRATIONS: Record<number, string> = {
   1: `
@@ -106,6 +106,33 @@ export const MIGRATIONS: Record<number, string> = {
       SELECT contact_id, company, company_norm, title,
              substr(updated_at, 1, 10) AS observed_on, 1 AS manual
         FROM contact_roles
+      UNION ALL
+      SELECT o.contact_id, o.company, o.company_norm, o.title, o.observed_on, 0
+        FROM employment_observations o
+        WHERE NOT EXISTS (SELECT 1 FROM contact_roles r WHERE r.contact_id = o.contact_id)
+          AND o.id = (
+            SELECT o2.id FROM employment_observations o2
+            WHERE o2.contact_id = o.contact_id
+            ORDER BY o2.observed_on DESC, o2.import_id DESC, o2.id DESC
+            LIMIT 1
+          );
+  `,
+  4: `
+    -- A hand-entered role still wins, but a title-only one keeps the latest imported company.
+    DROP VIEW current_employment;
+    CREATE VIEW current_employment AS
+      SELECT r.contact_id,
+             CASE WHEN r.company IS NULL THEN o.company ELSE r.company END AS company,
+             CASE WHEN r.company IS NULL THEN o.company_norm ELSE r.company_norm END AS company_norm,
+             r.title,
+             substr(r.updated_at, 1, 10) AS observed_on, 1 AS manual
+        FROM contact_roles r
+        LEFT JOIN employment_observations o ON o.id = (
+          SELECT o2.id FROM employment_observations o2
+          WHERE o2.contact_id = r.contact_id
+          ORDER BY o2.observed_on DESC, o2.import_id DESC, o2.id DESC
+          LIMIT 1
+        )
       UNION ALL
       SELECT o.contact_id, o.company, o.company_norm, o.title, o.observed_on, 0
         FROM employment_observations o

@@ -180,11 +180,12 @@ export function peopleAt(db: SqlDatabase, norms: string[], includeFormer = true)
     company_norm: string;
     title: string | null;
     cur_norm: string | null;
+    cur_title: string | null;
     last_interaction: string | null;
   }>(
     `SELECT c.id, c.first_name, c.last_name, c.profile_url,
               o.company, o.company_norm, o.title, o.observed_on, o.import_id,
-              cur.company_norm AS cur_norm,
+              cur.company_norm AS cur_norm, cur.title AS cur_title,
               (SELECT MAX(occurred_at) FROM interactions i WHERE i.contact_id = c.id) AS last_interaction
        FROM employment o
        JOIN contacts c ON c.id = o.contact_id
@@ -203,7 +204,8 @@ export function peopleAt(db: SqlDatabase, norms: string[], includeFormer = true)
       id: r.id,
       name: displayName(r.first_name, r.last_name, r.profile_url),
       profileUrl: r.profile_url,
-      title: r.title,
+      // A title-only role keeps the imported company, so show the title you entered.
+      title: isCurrent ? r.cur_title : r.title,
       company: r.company,
       status: isCurrent ? "current" : "former",
       lastInteraction: r.last_interaction,
