@@ -15,7 +15,7 @@ Start with `README.md` and `docs/ARCHITECTURE.md`. Run `bun run check` before co
 - Outreach days are `YYYY-MM-DD` text. The core never decides "today": each interface passes `localDay(new Date())` (`src/core/outreach.ts`), and tests pass a fixed day.
 - The web app words errors by `code` only (`errorText`, `src/web/views.ts`). An error the page must explain needs its own code; never match on a message.
 - `printTable` (`src/cli/format.ts`) cuts cells at 40 characters. Put long text (reasons, notes) on lines under the table, not in a column.
-- In the web app, `hashchange` clears the status line. To navigate and then show a message, use `goAndSay()` (`src/web/main.ts`), not `go()` followed by `notify()`.
+- In the web app, `hashchange` clears the status line. To navigate and then show a message, use `goAndSay()` (`src/web/main.ts`), not `go()` followed by `notify()`. This includes actions that can run from more than one page (download, delete): `go()` then `notify()` only works when the address doesn't change. `goAndSay` takes an optional `kind` for error lines.
 
 ## Tests
 
@@ -25,3 +25,4 @@ Start with `README.md` and `docs/ARCHITECTURE.md`. Run `bun run check` before co
 - A thin export after a full one keeps every earlier company and title (dated history). To get a person with no title at a company, add them by hand with a company and no title.
 - A new field on `RestoreResult` or `NotesBackup` breaks `toEqual` checks in `tests/backup.test.ts`, `tests/cli.test.ts` (`backup --json`), `tests/web-handler.test.ts` and `tests/web-files.test.ts`. Update all four, and bump the "refuses a newer version" test.
 - Tests use synthetic data only.
+- In Playwright checks, after navigating, wait for an element unique to the new page before reading the h1 or any text: the old page stays on screen until the new one renders.
