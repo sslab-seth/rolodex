@@ -13,11 +13,14 @@ export interface WorkerLike {
 /** An error reply, or a Worker failure (`WORKER_FAILED`). Show text by `code`, not `message`. */
 export class AppError extends Error {
   readonly code: string;
+  /** Set for `PERSON_EXISTS`: the person already in rolodex. */
+  readonly contactId: number | undefined;
 
-  constructor(code: string, message: string) {
+  constructor(code: string, message: string, contactId?: number) {
     super(message);
     this.name = "AppError";
     this.code = code;
+    this.contactId = contactId;
   }
 }
 
@@ -97,7 +100,7 @@ export class Client {
     if (!p) return;
     this.pending.delete(reply.id);
     if (reply.ok) p.resolve(reply.data);
-    else p.reject(new AppError(reply.error.code, reply.error.message));
+    else p.reject(new AppError(reply.error.code, reply.error.message, reply.error.contactId));
   }
 
   private stop(reason: string): void {

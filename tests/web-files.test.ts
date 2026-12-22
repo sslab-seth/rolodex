@@ -3,7 +3,16 @@ import { openExportBytes, openExportFiles } from "../src/core/index";
 import { toZip } from "../src/sample/generate";
 import { AppError } from "../src/web/client";
 import { readDrop, readPick } from "../src/web/files";
-import { errorText, hashFor, parseRoute, profileHref } from "../src/web/views";
+import {
+  backupCounts,
+  errorText,
+  fileSlug,
+  hashFor,
+  parseRoute,
+  profileHref,
+  restoreSummary,
+  splitName,
+} from "../src/web/views";
 import { fixtureFiles } from "./helpers";
 
 type Tree = { [name: string]: string | Tree };
@@ -158,6 +167,80 @@ describe("web routes and wording", () => {
       expect(errorText(new AppError(code, cli))).not.toContain("--");
     }
     expect(errorText(new Error("secret"))).not.toContain("secret");
+  });
+
+  test("routes: #/add and #/add/<name>, also under #/sample/", () => {
+    expect(parseRoute("#/add")).toEqual({ source: "mine", page: { name: "add", text: "" } });
+    expect(parseRoute("#/add/")).toEqual({ source: "mine", page: { name: "add", text: "" } });
+    expect(parseRoute("#/sample/add")).toEqual({
+      source: "sample",
+      page: { name: "add", text: "" },
+    });
+    expect(parseRoute("#/add/Zo%C3%AB%20%C3%91and%C3%BA")).toEqual({
+      source: "mine",
+      page: { name: "add", text: "Zoë Ñandú" },
+    });
+    for (const source of ["mine", "sample"] as const) {
+      for (const text of ["", "Zoë Ñandú", "A/B & <img src=x>"]) {
+        const page = { name: "add", text } as const;
+        expect(parseRoute(hashFor(source, page))).toEqual({ source, page });
+      }
+    }
+    expect(hashFor("mine", { name: "add", text: "" })).toBe("#/add");
+    expect(parseRoute("#/add/a/b").page).toEqual({ name: "home" });
+    expect(parseRoute("#/add/%E0%A4%A").page).toEqual({ name: "home" });
+  });
+
+  test("errorText covers PERSON_EXISTS and the new UsageErrors without quoting messages", () => {
+    const codes = [
+      "PERSON_EXISTS",
+      "NAME_REQUIRED",
+      "NAME_TOO_LONG",
+      "NOT_A_PROFILE_LINK",
+      "ONLY_ADDED_BY_YOU",
+      "MERGE_NOT_ALLOWED",
+      "HOW_KNOWN_TOO_LONG",
+      "CONTACT_NOT_FOUND",
+    ];
+    const generic = errorText(new AppError("SOMETHING_NEW", "x"));
+    for (const code of codes) {
+      const text = errorText(new AppError(code, "secret message", 7));
+      expect(text, code).not.toBe(generic);
+      expect(text).not.toContain("secret");
+    }
+  });
+
+  test("people wording: counts, restore lines, name splitting and file names", () => {
+    expect(backupCounts(1, 0, 2)).toBe("notes on 1 person, companies for 0 people and 2 targets");
+    expect(backupCounts(1, 0, 2, 3)).toBe(
+      "notes on 1 person, companies for 0 people and 2 targets, and 3 people you added",
+    );
+    const r = {
+      restored: 0,
+      kept: 0,
+      rolesRestored: 0,
+      rolesKept: 0,
+      notFound: [],
+      targetsAdded: 0,
+      peopleAdded: 2,
+      peopleDeleted: 1,
+      namesRestored: 1,
+    };
+    expect(restoreSummary(r).slice(1)).toEqual([
+      "Added 2 people you had added by hand.",
+      "Restored 1 name you had fixed.",
+      "Removed 1 person you had deleted, as the file says.",
+    ]);
+    expect(
+      restoreSummary({ ...r, peopleAdded: 0, peopleDeleted: 0, namesRestored: 0 }),
+    ).toHaveLength(1);
+    expect(splitName(" Mary  Ann van Dijk ")).toEqual({ first: "Mary Ann van", last: "Dijk" });
+    expect(splitName("Zoë")).toEqual({ first: "Zoë", last: "" });
+    expect(splitName("")).toEqual({ first: "", last: "" });
+    expect(fileSlug("Zoë Ñandú")).toBe("zoe-nandu");
+    expect(fileSlug("<img src=x onerror=alert(1)>")).toBe("img-src-x-onerror-alert-1");
+    expect(fileSlug("李小龍")).toBe("person");
+    expect(fileSlug("../../etc")).toBe("etc");
   });
 
   test("only LinkedIn profile addresses become links", () => {

@@ -15,6 +15,7 @@ import type {
   WhoAtRow,
 } from "../core/index";
 import { MAX_NOTE_CHARS } from "../core/notes";
+import { MAX_HOW_KNOWN_CHARS, MAX_NAME_CHARS, type MergeSuggestion } from "../core/people";
 import { isThin } from "../core/queries";
 import { MAX_ROLE_CHARS } from "../core/roles";
 import { AppError } from "./client";
@@ -28,7 +29,8 @@ export type Page =
   | { name: "fill" }
   | { name: "company"; company: string }
   | { name: "contact"; contactId: number }
-  | { name: "search"; text: string };
+  | { name: "search"; text: string }
+  | { name: "add"; text: string };
 
 export interface Route {
   source: Source;
@@ -36,9 +38,10 @@ export interface Route {
 }
 
 /**
- * `#/`, `#/targets`, `#/fill`, `#/company/<name>`, `#/contact/<id>`, `#/search/<text>`, each also under
- * `#/sample/`. The source is in the address because contact ids differ between
- * the two databases: Back and reload must not open the wrong person.
+ * `#/`, `#/targets`, `#/fill`, `#/company/<name>`, `#/contact/<id>`, `#/search/<text>`,
+ * `#/add` and `#/add/<name>` (the name prefilled), each also under `#/sample/`. The source
+ * is in the address because contact ids differ between the two databases: Back and reload
+ * must not open the wrong person.
  */
 export function parseRoute(hash: string): Route {
   const parts = hash.replace(/^#\/?/, "").split("/");
@@ -47,6 +50,7 @@ export function parseRoute(hash: string): Route {
   const home: Route = { source, page: { name: "home" } };
   const [name, raw] = parts;
   if ((name === "targets" || name === "fill") && !raw) return { source, page: { name } };
+  if (name === "add" && !raw && parts.length <= 2) return { source, page: { name, text: "" } };
   if (parts.length !== 2 || !raw) return home;
   let value: string;
   try {
@@ -54,6 +58,7 @@ export function parseRoute(hash: string): Route {
   } catch {
     return home;
   }
+  if (name === "add") return { source, page: { name, text: value } };
   if (value === "") return home;
   if (name === "company") return { source, page: { name, company: value } };
   if (name === "search") return { source, page: { name, text: value } };
@@ -78,6 +83,8 @@ export function hashFor(source: Source, page: Page): string {
       return `${base}contact/${page.contactId}`;
     case "search":
       return `${base}search/${encodeURIComponent(page.text)}`;
+    case "add":
+      return page.text === "" ? `${base}add` : `${base}add/${encodeURIComponent(page.text)}`;
   }
 }
 
@@ -97,7 +104,16 @@ const ERROR_TEXT: Record<string, string> = {
   SCHEMA_TOO_NEW:
     "Your saved data was made by a newer version of rolodex. Reload the page to update.",
   NOTE_TOO_LONG: `That note is too long. Notes can have up to ${MAX_NOTE_CHARS.toLocaleString("en-US")} characters.`,
-  CONTACT_NOT_FOUND: "This person isn't in your imported exports any more.",
+  CONTACT_NOT_FOUND: "This person isn't in your rolodex. They may have been deleted.",
+  PERSON_EXISTS: "This person is already in your rolodex.",
+  NAME_REQUIRED: "Type a first name or a last name.",
+  NAME_TOO_LONG: `A first or last name can have up to ${MAX_NAME_CHARS} characters.`,
+  NOT_A_PROFILE_LINK:
+    "That isn't a LinkedIn profile link. It looks like linkedin.com/in/their-name. Leave it blank if you don't have one.",
+  ONLY_ADDED_BY_YOU:
+    "Only people you added can have their LinkedIn link or how you know them changed.",
+  MERGE_NOT_ALLOWED: "Only people you added can be merged.",
+  HOW_KNOWN_TOO_LONG: `How you know them can have up to ${MAX_HOW_KNOWN_CHARS} characters, together after a merge. Shorten it and try again.`,
   BACKUP_ERROR:
     "That isn't a notes file rolodex can use, or it's damaged. Nothing was changed. Choose the .json file you downloaded from rolodex.",
   BACKUP_TOO_NEW:
@@ -143,9 +159,13 @@ export function importSummary(r: ImportResult): string[] {
   return lines;
 }
 
-/** What a notes file holds: "notes on 3 people, companies for 2 people and 1 target". */
-export function backupCounts(people: number, roles: number, targets: number): string {
-  return `notes on ${plural(people, "person", "people")}, companies for ${plural(roles, "person", "people")} and ${plural(targets, "target")}`;
+/**
+ * What a notes file holds: "notes on 3 people, companies for 2 people and 1 target",
+ * plus ", and 2 people you added" when there are any.
+ */
+export function backupCounts(people: number, roles: number, targets: number, added = 0): string {
+  const base = `notes on ${plural(people, "person", "people")}, companies for ${plural(roles, "person", "people")} and ${plural(targets, "target")}`;
+  return added > 0 ? `${base}, and ${plural(added, "person", "people")} you added` : base;
 }
 
 /** What a restore did, as separate lines. */
@@ -156,6 +176,17 @@ export function restoreSummary(r: RestoreResult): string[] {
   if (r.kept + r.rolesKept > 0) {
     lines.push(
       `Kept what you already had for ${plural(r.kept + r.rolesKept, "note or company", "notes or companies")}, because it's the same or newer.`,
+    );
+  }
+  if (r.peopleAdded > 0) {
+    lines.push(`Added ${plural(r.peopleAdded, "person", "people")} you had added by hand.`);
+  }
+  if (r.namesRestored > 0) {
+    lines.push(`Restored ${plural(r.namesRestored, "name")} you had fixed.`);
+  }
+  if (r.peopleDeleted > 0) {
+    lines.push(
+      `Removed ${plural(r.peopleDeleted, "person", "people")} you had deleted, as the file says.`,
     );
   }
   if (r.notFound.length > 0) {
@@ -240,6 +271,9 @@ const fillLink = (source: Source, text: string, className?: string) =>
     { href: hashFor(source, { name: "fill" }), ...(className ? { class: className } : {}) },
     text,
   );
+
+const addLink = (source: Source, text: string, label: string) =>
+  el("a", { href: hashFor(source, { name: "add", text }) }, label);
 
 // --- Views ---
 
@@ -566,6 +600,8 @@ export interface DashboardData {
   targets: HTMLElement;
   /** The top of the fill-in list, fetched only for a thin export. */
   fill: FillInList | null;
+  /** "Possible duplicates" (`duplicatesSection`), or null when there are none. */
+  duplicates: HTMLElement | null;
 }
 
 export interface MineActions {
@@ -590,6 +626,8 @@ export function dashboardView(
     heading("Your network"),
     thinPanel(source, stats, data.fill),
     searchForm(source, ""),
+    el("p", { class: "add-link" }, addLink(source, "", "Add a person")),
+    data.duplicates,
     el(
       "dl",
       { class: "totals" },
@@ -654,13 +692,13 @@ export function dashboardView(
           "p",
           {},
           mine.saved
-            ? "Your network is stored in this browser only. Keep your export file too: browsers can clear a site's data, and Safari may do so if you don't visit for a week. Importing it again is safe, but it won't bring back your notes, strengths, the companies you filled in or targets."
+            ? "Your network is stored in this browser only. Keep your export file too: browsers can clear a site's data, and Safari may do so if you don't visit for a week. Importing it again is safe, but it won't bring back your notes, strengths, the companies you filled in, the people you added or targets."
             : "Nothing is being saved. Keep your export file, so you can import it again, and download your notes before you close this tab.",
         ),
         el(
           "p",
           {},
-          "Download your notes, strengths, the companies you filled in and targets to keep a copy. The file isn't encrypted: anyone who has it can read it.",
+          "Download your notes, strengths, the companies you filled in, the people you added and targets to keep a copy. The file isn't encrypted: anyone who has it can read it.",
         ),
         el(
           "div",
@@ -936,11 +974,24 @@ export function historySection(source: Source, c: ContactDetail): HTMLElement {
   return node;
 }
 
+/** The contact page's people parts (F-217), built by main.ts. */
+export interface PersonParts {
+  /** `nameForm` */
+  name: HTMLElement;
+  /** `personForm`, for people the user added; else null. */
+  person: HTMLElement | null;
+  /** `duplicateNotice`, or null. */
+  notice: HTMLElement | null;
+  /** `personActions` */
+  actions: HTMLElement;
+}
+
 export function contactView(
   source: Source,
   c: ContactDetail | null,
   role: HTMLElement | null,
   note: HTMLElement | null,
+  people: PersonParts | null = null,
 ): HTMLElement {
   if (!c) {
     return el(
@@ -948,9 +999,32 @@ export function contactView(
       {},
       backLink(source),
       heading("Contact not found"),
-      el("p", {}, "This person isn't in your imported exports."),
+      el(
+        "p",
+        {},
+        "This person isn't in your rolodex. They may have been deleted, or never imported.",
+      ),
     );
   }
+  return el(
+    "div",
+    {},
+    backLink(source),
+    heading(c.name),
+    contactRoleLine(c),
+    people?.notice ?? null,
+    contactFacts(source, c),
+    role && section("Where they work now", role),
+    note && section("Your notes", note),
+    historySection(source, c),
+    people && section("Their name", people.name),
+    people?.person ? section("Their link and how you know them", people.person) : null,
+    people && section("Download or delete", people.actions),
+  );
+}
+
+/** A contact's facts: how they were added, email, connection date, contact counts, link. */
+export function contactFacts(source: Source, c: ContactDetail): HTMLElement {
   const fact = (label: string, value: Child) =>
     el("div", {}, el("dt", {}, label), el("dd", {}, value));
   const i = c.interactions;
@@ -961,24 +1035,16 @@ export function contactView(
   // Sample people don't exist, so their profile addresses lead nowhere.
   const href = source === "sample" ? null : profileHref(c.profileUrl);
   return el(
-    "div",
-    {},
-    backLink(source),
-    heading(c.name),
-    contactRoleLine(c),
-    el(
-      "dl",
-      { class: "facts" },
-      fact("Email", c.email ?? "Not in your exports"),
-      fact("Connected", c.isConnection ? formatDate(c.connectedOn) : "Not a connection"),
-      fact("Interactions", kinds.length > 0 ? kinds.join(", ") : "None recorded"),
-      i.total > 0 ? fact("First contact", formatDate(i.first)) : null,
-      i.total > 0 ? fact("Last contact", formatDate(i.last)) : null,
-      href ? fact("Profile", el("a", { href, rel: "noreferrer" }, "View on LinkedIn")) : null,
-    ),
-    role && section("Where they work now", role),
-    note && section("Your notes", note),
-    historySection(source, c),
+    "dl",
+    { class: "facts" },
+    c.addedByYou ? fact("Added by you", formatDate(c.addedAt)) : null,
+    c.howKnown ? fact("How you know them", c.howKnown) : null,
+    fact("Email", c.email ?? "Not in your exports"),
+    fact("Connected", c.isConnection ? formatDate(c.connectedOn) : "Not a connection"),
+    fact("Interactions", kinds.length > 0 ? kinds.join(", ") : "None recorded"),
+    i.total > 0 ? fact("First contact", formatDate(i.first)) : null,
+    i.total > 0 ? fact("Last contact", formatDate(i.last)) : null,
+    href ? fact("Profile", el("a", { href, rel: "noreferrer" }, "View on LinkedIn")) : null,
   );
 }
 
@@ -1026,6 +1092,9 @@ export function searchView(
         ? el("p", { class: "hint" }, "Showing the first 20 names. Type more to narrow it down.")
         : null,
     ),
+    r.people.length === 0 && r.atCompany.length === 0
+      ? el("p", {}, addLink(source, text, `Add ${text} as a person`))
+      : null,
   );
 }
 
@@ -1178,7 +1247,7 @@ export function deleteDialog(
       el(
         "strong",
         {},
-        "Your notes, strengths, the companies you filled in and targets will be gone for good.",
+        "Your notes, strengths, the companies you filled in, the people you added and targets will be gone for good.",
       ),
       " Importing your export again won't bring them back. Download them first if you want to keep them.",
     ),
@@ -1210,3 +1279,498 @@ export function deleteDialog(
   );
   return dialog;
 }
+
+// --- People (F-217) ---
+
+export interface PersonInput {
+  first: string;
+  last: string;
+  company: string;
+  title: string;
+  profileUrl: string;
+  howKnown: string;
+}
+
+/** "Ada Lovelace King" as first "Ada Lovelace", last "King"; one word is a first name. */
+export function splitName(text: string): { first: string; last: string } {
+  const words = text.trim().split(/\s+/).filter(Boolean);
+  if (words.length < 2) return { first: words[0] ?? "", last: "" };
+  const last = words.pop() as string;
+  return { first: words.join(" "), last };
+}
+
+const sampleHint = "Changes to sample data are gone when you close or reload this tab.";
+
+/** A labelled text input for the people forms. */
+function textField(
+  id: string,
+  label: string,
+  max: number,
+  hint: string,
+): [Child, HTMLInputElement] {
+  const input = el("input", {
+    id,
+    autocomplete: "off",
+    maxlength: String(max),
+    "aria-describedby": hint,
+  });
+  return [el("label", { for: id }, label), input];
+}
+
+/**
+ * Marks `form` with `data-unsaved` while `read()` differs from what was last saved, and
+ * runs `save` on submit with the button marked busy (not `disabled`, which drops the focus).
+ * `save` resolves to the new saved value, or null if saving failed.
+ */
+function trackForm<T>(
+  form: HTMLFormElement,
+  submit: HTMLButtonElement,
+  read: () => T,
+  save: (value: T) => Promise<T | null>,
+  fill?: (value: T) => void,
+): void {
+  const same = (a: T, b: T) => JSON.stringify(a) === JSON.stringify(b);
+  let saved = read();
+  const mark = () => form.toggleAttribute("data-unsaved", !same(read(), saved));
+  form.addEventListener("input", mark);
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (submit.getAttribute("aria-disabled") === "true") return;
+    submit.setAttribute("aria-disabled", "true");
+    const sent = read();
+    try {
+      const result = await save(sent);
+      if (result) {
+        saved = result;
+        // Show the tidied text, unless the user typed more while it saved.
+        if (fill && same(read(), sent)) fill(result);
+      }
+    } finally {
+      submit.removeAttribute("aria-disabled");
+      mark();
+    }
+  });
+}
+
+/**
+ * The "Add a person" page. `onSave` resolves to true once added (main.ts then opens
+ * them). The `.add-exists` slot shows who is already there when the link is taken.
+ */
+export function addPersonView(
+  source: Source,
+  prefill: string,
+  onSave: (value: PersonInput) => Promise<boolean>,
+): HTMLElement {
+  const [firstLabel, first] = textField("add-first", "First name", MAX_NAME_CHARS, "add-hint");
+  const [lastLabel, last] = textField("add-last", "Last name", MAX_NAME_CHARS, "add-hint");
+  const [companyLabel, company] = textField("add-company", "Company", MAX_ROLE_CHARS, "add-hint");
+  const [titleLabel, title] = textField("add-title", "Title", MAX_ROLE_CHARS, "add-hint");
+  const [linkLabel, link] = textField("add-link", "LinkedIn profile link", 500, "add-link-hint");
+  link.setAttribute("inputmode", "url");
+  const [howLabel, how] = textField(
+    "add-how",
+    "How you know them",
+    MAX_HOW_KNOWN_CHARS,
+    "add-how-hint",
+  );
+  const name = splitName(prefill);
+  first.value = name.first;
+  last.value = name.last;
+  first.setAttribute("data-autofocus", "");
+  const save = el("button", { type: "submit", class: "button" }, "Add person");
+  const form = el(
+    "form",
+    { class: "person-form" },
+    firstLabel,
+    first,
+    lastLabel,
+    last,
+    companyLabel,
+    company,
+    titleLabel,
+    title,
+    linkLabel,
+    link,
+    el(
+      "p",
+      { id: "add-link-hint", class: "hint" },
+      "Optional. It looks like linkedin.com/in/their-name.",
+    ),
+    howLabel,
+    how,
+    el("p", { id: "add-how-hint", class: "hint" }, "Optional. For example, “Met at a meetup”."),
+    el(
+      "p",
+      { id: "add-hint", class: "hint" },
+      source === "sample"
+        ? sampleHint
+        : "People you add stay when you import a newer export. Rolodex never merges anyone on its own.",
+    ),
+    el("div", { class: "add-exists", role: "status" }),
+    save,
+  );
+  const read = (): PersonInput => ({
+    first: first.value,
+    last: last.value,
+    company: company.value,
+    title: title.value,
+    profileUrl: link.value,
+    howKnown: how.value,
+  });
+  trackForm(form, save, read, async (v) => ((await onSave(v)) ? v : null));
+  return el("div", {}, backLink(source), heading("Add a person"), form);
+}
+
+/**
+ * The line on the add page that says who already has that link. Following the link
+ * doesn't ask about unsaved changes: the person is already in rolodex.
+ */
+export function existsNotice(source: Source, c: { id: number; name: string }): HTMLElement {
+  const link = contactLink(source, c);
+  link.addEventListener("click", () => {
+    link.closest("form")?.removeAttribute("data-unsaved");
+  });
+  return el(
+    "p",
+    { class: "notice" },
+    link,
+    " is already in your rolodex with that LinkedIn link. Open their page to change them.",
+  );
+}
+
+export interface NameInput {
+  first: string;
+  last: string;
+}
+
+const nameInput = (c: ContactDetail): NameInput => ({
+  first: c.firstName ?? "",
+  last: c.lastName ?? "",
+});
+
+/** First and last name, for anyone. A fixed name stays when a newer export is imported. */
+export function nameForm(
+  source: Source,
+  c: ContactDetail,
+  onSave: (value: NameInput) => Promise<ContactDetail | null>,
+): HTMLFormElement {
+  const [firstLabel, first] = textField("name-first", "First name", MAX_NAME_CHARS, "name-hint");
+  const [lastLabel, last] = textField("name-last", "Last name", MAX_NAME_CHARS, "name-hint");
+  const fill = (v: NameInput) => {
+    first.value = v.first;
+    last.value = v.last;
+  };
+  fill(nameInput(c));
+  const save = el("button", { type: "submit", class: "button" }, "Save name");
+  const form = el(
+    "form",
+    { class: "person-form" },
+    firstLabel,
+    first,
+    lastLabel,
+    last,
+    el(
+      "p",
+      { id: "name-hint", class: "hint" },
+      source === "sample" ? sampleHint : "Your spelling stays when you import a newer export.",
+    ),
+    save,
+  );
+  trackForm(
+    form,
+    save,
+    (): NameInput => ({ first: first.value, last: last.value }),
+    async (v) => {
+      const saved = await onSave(v);
+      return saved && nameInput(saved);
+    },
+    fill,
+  );
+  return form;
+}
+
+export interface PersonDetailsInput {
+  profileUrl: string;
+  howKnown: string;
+}
+
+const detailsInput = (c: ContactDetail): PersonDetailsInput => ({
+  profileUrl: c.profileUrl ?? "",
+  howKnown: c.howKnown ?? "",
+});
+
+/** A hand-added person's LinkedIn link and how the user knows them. Blank clears either. */
+export function personForm(
+  source: Source,
+  c: ContactDetail,
+  onSave: (value: PersonDetailsInput) => Promise<ContactDetail | null>,
+): HTMLFormElement {
+  const [linkLabel, link] = textField("person-link", "LinkedIn profile link", 500, "person-hint");
+  link.setAttribute("inputmode", "url");
+  const [howLabel, how] = textField(
+    "person-how",
+    "How you know them",
+    MAX_HOW_KNOWN_CHARS,
+    "person-hint",
+  );
+  const fill = (v: PersonDetailsInput) => {
+    link.value = v.profileUrl;
+    how.value = v.howKnown;
+  };
+  fill(detailsInput(c));
+  const save = el("button", { type: "submit", class: "button" }, "Save");
+  const form = el(
+    "form",
+    { class: "person-form" },
+    linkLabel,
+    link,
+    howLabel,
+    how,
+    el(
+      "p",
+      { id: "person-hint", class: "hint" },
+      source === "sample"
+        ? sampleHint
+        : "The link looks like linkedin.com/in/their-name. Leave a field blank to remove it.",
+    ),
+    save,
+  );
+  trackForm(
+    form,
+    save,
+    (): PersonDetailsInput => ({ profileUrl: link.value, howKnown: how.value }),
+    async (v) => {
+      const saved = await onSave(v);
+      return saved && detailsInput(saved);
+    },
+    fill,
+  );
+  return form;
+}
+
+const REASON: Record<MergeSuggestion["reason"], string> = {
+  "same-profile": "same LinkedIn profile",
+  "same-name": "same name",
+};
+
+/** The other person in a suggestion, seen from `contactId`'s page. */
+const otherSide = (s: MergeSuggestion, contactId: number) =>
+  s.person.id === contactId ? s.other : s.person;
+
+function reviewButton(s: MergeSuggestion, onReview: (s: MergeSuggestion) => void) {
+  const b = button("Review", () => onReview(s), "button secondary");
+  b.setAttribute("aria-label", `Review ${s.person.name} and ${s.other.name}`);
+  return b;
+}
+
+/** On a contact page: "This may be the same person as <other> (same name)." */
+export function duplicateNotice(
+  source: Source,
+  contactId: number,
+  suggestions: MergeSuggestion[],
+  onReview: (s: MergeSuggestion) => void,
+): HTMLElement | null {
+  if (suggestions.length === 0) return null;
+  return el(
+    "div",
+    { class: "notice duplicates-notice" },
+    ...suggestions.map((s) =>
+      el(
+        "p",
+        {},
+        "This may be the same person as ",
+        contactLink(source, otherSide(s, contactId)),
+        ` (${REASON[s.reason]}). `,
+        reviewButton(s, onReview),
+      ),
+    ),
+  );
+}
+
+/** The dashboard's "Possible duplicates", or null when there are none. */
+export function duplicatesSection(
+  source: Source,
+  suggestions: MergeSuggestion[],
+  onReview: (s: MergeSuggestion) => void,
+): HTMLElement | null {
+  if (suggestions.length === 0) return null;
+  const node = section(
+    "Possible duplicates",
+    el(
+      "p",
+      { class: "hint" },
+      "People you added who may already be in your rolodex. Nothing is merged until you choose.",
+    ),
+    el(
+      "ul",
+      {},
+      ...suggestions.map((s) =>
+        el(
+          "li",
+          {},
+          contactLink(source, s.person),
+          " and ",
+          contactLink(source, s.other),
+          ` (${REASON[s.reason]}) `,
+          reviewButton(s, onReview),
+        ),
+      ),
+    ),
+  );
+  node.classList.add("duplicates");
+  return node;
+}
+
+/** A modal that removes itself when closed, by a button or Escape. */
+function modal(titleId: string): { dialog: HTMLDialogElement; close: () => void } {
+  const dialog = el("dialog", { "aria-labelledby": titleId });
+  dialog.addEventListener("close", () => dialog.remove());
+  return {
+    dialog,
+    close: () => {
+      dialog.close();
+      dialog.remove();
+    },
+  };
+}
+
+function personSummary(label: string, c: ContactDetail): HTMLElement {
+  const fact = (k: string, v: string) => el("div", {}, el("dt", {}, k), el("dd", {}, v));
+  const job = [c.current?.title, c.current?.company].filter(Boolean).join(" at ");
+  return el(
+    "div",
+    { class: "merge-side" },
+    el("p", { class: "merge-label" }, label),
+    el("h3", {}, c.name),
+    el(
+      "dl",
+      {},
+      fact("Works", job || "Unknown"),
+      fact(
+        "Added",
+        c.addedByYou ? `By you, ${formatDate(c.addedAt)}` : "From your LinkedIn export",
+      ),
+      fact("Note", c.note ? "Yes" : "None"),
+      fact("Strength", c.strength === null ? "Not set" : `${c.strength} of 5`),
+      fact("Interactions", number.format(c.interactions.total)),
+    ),
+  );
+}
+
+/**
+ * Asks before merging two people, side by side. `keep` is the one a merge keeps.
+ * Cancel and Escape change nothing; the focus starts on Cancel.
+ */
+export function mergeDialog(
+  s: MergeSuggestion,
+  keep: ContactDetail,
+  other: ContactDetail,
+  on: { merge(): void; notSame(): void },
+): HTMLDialogElement {
+  const { dialog, close } = modal("merge-title");
+  const cancel = button("Cancel", close, "button secondary");
+  cancel.setAttribute("autofocus", "");
+  dialog.classList.add("merge-dialog");
+  dialog.append(
+    el("h2", { id: "merge-title" }, "Are these the same person?"),
+    el("p", {}, `Rolodex suggests them because they have the ${REASON[s.reason]}.`),
+    el(
+      "div",
+      { class: "merge-pair" },
+      personSummary("Kept", keep),
+      personSummary("Merged into it", other),
+    ),
+    el(
+      "p",
+      {},
+      `Merging keeps ${keep.name}. The notes are combined, and the interactions, jobs, link and how you know them move over from the other.`,
+    ),
+    el("p", {}, el("strong", {}, "A merge can't be undone.")),
+    el(
+      "div",
+      { class: "actions" },
+      cancel,
+      button(
+        "Not the same person",
+        () => {
+          close();
+          on.notSame();
+        },
+        "button secondary",
+      ),
+      button("Merge", () => {
+        close();
+        on.merge();
+      }),
+    ),
+  );
+  return dialog;
+}
+
+/** Asks before deleting one person. Keep and Escape change nothing; the focus starts on Keep. */
+export function deletePersonDialog(c: ContactDetail, onConfirm: () => void): HTMLDialogElement {
+  const { dialog, close } = modal("delete-person-title");
+  const keep = button(`Keep ${c.name}`, close, "button secondary");
+  keep.setAttribute("autofocus", "");
+  dialog.append(
+    el("h2", { id: "delete-person-title" }, `Delete ${c.name}?`),
+    el(
+      "p",
+      {},
+      "This removes them from rolodex, with your note, strength, the company you entered, their job history and interaction counts.",
+    ),
+    el(
+      "p",
+      {},
+      "If they're in a LinkedIn export, later imports skip them, so they won't come back.",
+    ),
+    el("p", {}, el("strong", {}, "This can't be undone here.")),
+    el(
+      "div",
+      { class: "actions" },
+      keep,
+      button(
+        `Delete ${c.name}`,
+        () => {
+          close();
+          onConfirm();
+        },
+        "button danger",
+      ),
+    ),
+  );
+  return dialog;
+}
+
+/** Download everything about a person, or delete them. */
+export function personActions(
+  c: ContactDetail,
+  on: { download(): void; delete(): void },
+): HTMLElement {
+  return el(
+    "div",
+    { class: "person-actions" },
+    el(
+      "p",
+      { class: "hint" },
+      "The download holds everything rolodex has about them, including their email address. It isn't encrypted.",
+    ),
+    el(
+      "div",
+      { class: "actions" },
+      button(`Download everything about ${c.name}`, on.download, "button secondary"),
+      button(`Delete ${c.name}`, on.delete, "button danger"),
+    ),
+  );
+}
+
+/** A name for a file name: "Zoë Ñandú" is "zoe-nandu". */
+export const fileSlug = (name: string): string =>
+  name
+    .normalize("NFKD")
+    .replace(/\p{M}/gu, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 40)
+    .replace(/-+$/, "") || "person";

@@ -1,33 +1,47 @@
 // Page controller: reads the address, asks the Worker, shows a view.
-import type { ContactDetail, FillInList } from "../core/index";
+import type { ContactDetail, FillInList, MergeSuggestion } from "../core/index";
 import { isThin } from "../core/queries";
 import { AppError, Client } from "./client";
 import { readDrop, readPick } from "./files";
 import type { Api, ImportInput, Source } from "./protocol";
 import {
+  addPersonView,
   backupCounts,
   blockedView,
   button,
   companyView,
+  contactFacts,
   contactRoleLine,
   contactView,
   dashboardView,
   dateView,
   deleteDialog,
+  deletePersonDialog,
+  duplicateNotice,
+  duplicatesSection,
   el,
   errorText,
   errorView,
+  existsNotice,
   type FillActions,
+  fileSlug,
   fillView,
   hashFor,
   historySection,
   importerView,
   importSummary,
   loadingView,
+  mergeDialog,
+  type NameInput,
   type NoteInput,
+  nameForm,
   noteForm,
   type Page,
+  type PersonDetailsInput,
+  type PersonInput,
   parseRoute,
+  personActions,
+  personForm,
   type RoleInput,
   restoreSummary,
   roleForm,
@@ -166,11 +180,25 @@ async function pageView(source: Source, page: Page): Promise<HTMLElement> {
       return companyView(source, company, rows, control);
     }
     case "contact": {
-      const contact = await client.request("contact", source, { contactId: page.contactId });
-      const role = contact && roleForm(source, contact, (v) => saveRole(source, contact, v));
-      const form = contact && noteForm(source, contact, (v) => saveNote(source, contact, v));
-      return contactView(source, contact, role, form);
+      const { contactId } = page;
+      const [contact, suggestions] = await Promise.all([
+        client.request("contact", source, { contactId }),
+        client.request("mergeSuggestions", source, { contactId }),
+      ]);
+      if (!contact) return contactView(source, null, null, null);
+      const role = roleForm(source, contact, (v) => saveRole(source, contact, v));
+      const form = noteForm(source, contact, (v) => saveNote(source, contact, v));
+      return contactView(source, contact, role, form, {
+        name: nameForm(source, contact, (v) => saveName(source, contact, v)),
+        person: contact.addedByYou
+          ? personForm(source, contact, (v) => savePersonDetails(source, contact, v))
+          : null,
+        notice: duplicateNotice(source, contactId, suggestions, (s) => void reviewMerge(source, s)),
+        actions: actionsFor(source, contact),
+      });
     }
+    case "add":
+      return addPersonView(source, page.text, (v) => savePerson(source, v));
     case "targets": {
       const [targets, stats] = await Promise.all([
         client.request("targets", source, {}),
@@ -189,11 +217,12 @@ async function pageView(source: Source, page: Page): Promise<HTMLElement> {
     case "fill":
       return fillPage(source, await client.request("fillInList", source, { limit: FILL_BATCH }));
     case "home": {
-      const [stats, where, lostTouch, targets] = await Promise.all([
+      const [stats, where, lostTouch, targets, suggestions] = await Promise.all([
         client.request("stats", source, {}),
         client.request("where", source, { limit: 25 }),
         client.request("lostTouch", source, { limit: 10 }),
         client.request("targets", source, {}),
+        client.request("mergeSuggestions", source, {}),
       ]);
       if (source === "mine" && stats.imports.length === 0) return startView(importer());
       const thin = isThin(stats);
@@ -206,6 +235,7 @@ async function pageView(source: Source, page: Page): Promise<HTMLElement> {
           lostTouch,
           targets: targetsSection(source, targets, targetActions(source, page, thin), thin),
           fill,
+          duplicates: duplicatesSection(source, suggestions, (s) => void reviewMerge(source, s)),
         },
         source === "mine"
           ? {
@@ -425,17 +455,12 @@ async function addCompany(source: Source, company: string, control: HTMLElement)
 async function downloadNotes(): Promise<string> {
   try {
     await ensureSameData("mine");
-    const { text, people, roles, targets } = await client.request("backup", "mine", {});
-    if (people + roles + targets === 0) {
-      return "You have no notes, strengths, companies or targets to download yet.";
+    const { text, people, roles, targets, added } = await client.request("backup", "mine", {});
+    if (people + roles + targets + added === 0) {
+      return "You have no notes, strengths, companies, targets or people you added to download yet.";
     }
-    const url = URL.createObjectURL(new Blob([text], { type: "application/json" }));
-    const a = el("a", { href: url, download: `rolodex-notes-${today()}.json`, hidden: "" });
-    document.body.append(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 60_000); // Safari reads it after the click returns
-    return `Downloading ${backupCounts(people, roles, targets)}. Check the file is there before you delete anything.`;
+    saveFile(text, `rolodex-notes-${today()}.json`);
+    return `Downloading ${backupCounts(people, roles, targets, added)}. Check the file is there before you delete anything.`;
   } catch (e) {
     if (isCode(e, "WORKER_FAILED") || isCode(e, "NOT_OPEN")) workerLost();
     return `The download didn't work. ${errorText(e)}`;
@@ -455,6 +480,223 @@ async function restoreNotes(file: File): Promise<void> {
     fail(e);
   } finally {
     busy = false;
+  }
+}
+
+// --- People ---
+
+/** Lines to show once the next hashchange has drawn its page (it clears the status). */
+let carried: string[] | null = null;
+
+/** Go to a page and say something there. */
+function goAndSay(source: Source, page: Page, lines: string[]): void {
+  const hash = hashFor(source, page);
+  if (location.hash !== hash) {
+    carried = lines;
+    location.hash = hash;
+    return;
+  }
+  notify(lines);
+  // Same address: redraw in place, unless that would lose something typed.
+  if (!unsavedForm() || window.confirm(LEAVE)) void render();
+}
+
+/** Save a file the user asked for. */
+function saveFile(text: string, name: string): void {
+  const url = URL.createObjectURL(new Blob([text], { type: "application/json" }));
+  const a = el("a", { href: url, download: name, hidden: "" });
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60_000); // Safari reads it after the click returns
+}
+
+async function savePerson(source: Source, value: PersonInput): Promise<boolean> {
+  try {
+    await ensureSameData(source);
+    const { contactId } = await client.request("addPerson", source, value);
+    const added = await client.request("contact", source, { contactId });
+    goAndSay(source, { name: "contact", contactId }, [`Added ${added?.name ?? "them"}.`]);
+    return true;
+  } catch (e) {
+    const id = e instanceof AppError && e.code === "PERSON_EXISTS" ? e.contactId : undefined;
+    const slot = view.querySelector(".add-exists");
+    if (id !== undefined && slot) {
+      const there = await client.request("contact", source, { contactId: id }).catch(() => null);
+      if (there) {
+        notify([]);
+        slot.replaceChildren(existsNotice(source, there));
+        return false;
+      }
+    }
+    fail(e);
+    return false;
+  }
+}
+
+/** After a name or details change: redraw the parts that show them, leaving the forms alone. */
+function showPerson(source: Source, shown: number, saved: ContactDetail): void {
+  if (shown !== turn) return;
+  const h1 = view.querySelector("h1");
+  if (h1) h1.textContent = saved.name;
+  document.title = `${saved.name} | rolodex`;
+  view.querySelector(".facts")?.replaceWith(contactFacts(source, saved));
+  view.querySelector(".person-actions")?.replaceWith(actionsFor(source, saved));
+}
+
+const actionsFor = (source: Source, c: ContactDetail) =>
+  personActions(c, {
+    download: () => void downloadPerson(source, c.id),
+    delete: () => confirmDeletePerson(source, c),
+  });
+
+async function saveName(
+  source: Source,
+  contact: ContactDetail,
+  value: NameInput,
+): Promise<ContactDetail | null> {
+  const shown = turn;
+  try {
+    await ensureSameData(source);
+    const saved = await client.request("editPerson", source, {
+      contactId: contact.id,
+      first: value.first,
+      last: value.last,
+    });
+    if (!saved) return null;
+    notify([`Saved the name ${saved.name}.`]);
+    showPerson(source, shown, saved);
+    return saved;
+  } catch (e) {
+    fail(e);
+    return null;
+  }
+}
+
+async function savePersonDetails(
+  source: Source,
+  contact: ContactDetail,
+  value: PersonDetailsInput,
+): Promise<ContactDetail | null> {
+  const shown = turn;
+  try {
+    await ensureSameData(source);
+    const saved = await client.request("editPerson", source, {
+      contactId: contact.id,
+      profileUrl: value.profileUrl,
+      howKnown: value.howKnown,
+    });
+    if (!saved) return null;
+    notify([`Saved ${saved.name}'s details.`]);
+    showPerson(source, shown, saved);
+    return saved;
+  } catch (e) {
+    fail(e);
+    return null;
+  }
+}
+
+/** Open the merge dialog for a suggestion. */
+async function reviewMerge(source: Source, s: MergeSuggestion): Promise<void> {
+  if (busy || document.querySelector("dialog[open]")) return;
+  busy = true;
+  try {
+    await ensureSameData(source);
+    const [keep, other] = await Promise.all([
+      client.request("contact", source, { contactId: s.other.id }),
+      client.request("contact", source, { contactId: s.person.id }),
+    ]);
+    if (!keep || !other) {
+      notify([errorText(new AppError("CONTACT_NOT_FOUND", "gone"))], "error");
+      return;
+    }
+    const dialog = mergeDialog(s, keep, other, {
+      merge: () => void mergeNow(source, keep, other),
+      notSame: () => void notSame(source, keep, other),
+    });
+    document.body.append(dialog);
+    dialog.showModal();
+  } catch (e) {
+    fail(e);
+  } finally {
+    busy = false;
+  }
+}
+
+async function mergeNow(source: Source, keep: ContactDetail, other: ContactDetail): Promise<void> {
+  if (busy) return;
+  busy = true;
+  let lines: string[] | null = null;
+  let keptId = keep.id;
+  try {
+    await ensureSameData(source);
+    const r = await client.request("mergePeople", source, { keepId: keep.id, otherId: other.id });
+    keptId = r.keptId;
+    lines = [`Merged ${other.name} into ${r.name}.`];
+  } catch (e) {
+    fail(e);
+  } finally {
+    busy = false;
+  }
+  if (lines) goAndSay(source, { name: "contact", contactId: keptId }, lines);
+}
+
+async function notSame(source: Source, keep: ContactDetail, other: ContactDetail): Promise<void> {
+  if (busy) return;
+  busy = true;
+  try {
+    await ensureSameData(source);
+    await client.request("dismissMerge", source, { aId: other.id, bId: keep.id });
+    notify([`${other.name} and ${keep.name} won't be suggested as the same person again.`]);
+    // Only the suggestions go, so nothing typed elsewhere on the page is lost.
+    view.querySelector(".duplicates-notice, .duplicates")?.remove();
+    if (!unsavedForm()) void render();
+  } catch (e) {
+    fail(e);
+  } finally {
+    busy = false;
+  }
+}
+
+function confirmDeletePerson(source: Source, c: ContactDetail): void {
+  if (busy || document.querySelector("dialog[open]")) return;
+  const dialog = deletePersonDialog(c, () => void deletePersonNow(source, c));
+  document.body.append(dialog);
+  dialog.showModal();
+}
+
+async function deletePersonNow(source: Source, c: ContactDetail): Promise<void> {
+  if (busy) return;
+  busy = true;
+  let lines: string[] | null = null;
+  try {
+    await ensureSameData(source);
+    const { name } = await client.request("deletePerson", source, { contactId: c.id });
+    lines = [`Deleted ${name}. Rolodex will skip them in future imports.`];
+    // Anything typed about them went with them: leave without asking.
+    for (const f of view.querySelectorAll("[data-unsaved]")) f.removeAttribute("data-unsaved");
+  } catch (e) {
+    fail(e);
+  } finally {
+    busy = false;
+  }
+  if (lines) goAndSay(source, { name: "home" }, lines);
+}
+
+async function downloadPerson(source: Source, contactId: number): Promise<void> {
+  try {
+    await ensureSameData(source);
+    const record = await client.request("personRecord", source, { contactId });
+    if (!record) {
+      notify([errorText(new AppError("CONTACT_NOT_FOUND", "gone"))], "error");
+      return;
+    }
+    saveFile(record.text, `rolodex-${fileSlug(record.name)}-${today()}.json`);
+    notify([
+      `Downloading everything about ${record.name}. The file isn't encrypted, and it includes their email address if rolodex has one.`,
+    ]);
+  } catch (e) {
+    fail(e);
   }
 }
 
@@ -567,12 +809,16 @@ window.addEventListener("hashchange", () => {
     if (!window.confirm(LEAVE)) {
       // The address has already changed. Put it back; this fires no hashchange.
       history.pushState(null, "", shownHash || "#/");
+      if (carried) notify(carried);
+      carried = null;
       return;
     }
-    form.removeAttribute("data-unsaved"); // asked once
+    // Asked once. Every form, since a contact page can have several.
+    for (const f of view.querySelectorAll("[data-unsaved]")) f.removeAttribute("data-unsaved");
   }
   shownHash = location.hash;
-  if (!busy) notify([]);
+  if (!busy) notify(carried ?? []);
+  carried = null;
   void render();
 });
 

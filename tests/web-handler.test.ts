@@ -6,6 +6,7 @@ import type {
   FillInList,
   ImportResult,
   LostTouchRow,
+  MergeSuggestion,
   RestoreResult,
   Stats,
   Target,
@@ -464,6 +465,261 @@ describe("web handler", () => {
     const bad = withEdit(fixtureFiles(), "Connections.csv", "First Name", "Renamed");
     expect(await code(importZip(zipFile(bad)))).not.toBe("ok");
     expect((await ok<Stats>({ type: "stats" })).contacts).toBe(10);
+  });
+  test("addPerson then contact shows addedByYou; PERSON_EXISTS reply carries contactId", async () => {
+    const { ok, send, importZip } = setup();
+    await ok({ type: "open" });
+    await ok(importZip(fixtureZip()));
+    const added = await ok<{ contactId: number }>({
+      type: "addPerson",
+      first: "Zoë",
+      last: "Ñandú",
+      profileUrl: "https://www.linkedin.com/in/test-zoe/",
+      howKnown: "Met at a meetup",
+      company: "Hooli",
+      title: "Recruiter",
+    });
+    const zoe = await ok<ContactDetail>({ type: "contact", contactId: added.contactId });
+    expect(zoe).toMatchObject({
+      name: "Zoë Ñandú",
+      firstName: "Zoë",
+      lastName: "Ñandú",
+      addedByYou: true,
+      howKnown: "Met at a meetup",
+      profileUrl: "linkedin.com/in/test-zoe",
+      current: { company: "Hooli", title: "Recruiter" },
+    });
+    const ada = (await ok<SearchResult>({ type: "search", text: "Ada Ex" })).people[0];
+    const again = await send({
+      type: "addPerson",
+      first: "Someone",
+      last: "Else",
+      profileUrl: "linkedin.com/in/test-ada",
+      howKnown: "",
+      company: "",
+      title: "",
+    });
+    expect(again.ok).toBe(false);
+    if (again.ok) return;
+    expect(again.error).toMatchObject({ code: "PERSON_EXISTS", contactId: ada?.id });
+    expect(again.error.message).not.toContain("Ada");
+    const blank = { type: "addPerson", howKnown: "", company: "", title: "" } as const;
+    expect(
+      await send({ ...blank, first: " ", last: "", profileUrl: "" }).then((r) => !r.ok && r.error),
+    ).toMatchObject({ code: "NAME_REQUIRED" });
+    expect(
+      await send({ ...blank, first: "X", last: "", profileUrl: "example.com" }).then(
+        (r) => !r.ok && r.error,
+      ),
+    ).toMatchObject({ code: "NOT_A_PROFILE_LINK" });
+    expect((await ok<Stats>({ type: "stats" })).contacts).toBe(11);
+  });
+
+  test("the client carries PERSON_EXISTS's contactId onto AppError", async () => {
+    const handle = createHandler({ openMine: memory, openSample: memory });
+    const client = new Client(() => {
+      const w: WorkerLike = {
+        postMessage: (msg) =>
+          void handle(msg as Request).then((r) => w.onmessage?.({ data: r } as MessageEvent)),
+        terminate() {},
+        onmessage: null,
+        onerror: null,
+        onmessageerror: null,
+      };
+      return w;
+    });
+    await client.request("open", "mine", {});
+    await client.request("import", "mine", { input: { kind: "zip", file: fixtureZip() } });
+    const person = { first: "A", last: "B", howKnown: "", company: "", title: "" };
+    await client.request("addPerson", "mine", { ...person, profileUrl: "linkedin.com/in/x-1" });
+    const e = await client
+      .request("addPerson", "mine", { ...person, profileUrl: "linkedin.com/in/x-1" })
+      .catch((err: unknown) => err);
+    expect(e).toBeInstanceOf(AppError);
+    expect((e as AppError).code).toBe("PERSON_EXISTS");
+    expect((e as AppError).contactId).toBe(11);
+  });
+
+  test("editPerson fixes a name; link on an export contact is refused", async () => {
+    const { ok, code, importZip } = setup();
+    await ok({ type: "open" });
+    await ok(importZip(fixtureZip()));
+    const ada = (await ok<SearchResult>({ type: "search", text: "Ada Ex" })).people[0]
+      ?.id as number;
+    expect(
+      await ok<ContactDetail>({ type: "editPerson", contactId: ada, first: "Adelaide" }),
+    ).toMatchObject({ name: "Adelaide Example", nameByYou: true });
+    expect(
+      await code({ type: "editPerson", contactId: ada, profileUrl: "linkedin.com/in/other" }),
+    ).toBe("ONLY_ADDED_BY_YOU");
+    expect(await code({ type: "editPerson", contactId: ada, first: "", last: "" })).toBe(
+      "NAME_REQUIRED",
+    );
+    expect(await code({ type: "editPerson", contactId: 999, first: "X" })).toBe(
+      "CONTACT_NOT_FOUND",
+    );
+    // A newer export keeps the fixed name.
+    await ok(
+      importZip(
+        zipFile(
+          withEdit(fixtureFiles(), "Connections.csv", "Staff Engineer", "Principal Engineer"),
+          "Complete_LinkedInDataExport_12-20-2026.zip",
+        ),
+      ),
+    );
+    expect((await ok<ContactDetail>({ type: "contact", contactId: ada })).name).toBe(
+      "Adelaide Example",
+    );
+  });
+
+  test("deletePerson removes the person and a later import skips them", async () => {
+    const { ok, importZip } = setup();
+    await ok({ type: "open" });
+    await ok(importZip(fixtureZip()));
+    const ada = (await ok<SearchResult>({ type: "search", text: "Ada Ex" })).people[0]
+      ?.id as number;
+    expect(await ok<{ name: string }>({ type: "deletePerson", contactId: ada })).toEqual({
+      name: "Ada Example",
+    });
+    expect(await ok<ContactDetail | null>({ type: "contact", contactId: ada })).toBeNull();
+    await ok(
+      importZip(
+        zipFile(
+          withEdit(fixtureFiles(), "Connections.csv", "Staff Engineer", "Principal Engineer"),
+          "Complete_LinkedInDataExport_12-20-2026.zip",
+        ),
+      ),
+    );
+    expect((await ok<SearchResult>({ type: "search", text: "Ada Ex" })).people).toEqual([]);
+    expect((await ok<Stats>({ type: "stats" })).contacts).toBe(9);
+  });
+
+  test("mergeSuggestions, mergePeople and dismissMerge round trip", async () => {
+    const { ok, code, importZip } = setup();
+    await ok({ type: "open" });
+    await ok(importZip(fixtureZip()));
+    const ada = (await ok<SearchResult>({ type: "search", text: "Ada Ex" })).people[0]
+      ?.id as number;
+    const ben = (await ok<SearchResult>({ type: "search", text: "Ben Sa" })).people[0]
+      ?.id as number;
+    const person = { howKnown: "", company: "", title: "", profileUrl: "" };
+    const ada2 = (
+      await ok<{ contactId: number }>({
+        type: "addPerson",
+        first: "Ada",
+        last: "Example",
+        ...person,
+      })
+    ).contactId;
+    const ben2 = (
+      await ok<{ contactId: number }>({
+        type: "addPerson",
+        first: "ben",
+        last: "sample",
+        ...person,
+      })
+    ).contactId;
+    await ok({ type: "setNote", contactId: ada2, strength: 4, note: "From the meetup" });
+    await ok({ type: "setNote", contactId: ada, strength: null, note: "Old colleague" });
+
+    const all = await ok<MergeSuggestion[]>({ type: "mergeSuggestions" });
+    expect(all.map((s) => [s.person.id, s.other.id, s.reason])).toEqual([
+      [ada2, ada, "same-name"],
+      [ben2, ben, "same-name"],
+    ]);
+    const forAda = await ok<MergeSuggestion[]>({ type: "mergeSuggestions", contactId: ada });
+    expect(forAda.map((s) => s.person.id)).toEqual([ada2]);
+
+    expect(
+      await ok<{ keptId: number; name: string }>({
+        type: "mergePeople",
+        keepId: ada,
+        otherId: ada2,
+      }),
+    ).toEqual({ keptId: ada, name: "Ada Example" });
+    const merged = await ok<ContactDetail>({ type: "contact", contactId: ada });
+    expect(merged.note).toBe("Old colleague\n\nFrom the meetup");
+    expect(await ok<ContactDetail | null>({ type: "contact", contactId: ada2 })).toBeNull();
+
+    expect(await ok({ type: "dismissMerge", aId: ben2, bId: ben })).toBeNull();
+    expect(await ok<MergeSuggestion[]>({ type: "mergeSuggestions" })).toEqual([]);
+    const dan = (await ok<SearchResult>({ type: "search", text: "Dan Pl" })).people[0]?.id;
+    expect(await code({ type: "mergePeople", keepId: ben, otherId: dan as number })).toBe(
+      "MERGE_NOT_ALLOWED",
+    );
+  });
+
+  test("personRecord returns the JSON text and the name", async () => {
+    const { ok, importZip } = setup();
+    await ok({ type: "open" });
+    await ok(importZip(fixtureZip()));
+    const ada = (await ok<SearchResult>({ type: "search", text: "Ada Ex" })).people[0]
+      ?.id as number;
+    const r = await ok<{ text: string; name: string }>({ type: "personRecord", contactId: ada });
+    expect(r.name).toBe("Ada Example");
+    expect(r.text.endsWith("}\n")).toBe(true);
+    const record = JSON.parse(r.text);
+    expect(record).toMatchObject({
+      format: "rolodex-person",
+      version: 1,
+      contact: { id: ada, email: "ada@example.com" },
+    });
+    expect(Array.isArray(record.interactions)).toBe(true);
+    expect(await ok({ type: "personRecord", contactId: 999 })).toBeNull();
+  });
+
+  test("sample data: add, merge and delete stay out of the user's data", async () => {
+    const { ok, importZip } = setup();
+    await ok({ type: "open" });
+    await ok(importZip(fixtureZip()));
+    const person = { howKnown: "", company: "", title: "", profileUrl: "" };
+    const { contactId } = await ok<{ contactId: number }>(
+      { type: "addPerson", first: "Sample", last: "Person", ...person },
+      "sample",
+    );
+    const twin = await ok<{ contactId: number }>(
+      { type: "addPerson", first: "Sample", last: "Person", ...person },
+      "sample",
+    );
+    expect(await ok<MergeSuggestion[]>({ type: "mergeSuggestions" }, "sample")).toHaveLength(1);
+    await ok({ type: "mergePeople", keepId: contactId, otherId: twin.contactId }, "sample");
+    await ok({ type: "deletePerson", contactId: 1 }, "sample");
+    await ok({ type: "editPerson", contactId: 2, first: "Renamed" }, "sample");
+    expect(await ok<ContactDetail | null>({ type: "contact", contactId: 1 }, "sample")).toBeNull();
+
+    expect((await ok<Stats>({ type: "stats" })).contacts).toBe(10);
+    expect((await ok<SearchResult>({ type: "search", text: "Sample Person" })).people).toEqual([]);
+    expect(await ok<ContactDetail | null>({ type: "contact", contactId: 1 })).not.toBeNull();
+    expect((await ok<ContactDetail>({ type: "contact", contactId: 2 })).nameByYou).toBe(false);
+    expect(await ok<MergeSuggestion[]>({ type: "mergeSuggestions" })).toEqual([]);
+  });
+
+  test("backup counts hand-added people; restore reports people added and deleted", async () => {
+    const { ok, importZip } = setup();
+    await ok({ type: "open" });
+    await ok(importZip(fixtureZip()));
+    const person = { howKnown: "", company: "", title: "", profileUrl: "" };
+    await ok({ type: "addPerson", first: "Jo", last: "Recruiter", ...person });
+    const ben = (await ok<SearchResult>({ type: "search", text: "Ben Sa" })).people[0]
+      ?.id as number;
+    await ok({ type: "deletePerson", contactId: ben });
+    const ada = (await ok<SearchResult>({ type: "search", text: "Ada Ex" })).people[0]
+      ?.id as number;
+    await ok({ type: "editPerson", contactId: ada, first: "Adelaide" });
+    const saved = await ok<{ text: string; added: number; people: number }>({ type: "backup" });
+    expect(saved).toMatchObject({ added: 1, people: 0 });
+
+    await ok({ type: "destroy" });
+    await ok({ type: "open" });
+    await ok(importZip(fixtureZip()));
+    const file = new File([saved.text], "notes.json");
+    expect(await ok<RestoreResult>({ type: "restore", file })).toMatchObject({
+      peopleAdded: 1,
+      peopleDeleted: 1,
+      namesRestored: 1,
+    });
+    expect((await ok<SearchResult>({ type: "search", text: "Ben Sa" })).people).toEqual([]);
+    expect((await ok<SearchResult>({ type: "search", text: "Jo Rec" })).people).toHaveLength(1);
   });
 });
 

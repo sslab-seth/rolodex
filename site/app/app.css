@@ -141,7 +141,8 @@ textarea {
 /* Role and fill-in fields */
 
 .role-form input,
-.fill-form input {
+.fill-form input,
+.person-form input {
   display: block;
   width: 100%;
   max-width: 28rem;
@@ -303,10 +304,89 @@ td {
   min-width: 7rem;
 }
 
+/* People: add and edit forms, duplicates, merge dialog */
+
+.person-form .hint {
+  margin-top: -0.5rem;
+}
+
+.person-form .button {
+  margin-top: 0.5rem;
+}
+
+.add-link {
+  margin: 0.75rem 0 0;
+}
+
+.notice {
+  margin: 1rem 0;
+  padding: 0 1rem;
+  background: var(--tint);
+  border-left: 4px solid var(--accent);
+  border-radius: var(--radius);
+}
+
+.notice .button,
+.duplicates .button {
+  margin-left: 0.25rem;
+  padding: 0.25rem 0.75rem;
+}
+
+.duplicates ul {
+  margin: 0;
+  padding-left: 1.25rem;
+}
+
+.duplicates li {
+  margin: 0.5rem 0;
+}
+
+.merge-dialog {
+  max-width: min(44rem, calc(100vw - 2.5rem));
+}
+
+.merge-pair {
+  display: grid;
+  gap: 1rem;
+}
+
+.merge-side {
+  padding: 1rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+.merge-side h3 {
+  margin: 0 0 0.5rem;
+  overflow-wrap: anywhere;
+}
+
+.merge-label {
+  margin: 0;
+  color: var(--ink-soft);
+  font-size: 0.9375rem;
+  font-weight: 700;
+}
+
+.merge-side dl {
+  margin: 0;
+}
+
+.merge-side dt {
+  color: var(--ink-soft);
+  font-size: 0.9375rem;
+}
+
+.merge-side dd {
+  margin: 0 0 0.5rem;
+  overflow-wrap: anywhere;
+}
+
 /* Delete dialog */
 
 dialog {
   max-width: min(32rem, calc(100vw - 2.5rem));
+  overflow-wrap: anywhere;
   padding: 1.5rem;
   color: var(--ink);
   background: var(--paper);
@@ -316,6 +396,12 @@ dialog {
 
 dialog::backdrop {
   background: rgb(23 33 46 / 60%);
+}
+
+@media (min-width: 40em) {
+  .merge-pair {
+    grid-template-columns: 1fr 1fr;
+  }
 }
 
 @media (min-width: 720px) {

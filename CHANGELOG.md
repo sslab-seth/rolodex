@@ -32,6 +32,7 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 - `rolodex delete` removes a person and everything about them, only with `--yes`. Rolodex keeps a one-way hash of their link so later imports skip them; `rolodex undelete <profile-url>` lifts it.
 - `rolodex export-person`: everything rolodex holds about one person, as a JSON file (mode 0600) or on stdout.
 - Claude extension: `add_person` and `edit_person` (with changes allowed). Claude can't merge or delete people.
+- Web app: an **Add a person** page, also offered when a search finds no one. Each contact's page can fix their name, change a hand-added person's link and how you know them, download everything about them, and delete them after asking. **Possible duplicates** on the dashboard and on each affected contact's page open a side-by-side review: merge them, or mark them "Not the same person". Sample data allows all of this in memory. Download my notes and Restore notes count the people you added, deleted and renamed.
 
 ### Changed
 
@@ -46,6 +47,8 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 - Only pages under `/app/` may run scripts; the rest of the site still allows none. Wrangler now builds the app's scripts during each deploy.
 - The database is now schema version 5, which adds hand-added people, fixed names, the deletion list and dismissed merge suggestions. Existing data upgrades the first time it's opened; older versions of rolodex can't open it afterwards.
 - The notes file is now version 3 and includes people you added, names you fixed, deletions (as hashes) and pairs you said are different people. Version 1 and 2 files still restore; restoring applies the deletions first. An older rolodex refuses a version 3 file.
+- `show --json` also returns `firstName` and `lastName`, the name as stored.
+- Errors about people have their own codes (`NAME_REQUIRED`, `NAME_TOO_LONG`, `NOT_A_PROFILE_LINK`, `ONLY_ADDED_BY_YOU`, `MERGE_NOT_ALLOWED`, `HOW_KNOWN_TOO_LONG`) instead of `USAGE_ERROR`. The command line still exits with 2 for them.
 - `show --json` also returns `addedByYou`, `addedAt`, `howKnown` and `nameByYou`; `stats --json` also returns `addedByYou` and `deletedPeople`; import counts include `skippedDeleted`; `backup --json` also returns `added` and `deleted`, and `restore --json` returns `peopleAdded`, `peopleDeleted` and `namesRestored`. A profile link given to `show` also finds a hand-added person with that link.
 
 ### Fixed

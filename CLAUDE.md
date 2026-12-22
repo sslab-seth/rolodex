@@ -9,6 +9,8 @@ Start with `README.md` and `docs/ARCHITECTURE.md`. Run `bun run check` before co
 - Error messages never include names, profile links, notes or any other cell value. They reach logs and AI assistants. Carry an id on the error instead (for example `PersonExistsError.contactId`), and let the interface look up what to show.
 - Every table with a `contact_id` is listed in `CONTACT_TABLES` (`src/core/people.ts`). Delete and merge go through that list, so a new table must be added there.
 - MCP answers are built field by field (`src/mcp/server.ts`). A field added to the core never reaches the assistant on its own, and email addresses are never sent.
+- The web app words errors by `code` only (`errorText`, `src/web/views.ts`). An error the page must explain needs its own code; never match on a message.
+- In the web app, `hashchange` clears the status line. To navigate and then show a message, use `goAndSay()` (`src/web/main.ts`), not `go()` followed by `notify()`.
 
 ## Tests
 

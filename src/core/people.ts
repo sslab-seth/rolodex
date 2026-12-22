@@ -91,9 +91,9 @@ export function cleanName(
 ): { first: string | null; last: string | null } {
   const f = oneLine(first);
   const l = oneLine(last);
-  if (f === "" && l === "") throw new UsageError("a name is needed");
+  if (f === "" && l === "") throw new UsageError("a name is needed", "NAME_REQUIRED");
   if (f.length > MAX_NAME_CHARS || l.length > MAX_NAME_CHARS) {
-    throw new UsageError("a name is too long");
+    throw new UsageError("a name is too long", "NAME_TOO_LONG");
   }
   return { first: f === "" ? null : f, last: l === "" ? null : l };
 }
@@ -101,7 +101,8 @@ export function cleanName(
 /** How the user knows someone, on one line, or null when blank. */
 export function cleanHowKnown(raw: string): string | null {
   const s = oneLine(raw);
-  if (s.length > MAX_HOW_KNOWN_CHARS) throw new UsageError("how you know them is too long");
+  if (s.length > MAX_HOW_KNOWN_CHARS)
+    throw new UsageError("how you know them is too long", "HOW_KNOWN_TOO_LONG");
   return s === "" ? null : s;
 }
 
@@ -109,7 +110,7 @@ export function cleanHowKnown(raw: string): string | null {
 function cleanLink(raw: string | null | undefined): string | null {
   if (raw === null || raw === undefined || raw.trim() === "") return null;
   const url = normalizeProfileUrl(raw);
-  if (!url) throw new UsageError("that isn't a LinkedIn profile link");
+  if (!url) throw new UsageError("that isn't a LinkedIn profile link", "NOT_A_PROFILE_LINK");
   return url;
 }
 
@@ -193,7 +194,7 @@ export function editPerson(
     // A merge can leave how-you-know on an export contact; it stays editable there.
     const howAllowed = row.added_at !== null || row.how_known !== null;
     if ((url !== undefined && row.added_at === null) || (howKnown !== undefined && !howAllowed)) {
-      throw new UsageError("only people you added can have that changed");
+      throw new UsageError("only people you added can have that changed", "ONLY_ADDED_BY_YOU");
     }
     const sets: string[] = [];
     const params: Record<string, string | number | null> = { id };
@@ -297,7 +298,8 @@ export function deletePerson(
 /** Let later imports bring back a person deleted earlier. True if a deletion was lifted. */
 export function undeletePerson(db: SqlDatabase, profileUrl: string): boolean {
   const url = cleanLink(profileUrl);
-  if (url === null) throw new UsageError("that isn't a LinkedIn profile link");
+  if (url === null)
+    throw new UsageError("that isn't a LinkedIn profile link", "NOT_A_PROFILE_LINK");
   return (
     db.run("DELETE FROM deleted_people WHERE key_hash = $h", { h: sha256Hex(url) }).changes > 0
   );
@@ -415,7 +417,7 @@ function mergePair(db: SqlDatabase, aId: number, bId: number): [PersonRow, Perso
   const a = personRow(db, aId);
   const b = personRow(db, bId);
   if (a.added_at === null && b.added_at === null) {
-    throw new UsageError("only people you added can be merged");
+    throw new UsageError("only people you added can be merged", "MERGE_NOT_ALLOWED");
   }
   const kept = keeps(a, b) as PersonRow;
   return kept === a ? [a, b] : [b, a];
@@ -480,7 +482,8 @@ export function mergePeople(
     }
     const role: ContactRole | null = newer(getRole(db, kept.id), getRole(db, other.id));
     const how = [kept.how_known, other.how_known].filter((s): s is string => !!s).join("; ");
-    if (how.length > MAX_HOW_KNOWN_CHARS) throw new UsageError("how you know them is too long");
+    if (how.length > MAX_HOW_KNOWN_CHARS)
+      throw new UsageError("how you know them is too long", "HOW_KNOWN_TOO_LONG");
 
     db.run("DELETE FROM contact_notes WHERE contact_id IN ($a, $b)", { a: kept.id, b: other.id });
     db.run("DELETE FROM contact_roles WHERE contact_id IN ($a, $b)", { a: kept.id, b: other.id });

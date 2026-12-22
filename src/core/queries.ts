@@ -57,6 +57,9 @@ export interface EmploymentEntry {
 export interface ContactDetail {
   id: number;
   name: string;
+  /** The parts of the name as stored, for editing. */
+  firstName: string | null;
+  lastName: string | null;
   profileUrl: string | null;
   email: string | null;
   connectedOn: string | null;
@@ -473,6 +476,8 @@ function detail(db: SqlDatabase, c: ContactRow, now: Date = new Date()): Contact
   return {
     id: c.id,
     name: displayName(c.first_name, c.last_name, c.profile_url),
+    firstName: c.first_name,
+    lastName: c.last_name,
     profileUrl: c.profile_url,
     email: c.email,
     connectedOn: c.connected_on,

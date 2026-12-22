@@ -2,18 +2,26 @@
 import { baseName } from "../core/archive";
 import type { BrowserDb } from "../core/browser";
 import {
+  addPerson,
   addTarget,
   checkBackupSize,
   createBackup,
+  deletePerson,
+  dismissMerge,
   type ExportSource,
+  editPerson,
   fillInList,
   findTarget,
   importExport,
   listTargets,
   lostTouch,
+  mergePeople,
+  mergeSuggestions,
   openExportBytes,
   openExportFile,
   openExportFiles,
+  PersonExistsError,
+  personRecord,
   RolodexError,
   removeTarget,
   restoreBackup,
@@ -51,6 +59,9 @@ const SAMPLE_TARGETS = ["Acme", "Hooli", "Wayne Enterprises"];
 
 /** Only rolodex's own messages are safe to show; anything else could quote user data. */
 function toReplyError(e: unknown): ReplyError {
+  if (e instanceof PersonExistsError) {
+    return { code: e.code, message: e.message, contactId: e.contactId };
+  }
   if (e instanceof RolodexError) return { code: e.code, message: e.message };
   return { code: "INTERNAL", message: "unexpected error" };
 }
@@ -168,6 +179,7 @@ export function createHandler(deps: HandlerDeps): (req: Request) => Promise<Repl
           people: backup.notes.length,
           roles: backup.roles.length,
           targets: backup.targets.length,
+          added: backup.people.length,
         };
       }
       case "restore":
@@ -180,6 +192,41 @@ export function createHandler(deps: HandlerDeps): (req: Request) => Promise<Repl
         else mine = null;
         await store.destroy();
         return null;
+      // People: sample data allows these too, in memory (its database is separate).
+      case "addPerson":
+        return {
+          contactId: addPerson(db, {
+            first: req.first,
+            last: req.last,
+            profileUrl: req.profileUrl,
+            howKnown: req.howKnown,
+            company: req.company,
+            title: req.title,
+          }),
+        };
+      case "editPerson":
+        editPerson(db, req.contactId, {
+          first: req.first,
+          last: req.last,
+          profileUrl: req.profileUrl,
+          howKnown: req.howKnown,
+        });
+        return showById(db, req.contactId);
+      case "deletePerson":
+        return deletePerson(db, req.contactId);
+      case "mergeSuggestions":
+        return mergeSuggestions(db, { contactId: req.contactId });
+      case "mergePeople":
+        return mergePeople(db, req.keepId, req.otherId);
+      case "dismissMerge":
+        dismissMerge(db, req.aId, req.bId);
+        return null;
+      case "personRecord": {
+        const record = personRecord(db, req.contactId);
+        return (
+          record && { text: `${JSON.stringify(record, null, 2)}\n`, name: record.contact.name }
+        );
+      }
     }
   }
 

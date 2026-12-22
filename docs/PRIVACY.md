@@ -21,15 +21,15 @@ Rolodex keeps each piece of data at the most private tier that still lets it wor
 - The export is opened and read in your browser. Only the five files rolodex needs are read, and none of it is uploaded.
 - Your network is stored in the browser's private storage for this site. It isn't encrypted, so anyone who can use your browser profile can open it.
 - **Delete my data** in the app removes it. So does clearing the site's data in the browser.
-- Browsers can clear a site's storage on their own; Safari may after a week of use without a visit. Keep the export file: importing it again is safe. It doesn't bring back your notes, strengths or target companies, so download those too.
+- Browsers can clear a site's storage on their own; Safari may after a week of use without a visit. Keep the export file: importing it again is safe. It doesn't bring back your notes, strengths, target companies or the people you added, so download those too.
 
 ## Your notes
 
 - Notes and strengths are about other people. They stay on your device, in the same unencrypted database as the rest.
 - So do the companies and job titles you enter for people (LinkedIn exports stopped listing them on December 20, 2026). They are stored like notes, and no import changes them.
 - So do the people you add by hand (recruiters, people met at events) and how you know them, and any name you fix.
-- **Deleting one person** (`rolodex delete`) removes everything rolodex holds about them. So that no later import brings them back, rolodex keeps a one-way hash of their LinkedIn profile address, not the address or their name. Hashes of public profile addresses can be matched by someone who guesses the address, so treat the list as "not stored in readable form", not as impossible to recover. `rolodex undelete <profile-url>` removes it.
-- **Download everything about one person** (`rolodex export-person`) writes a JSON file with all rolodex holds about them, including the email address from your export. It is for you; the command line creates it with mode 0600.
+- **Deleting one person** (`rolodex delete`, or **Delete** on their page in the web app, which asks first) removes everything rolodex holds about them. So that no later import brings them back, rolodex keeps a one-way hash of their LinkedIn profile address, not the address or their name. Hashes of public profile addresses can be matched by someone who guesses the address, so treat the list as "not stored in readable form", not as impossible to recover. `rolodex undelete <profile-url>` removes it.
+- **Download everything about one person** (`rolodex export-person`, or the button on their page in the web app) writes a JSON file with all rolodex holds about them, including the email address from your export. It is for you, and it isn't encrypted; the command line creates it with mode 0600, and the browser saves it wherever it saves downloads.
 - A notes file (**Download my notes**, or `rolodex backup`) holds your notes, strengths, the companies and titles you entered, your target companies, the people you added and how you know them, names you fixed, the hashes of people you deleted, and pairs you said are different people. It identifies people by LinkedIn profile address, or by a hash when they have none; it adds no names or email addresses beyond what you typed. It isn't encrypted, so anyone who has it can read it. The command line creates it with mode 0600.
 - Deleting your data deletes your notes for good, unless you kept a notes file.
 - Restoring treats the file as untrusted: its size and every field are checked, and a damaged file changes nothing.

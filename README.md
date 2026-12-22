@@ -29,7 +29,7 @@ LinkedIn began as a promise that your network was yours. Today it's the platform
 
 | Interface | Use |
 | --- | --- |
-| Web app | Runs in your browser at [rolodex.sethwatson.ai/app/](https://rolodex.sethwatson.ai/app/); the export is read on your device, never uploaded. Dashboard, target companies, company views, contact detail and your own notes, with sample data to try. With a thin export, fill in each person's company and title by hand, one at a time, most important first. Intro inbox planned |
+| Web app | Runs in your browser at [rolodex.sethwatson.ai/app/](https://rolodex.sethwatson.ai/app/); the export is read on your device, never uploaded. Dashboard, target companies, company views, contact detail and your own notes, with sample data to try. With a thin export, fill in each person's company and title by hand, one at a time, most important first. Add people who aren't connections, fix names, merge likely duplicates after reviewing them, and delete or download everything about one person. Intro inbox planned |
 | Command line | Import, queries and scripting, with JSON output |
 | Claude and other AI assistants | Ask about your network in chat, through a local MCP server. Read-only by default. [Answers go to the AI provider](#use-it-with-claude) |
 

@@ -5,6 +5,7 @@ import type {
   FillInList,
   ImportResult,
   LostTouchRow,
+  MergeSuggestion,
   RestoreResult,
   Stats,
   Target,
@@ -60,13 +61,48 @@ export interface Api {
   findTarget: { payload: { company: string }; data: Target | null };
   addTarget: { payload: { company: string }; data: { target: Target; added: boolean } };
   removeTarget: { payload: { targetId: number }; data: boolean };
-  /** The notes file's text, with how many notes, roles and targets are in it. */
+  /** The notes file's text, with how many notes, roles, targets and hand-added people are in it. */
   backup: {
     payload: Record<never, never>;
-    data: { text: string; people: number; roles: number; targets: number };
+    data: { text: string; people: number; roles: number; targets: number; added: number };
   };
   restore: { payload: { file: File }; data: RestoreResult };
   destroy: { payload: Record<never, never>; data: null };
+  /** Add a person by hand. `PERSON_EXISTS` (with `contactId`) when their link is already in rolodex. */
+  addPerson: {
+    payload: {
+      first: string;
+      last: string;
+      profileUrl: string;
+      howKnown: string;
+      company: string;
+      title: string;
+    };
+    data: { contactId: number };
+  };
+  /** Replies with the contact as saved. A field left out keeps its value. */
+  editPerson: {
+    payload: {
+      contactId: number;
+      first?: string;
+      last?: string;
+      profileUrl?: string;
+      howKnown?: string;
+    };
+    data: ContactDetail | null;
+  };
+  /** Removes everything about the person; later imports skip them. */
+  deletePerson: { payload: { contactId: number }; data: { name: string } };
+  /** Likely duplicates, all of them or those involving one contact. */
+  mergeSuggestions: { payload: { contactId?: number }; data: MergeSuggestion[] };
+  mergePeople: {
+    payload: { keepId: number; otherId: number };
+    data: { keptId: number; name: string };
+  };
+  /** "Not the same person": the pair is never suggested again. */
+  dismissMerge: { payload: { aId: number; bId: number }; data: null };
+  /** Everything rolodex holds about one person, as JSON text, or null if they aren't there. */
+  personRecord: { payload: { contactId: number }; data: { text: string; name: string } | null };
 }
 
 export type ApiType = keyof Api;
@@ -78,6 +114,8 @@ export type Request<T extends ApiType = ApiType> = {
 export interface ReplyError {
   code: string;
   message: string;
+  /** Set for `PERSON_EXISTS`: the person already there. */
+  contactId?: number;
 }
 
 export type Reply =
