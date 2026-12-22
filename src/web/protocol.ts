@@ -2,6 +2,7 @@
 import type {
   ContactDetail,
   ContactMatch,
+  FillInList,
   ImportResult,
   LostTouchRow,
   RestoreResult,
@@ -48,14 +49,21 @@ export interface Api {
     payload: { contactId: number; strength: number | null; note: string };
     data: ContactDetail | null;
   };
+  /** Replies with the contact as saved. A blank company or title clears it. */
+  setRole: {
+    payload: { contactId: number; company: string; title: string };
+    data: ContactDetail | null;
+  };
+  /** Connections with no company, the ones worth filling in first at the top. */
+  fillInList: { payload: { limit?: number }; data: FillInList };
   targets: { payload: Record<never, never>; data: TargetRow[] };
   findTarget: { payload: { company: string }; data: Target | null };
   addTarget: { payload: { company: string }; data: { target: Target; added: boolean } };
   removeTarget: { payload: { targetId: number }; data: boolean };
-  /** The notes file's text, with how many people and targets are in it. */
+  /** The notes file's text, with how many notes, roles and targets are in it. */
   backup: {
     payload: Record<never, never>;
-    data: { text: string; people: number; targets: number };
+    data: { text: string; people: number; roles: number; targets: number };
   };
   restore: { payload: { file: File }; data: RestoreResult };
   destroy: { payload: Record<never, never>; data: null };

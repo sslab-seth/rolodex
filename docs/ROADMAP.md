@@ -27,13 +27,14 @@ The website and the web app are live; notes, target companies and the Claude ext
 | Command-line tool | The same import and queries, with JSON output for scripting | Built |
 | Notes, strength and target companies | A note and a 1 to 5 strength per contact, a list of target companies with your best paths into each, and a backup file | Built, in final testing |
 | Claude extension | Ask Claude about your network through a local server; read-only by default, with answers going to the AI provider | Built, in final testing; not yet published |
+| Company and title by hand | For a thin export: enter a person's company and title, in the web app, the command line and the Claude extension; a fill-in list puts the people who matter most first, and the dashboard says what already works | Built |
 
 ## Next: make a thin export useful
 
 A post-December 20 export has each connection's name, profile link and connection date, but no company or title, so "who do I know at Acme?" starts out empty. These come first, in this order:
 
-1. **Clear next steps for a thin export.** When no export lists companies, rolodex says what already works (lost touch, the strength estimate, notes) and how to fill in the rest.
-2. **Set company and title by hand.** A quick keyboard queue covers the 50 to 150 people who matter most, such as recent conversations, strong ties and people at target companies, not all 1,500. A later import never overwrites what you entered.
+1. **Built: clear next steps for a thin export.** When no export lists companies, rolodex says what already works (lost touch, the strength estimate, notes) and how to fill in the rest.
+2. **Built: set company and title by hand.** A quick keyboard queue covers the 50 to 150 people who matter most, such as recent conversations, strong ties and people at target companies, not all 1,500. A later import never overwrites what you entered.
 3. **Fill in a target company by paste.** Run LinkedIn's own search for your connections at a company, copy the results, and rolodex matches the names and records the company. You do the copying; nothing is automated.
 4. **A "Missed the deadline?" path on the website**, for people who only have a thin export.
 5. **Suggest people you probably worked with**, from your own job history, for you to confirm. This needs a privacy decision first: it means reading your own positions file from the export, which rolodex doesn't open today.

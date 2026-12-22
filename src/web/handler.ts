@@ -6,6 +6,7 @@ import {
   checkBackupSize,
   createBackup,
   type ExportSource,
+  fillInList,
   findTarget,
   importExport,
   listTargets,
@@ -18,6 +19,7 @@ import {
   restoreBackup,
   type SqlDatabase,
   setNote,
+  setRole,
   show,
   showById,
   stats,
@@ -146,6 +148,11 @@ export function createHandler(deps: HandlerDeps): (req: Request) => Promise<Repl
       case "setNote":
         setNote(db, req.contactId, { strength: req.strength, note: req.note });
         return showById(db, req.contactId);
+      case "setRole":
+        setRole(db, req.contactId, { company: req.company, title: req.title });
+        return showById(db, req.contactId);
+      case "fillInList":
+        return fillInList(db, { limit: req.limit ?? 150 });
       case "targets":
         return listTargets(db);
       case "findTarget":
@@ -159,6 +166,7 @@ export function createHandler(deps: HandlerDeps): (req: Request) => Promise<Repl
         return {
           text: `${JSON.stringify(backup, null, 2)}\n`,
           people: backup.notes.length,
+          roles: backup.roles.length,
           targets: backup.targets.length,
         };
       }

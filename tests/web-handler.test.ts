@@ -3,6 +3,7 @@ import sqlite3InitModule from "@sqlite.org/sqlite-wasm";
 import { type BrowserDb, openBrowserDb } from "../src/core/browser";
 import type {
   ContactDetail,
+  FillInList,
   ImportResult,
   LostTouchRow,
   RestoreResult,
@@ -165,8 +166,10 @@ describe("web handler", () => {
     const before = await ok<TargetRow[]>({ type: "targets" });
     expect(before[0]?.paths[0]).toMatchObject({ name: "Ada Example", strength: 5 });
 
-    const saved = await ok<{ text: string; people: number; targets: number }>({ type: "backup" });
-    expect(saved).toMatchObject({ people: 1, targets: 1 });
+    const saved = await ok<{ text: string; people: number; roles: number; targets: number }>({
+      type: "backup",
+    });
+    expect(saved).toMatchObject({ people: 1, roles: 0, targets: 1 });
     await ok({ type: "destroy" });
     await ok({ type: "open" });
     expect(await ok<TargetRow[]>({ type: "targets" })).toEqual([]);
@@ -316,6 +319,125 @@ describe("web handler", () => {
     expect(r.status).toBe("imported");
     expect(r.counts.observations).toBe(0);
     expect(await ok<WhereResult>({ type: "where" })).toEqual(before);
+  });
+
+  test("setRole saves, clears with blanks, and who-at finds the person", async () => {
+    const { ok, importZip } = setup();
+    await ok({ type: "open" });
+    await ok(importZip(fixtureZip()));
+    const [ben] = await ok<WhoAtRow[]>({ type: "whoAt", company: "Acme", exact: false });
+    const id = ben?.id as number;
+    const saved = await ok<ContactDetail>({
+      type: "setRole",
+      contactId: id,
+      company: "  Initrode  ",
+      title: "Head of Data",
+    });
+    expect(saved.role).toMatchObject({ company: "Initrode", title: "Head of Data" });
+    expect(saved.current).toEqual({ company: "Initrode", title: "Head of Data" });
+    expect(saved.history[0]).toMatchObject({ company: "Initrode", byYou: true });
+    const at = await ok<WhoAtRow[]>({ type: "whoAt", company: "Initrode" });
+    expect(at.map((r) => r.id)).toEqual([id]);
+    expect((await ok<Stats>({ type: "stats" })).companiesByYou).toBe(1);
+
+    const titleOnly = await ok<ContactDetail>({
+      type: "setRole",
+      contactId: id,
+      company: "",
+      title: "Head of Data",
+    });
+    expect(titleOnly.role).toMatchObject({ company: null, title: "Head of Data" });
+    expect(await ok<WhoAtRow[]>({ type: "whoAt", company: "Initrode" })).toEqual([]);
+    const cleared = await ok<ContactDetail>({
+      type: "setRole",
+      contactId: id,
+      company: " ",
+      title: "",
+    });
+    expect(cleared.role).toBeNull();
+    expect(cleared.history.some((h) => h.byYou)).toBe(false);
+  });
+
+  test("fillInList on a thin import ranks people and counts what's filled in", async () => {
+    const gen = { seed: 203, connections: 40, messages: 150, thin: true };
+    const { ok, importZip } = setup();
+    await ok({ type: "open" });
+    await ok(importZip(zipFile(generateExport(gen), "Complete_LinkedInDataExport_12-21-2026.zip")));
+    const stats = await ok<Stats>({ type: "stats" });
+    expect(stats.companiesFromExports).toBe(0);
+
+    const all = await ok<FillInList>({ type: "fillInList" });
+    expect(all).toMatchObject({ total: 40, filled: 0 });
+    expect(all.people).toHaveLength(40);
+    const ranks = all.people.map((p) => p.strength ?? p.estimate);
+    expect(ranks).toEqual([...ranks].sort((a, b) => b - a));
+
+    const first = await ok<FillInList>({ type: "fillInList", limit: 2 });
+    expect(first.people.map((p) => p.id)).toEqual(all.people.slice(0, 2).map((p) => p.id));
+    for (const p of first.people) {
+      await ok({ type: "setRole", contactId: p.id, company: "Acme", title: "" });
+    }
+    // A title alone doesn't take anyone off the list.
+    const third = all.people[2]?.id as number;
+    await ok({ type: "setRole", contactId: third, company: "", title: "Engineer" });
+
+    const next = await ok<FillInList>({ type: "fillInList", limit: 2 });
+    expect(next).toMatchObject({ total: 38, filled: 2 });
+    expect(next.people.map((p) => p.id)).toEqual([third, all.people[3]?.id as number]);
+    expect(next.people[0]?.title).toBe("Engineer");
+    expect(
+      (await ok<WhoAtRow[]>({ type: "whoAt", company: "Acme" })).map((r) => r.id).sort(),
+    ).toEqual(first.people.map((p) => p.id).sort());
+  });
+
+  test("role edits to sample data never reach the user's data", async () => {
+    const { ok, importZip } = setup();
+    await ok({ type: "open" });
+    await ok(importZip(fixtureZip()));
+    const sample = await ok<ContactDetail>(
+      { type: "setRole", contactId: 1, company: "Sample Co", title: "Tester" },
+      "sample",
+    );
+    expect(sample.role).toMatchObject({ company: "Sample Co" });
+    expect((await ok<FillInList>({ type: "fillInList" }, "sample")).filled).toBe(1);
+    expect((await ok<ContactDetail>({ type: "contact", contactId: 1 })).role).toBeNull();
+    expect(await ok<WhoAtRow[]>({ type: "whoAt", company: "Sample Co" })).toEqual([]);
+    expect((await ok<Stats>({ type: "stats" })).companiesByYou).toBe(0);
+  });
+
+  test("setRole on an unknown contact is CONTACT_NOT_FOUND", async () => {
+    const { ok, code } = setup();
+    await ok({ type: "open" });
+    await ok({ type: "import", input: { kind: "zip", file: fixtureZip() } });
+    expect(await code({ type: "setRole", contactId: 12345, company: "Acme", title: "" })).toBe(
+      "CONTACT_NOT_FOUND",
+    );
+    expect(await code({ type: "setRole", contactId: 1, company: "x".repeat(201), title: "" })).toBe(
+      "USAGE_ERROR",
+    );
+  });
+
+  test("a backup with only roles counts them, and restore brings them back", async () => {
+    const { ok, importZip } = setup();
+    await ok({ type: "open" });
+    await ok(importZip(fixtureZip()));
+    await ok({ type: "setRole", contactId: 1, company: "Initrode", title: "Lead" });
+    const saved = await ok<{ text: string; people: number; roles: number; targets: number }>({
+      type: "backup",
+    });
+    expect(saved).toMatchObject({ people: 0, roles: 1, targets: 0 });
+    await ok({ type: "destroy" });
+    await ok({ type: "open" });
+    await ok(importZip(fixtureZip()));
+    const file = new File([saved.text], "notes.json");
+    expect(await ok<RestoreResult>({ type: "restore", file })).toMatchObject({
+      rolesRestored: 1,
+      rolesKept: 0,
+    });
+    expect((await ok<ContactDetail>({ type: "contact", contactId: 1 })).role).toMatchObject({
+      company: "Initrode",
+      title: "Lead",
+    });
   });
 
   test("a failed import leaves earlier data in place", async () => {

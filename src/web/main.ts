@@ -1,12 +1,15 @@
 // Page controller: reads the address, asks the Worker, shows a view.
-import type { ContactDetail } from "../core/index";
+import type { ContactDetail, FillInList } from "../core/index";
+import { isThin } from "../core/queries";
 import { AppError, Client } from "./client";
 import { readDrop, readPick } from "./files";
 import type { Api, ImportInput, Source } from "./protocol";
 import {
+  backupCounts,
   blockedView,
   button,
   companyView,
+  contactRoleLine,
   contactView,
   dashboardView,
   dateView,
@@ -14,7 +17,10 @@ import {
   el,
   errorText,
   errorView,
+  type FillActions,
+  fillView,
   hashFor,
+  historySection,
   importerView,
   importSummary,
   loadingView,
@@ -22,7 +28,9 @@ import {
   noteForm,
   type Page,
   parseRoute,
+  type RoleInput,
   restoreSummary,
+  roleForm,
   searchView,
   startView,
   type TargetActions,
@@ -58,7 +66,7 @@ let firstRender = true;
 /** The address of the view on screen, to go back to if the user stays to save a note. */
 let shownHash = location.hash;
 
-/** The note form marks itself while it holds changes that aren't saved (views.ts). */
+/** The note and role forms mark themselves while they hold changes that aren't saved (views.ts). */
 const unsavedForm = () => view.querySelector("[data-unsaved]");
 
 const isCode = (e: unknown, code: string) => e instanceof AppError && e.code === code;
@@ -72,8 +80,11 @@ function showView(node: HTMLElement): void {
   view.replaceChildren(node);
   const h1 = node.querySelector("h1");
   document.title = `${h1?.textContent ?? "Your network"} | rolodex`;
-  // Leave focus alone on page load; move it to the heading when the view changes.
-  if (!firstRender) h1?.focus();
+  // A form field marked for it takes the focus, even on page load. Otherwise leave
+  // focus alone on page load, and move it to the heading when the view changes.
+  const field = node.querySelector<HTMLElement>("[data-autofocus]");
+  if (field) field.focus();
+  else if (!firstRender) h1?.focus();
   firstRender = false;
 }
 
@@ -156,21 +167,27 @@ async function pageView(source: Source, page: Page): Promise<HTMLElement> {
     }
     case "contact": {
       const contact = await client.request("contact", source, { contactId: page.contactId });
+      const role = contact && roleForm(source, contact, (v) => saveRole(source, contact, v));
       const form = contact && noteForm(source, contact, (v) => saveNote(source, contact, v));
-      return contactView(source, contact, form);
+      return contactView(source, contact, role, form);
     }
-    case "targets":
-      return targetsView(
-        source,
-        await client.request("targets", source, {}),
-        targetActions(source, page),
-      );
-    case "search":
-      return searchView(
-        source,
-        page.text,
-        await client.request("search", source, { text: page.text }),
-      );
+    case "targets": {
+      const [targets, stats] = await Promise.all([
+        client.request("targets", source, {}),
+        client.request("stats", source, {}),
+      ]);
+      const thin = isThin(stats);
+      return targetsView(source, targets, targetActions(source, page, thin), thin);
+    }
+    case "search": {
+      const [found, stats] = await Promise.all([
+        client.request("search", source, { text: page.text }),
+        client.request("stats", source, {}),
+      ]);
+      return searchView(source, page.text, found, isThin(stats));
+    }
+    case "fill":
+      return fillPage(source, await client.request("fillInList", source, { limit: FILL_BATCH }));
     case "home": {
       const [stats, where, lostTouch, targets] = await Promise.all([
         client.request("stats", source, {}),
@@ -179,13 +196,16 @@ async function pageView(source: Source, page: Page): Promise<HTMLElement> {
         client.request("targets", source, {}),
       ]);
       if (source === "mine" && stats.imports.length === 0) return startView(importer());
+      const thin = isThin(stats);
+      const fill = thin ? await client.request("fillInList", source, { limit: 5 }) : null;
       return dashboardView(
         source,
         {
           stats,
           where,
           lostTouch,
-          targets: targetsSection(source, targets, targetActions(source, page)),
+          targets: targetsSection(source, targets, targetActions(source, page, thin), thin),
+          fill,
         },
         source === "mine"
           ? {
@@ -269,8 +289,92 @@ async function saveNote(
   }
 }
 
+async function saveRole(
+  source: Source,
+  contact: ContactDetail,
+  value: RoleInput,
+): Promise<ContactDetail | null> {
+  const shown = turn;
+  try {
+    await ensureSameData(source);
+    const saved = await client.request("setRole", source, { contactId: contact.id, ...value });
+    if (!saved) return null;
+    notify([
+      saved.role ? `Saved where ${contact.name} works.` : `Removed where ${contact.name} works.`,
+    ]);
+    if (shown === turn) {
+      // Only the parts that show the role, so an unsaved note is left alone.
+      view.querySelector(".contact-role")?.replaceWith(contactRoleLine(saved));
+      view.querySelector(".history")?.replaceWith(historySection(source, saved));
+    }
+    return saved;
+  } catch (e) {
+    fail(e);
+    return null;
+  }
+}
+
+/** How many people the fill-in page asks for at a time (the core's most). */
+const FILL_BATCH = 150;
+
+/**
+ * The fill-in page. Keeps the list here, drops each person once saved, sends
+ * skips to the end (for this visit only), and asks again when the list runs out.
+ */
+function fillPage(source: Source, first: FillInList): HTMLElement {
+  const shown = turn;
+  let list: FillInList = { ...first, people: [...first.people] };
+  const draw = () => fillView(source, list, actions);
+  const redraw = async () => {
+    if (list.people.length === 0 && list.total > 0) {
+      try {
+        const next = await client.request("fillInList", source, { limit: FILL_BATCH });
+        if (shown !== turn) return;
+        list = { ...next, people: [...next.people] };
+      } catch (e) {
+        fail(e);
+        return;
+      }
+    }
+    if (shown !== turn) return; // the user has gone to another view
+    const node = draw();
+    view.querySelector(".fill")?.replaceWith(node);
+    (node.querySelector<HTMLElement>("[data-autofocus]") ?? node.querySelector("h1"))?.focus();
+  };
+  const actions: FillActions = {
+    save: async (person, company, title) => {
+      try {
+        await ensureSameData(source);
+        const saved = await client.request("setRole", source, {
+          contactId: person.id,
+          company,
+          title,
+        });
+        notify([`Saved ${person.name}.`]);
+        list.people = list.people.filter((p) => p.id !== person.id);
+        // A title alone leaves them without a company: still to go, but not now.
+        if (saved?.role?.company) {
+          list.filled++;
+          list.total = Math.max(0, list.total - 1);
+        }
+        await redraw();
+        return true;
+      } catch (e) {
+        fail(e);
+        return false;
+      }
+    },
+    skip: (person) => {
+      list.people = [...list.people.filter((p) => p.id !== person.id), person];
+      notify([`Skipped ${person.name} for now.`]);
+      void redraw();
+    },
+  };
+  return draw();
+}
+
 /** Change the target list, then redraw only its part of the page and keep the focus there. */
-function targetActions(source: Source, page: Page): TargetActions {
+function targetActions(source: Source, page: Page, thin = false): TargetActions {
   const change = async (run: () => Promise<string>) => {
     const shown = turn;
     try {
@@ -281,7 +385,7 @@ function targetActions(source: Source, page: Page): TargetActions {
       const draw = page.name === "targets" ? targetsView : targetsSection;
       view
         .querySelector(".targets")
-        ?.replaceWith(draw(source, targets, targetActions(source, page)));
+        ?.replaceWith(draw(source, targets, targetActions(source, page, thin), thin));
       notify([line]);
       document.getElementById("add-target")?.focus();
     } catch (e) {
@@ -321,15 +425,17 @@ async function addCompany(source: Source, company: string, control: HTMLElement)
 async function downloadNotes(): Promise<string> {
   try {
     await ensureSameData("mine");
-    const { text, people, targets } = await client.request("backup", "mine", {});
-    if (people + targets === 0) return "You have no notes, strengths or targets to download yet.";
+    const { text, people, roles, targets } = await client.request("backup", "mine", {});
+    if (people + roles + targets === 0) {
+      return "You have no notes, strengths, companies or targets to download yet.";
+    }
     const url = URL.createObjectURL(new Blob([text], { type: "application/json" }));
     const a = el("a", { href: url, download: `rolodex-notes-${today()}.json`, hidden: "" });
     document.body.append(a);
     a.click();
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 60_000); // Safari reads it after the click returns
-    return `Downloading notes on ${people} ${people === 1 ? "person" : "people"} and ${targets} ${targets === 1 ? "target" : "targets"}. Check the file is there before you delete anything.`;
+    return `Downloading ${backupCounts(people, roles, targets)}. Check the file is there before you delete anything.`;
   } catch (e) {
     if (isCode(e, "WORKER_FAILED") || isCode(e, "NOT_OPEN")) workerLost();
     return `The download didn't work. ${errorText(e)}`;
@@ -449,7 +555,7 @@ async function deleteData(): Promise<void> {
 
 // --- Events ---
 
-const LEAVE = "Your changes to this note aren't saved. Leave without saving?";
+const LEAVE = "Your changes on this page aren't saved. Leave without saving?";
 
 window.addEventListener("beforeunload", (e) => {
   if (unsavedForm()) e.preventDefault();

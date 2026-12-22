@@ -2,6 +2,8 @@
 // reaches the page as a text node or a checked attribute, never as HTML.
 import type {
   ContactDetail,
+  FillInList,
+  FillInRow,
   ImportResult,
   LostTouchRow,
   RestoreResult,
@@ -13,6 +15,8 @@ import type {
   WhoAtRow,
 } from "../core/index";
 import { MAX_NOTE_CHARS } from "../core/notes";
+import { isThin } from "../core/queries";
+import { MAX_ROLE_CHARS } from "../core/roles";
 import { AppError } from "./client";
 import type { SearchResult, Source } from "./protocol";
 
@@ -21,6 +25,7 @@ import type { SearchResult, Source } from "./protocol";
 export type Page =
   | { name: "home" }
   | { name: "targets" }
+  | { name: "fill" }
   | { name: "company"; company: string }
   | { name: "contact"; contactId: number }
   | { name: "search"; text: string };
@@ -31,7 +36,7 @@ export interface Route {
 }
 
 /**
- * `#/`, `#/targets`, `#/company/<name>`, `#/contact/<id>`, `#/search/<text>`, each also under
+ * `#/`, `#/targets`, `#/fill`, `#/company/<name>`, `#/contact/<id>`, `#/search/<text>`, each also under
  * `#/sample/`. The source is in the address because contact ids differ between
  * the two databases: Back and reload must not open the wrong person.
  */
@@ -41,7 +46,7 @@ export function parseRoute(hash: string): Route {
   if (source === "sample") parts.shift();
   const home: Route = { source, page: { name: "home" } };
   const [name, raw] = parts;
-  if (name === "targets" && !raw) return { source, page: { name } };
+  if ((name === "targets" || name === "fill") && !raw) return { source, page: { name } };
   if (parts.length !== 2 || !raw) return home;
   let value: string;
   try {
@@ -65,6 +70,8 @@ export function hashFor(source: Source, page: Page): string {
       return base;
     case "targets":
       return `${base}targets`;
+    case "fill":
+      return `${base}fill`;
     case "company":
       return `${base}company/${encodeURIComponent(page.company)}`;
     case "contact":
@@ -134,14 +141,19 @@ export function importSummary(r: ImportResult): string[] {
   return lines;
 }
 
+/** What a notes file holds: "notes on 3 people, companies for 2 people and 1 target". */
+export function backupCounts(people: number, roles: number, targets: number): string {
+  return `notes on ${plural(people, "person", "people")}, companies for ${plural(roles, "person", "people")} and ${plural(targets, "target")}`;
+}
+
 /** What a restore did, as separate lines. */
 export function restoreSummary(r: RestoreResult): string[] {
   const lines = [
-    `Restored notes for ${plural(r.restored, "person", "people")} and added ${plural(r.targetsAdded, "target")}.`,
+    `Restored notes for ${plural(r.restored, "person", "people")}, companies for ${plural(r.rolesRestored, "person", "people")} and added ${plural(r.targetsAdded, "target")}.`,
   ];
-  if (r.kept > 0) {
+  if (r.kept + r.rolesKept > 0) {
     lines.push(
-      `Kept what you already had for ${plural(r.kept, "person", "people")}, because it's the same or newer.`,
+      `Kept what you already had for ${plural(r.kept + r.rolesKept, "note or company", "notes or companies")}, because it's the same or newer.`,
     );
   }
   if (r.notFound.length > 0) {
@@ -219,6 +231,13 @@ const backLink = (source: Source) =>
 
 const targetsLink = (source: Source, text: string) =>
   el("a", { href: hashFor(source, { name: "targets" }) }, text);
+
+const fillLink = (source: Source, text: string, className?: string) =>
+  el(
+    "a",
+    { href: hashFor(source, { name: "fill" }), ...(className ? { class: className } : {}) },
+    text,
+  );
 
 // --- Views ---
 
@@ -409,11 +428,18 @@ const pathCells = (source: Source, p: TargetPath): Child[] => [
   strengthText(p),
 ];
 
+/** With a thin export, an empty path is usually a missing company: say where to add it. */
+const noPathCell = (source: Source, thin: boolean): Child =>
+  thin
+    ? el("span", {}, "No one you know yet. ", fillLink(source, "Fill in companies"))
+    : "No one you know yet";
+
 /** The dashboard's target list: the best way into each company. */
 export function targetsSection(
   source: Source,
   targets: TargetRow[],
   on: TargetActions,
+  thin = false,
 ): HTMLElement {
   const node = section(
     "Your target companies",
@@ -427,7 +453,7 @@ export function targetsSection(
             const [best] = t.paths;
             return [
               t.name,
-              ...(best ? pathCells(source, best) : ["No one you know yet", "", "", ""]),
+              ...(best ? pathCells(source, best) : [noPathCell(source, thin), "", "", ""]),
               number.format(t.paths.length),
             ];
           }),
@@ -442,7 +468,12 @@ export function targetsSection(
 }
 
 /** Every target with every path, strongest first. */
-export function targetsView(source: Source, targets: TargetRow[], on: TargetActions): HTMLElement {
+export function targetsView(
+  source: Source,
+  targets: TargetRow[],
+  on: TargetActions,
+  thin = false,
+): HTMLElement {
   return el(
     "div",
     { class: "targets" },
@@ -456,7 +487,14 @@ export function targetsView(source: Source, targets: TargetRow[], on: TargetActi
       return section(
         t.name,
         t.paths.length === 0
-          ? el("p", {}, "No one you know works or worked here, as far as your exports show.")
+          ? el(
+              "p",
+              {},
+              "No one you know works or worked here, as far as your exports show.",
+              ...(thin
+                ? [" Your export has no companies. ", fillLink(source, "Fill in companies"), "."]
+                : []),
+            )
           : table(
               `Paths into ${t.name}`,
               ["Name", "Title", "Company", "Strength", "Interactions", "Last contact"],
@@ -483,11 +521,49 @@ export function targetControl(source: Source, isTarget: boolean, onAdd: () => vo
   );
 }
 
+/**
+ * What works with a thin export, and the way to fill in the rest (F-205).
+ * Null unless no imported export lists a company. `fill` is the top of the fill-in list.
+ */
+export function thinPanel(
+  source: Source,
+  stats: Stats,
+  fill: FillInList | null,
+): HTMLElement | null {
+  if (!isThin(stats)) return null;
+  const node = section(
+    "Your export has no companies",
+    el(
+      "p",
+      {},
+      "Since December 20, 2026, LinkedIn's export no longer includes each connection's company or title.",
+    ),
+    el("p", {}, "These already work: people you've lost touch with, strengths and notes."),
+    el(
+      "p",
+      {},
+      "Fill in where the people who matter work, starting with a short list ranked by how well you know them.",
+    ),
+    stats.companiesByYou > 0 && fill
+      ? el(
+          "p",
+          {},
+          `You've filled in ${number.format(stats.companiesByYou)}. ${plural(fill.total, "connection still has", "connections still have")} no company.`,
+        )
+      : null,
+    el("p", {}, fillLink(source, "Fill in companies", "button")),
+  );
+  node.classList.add("thin");
+  return node;
+}
+
 export interface DashboardData {
   stats: Stats;
   where: WhereResult;
   lostTouch: LostTouchRow[];
   targets: HTMLElement;
+  /** The top of the fill-in list, fetched only for a thin export. */
+  fill: FillInList | null;
 }
 
 export interface MineActions {
@@ -510,6 +586,7 @@ export function dashboardView(
     "div",
     {},
     heading("Your network"),
+    thinPanel(source, stats, data.fill),
     searchForm(source, ""),
     el(
       "dl",
@@ -522,11 +599,9 @@ export function dashboardView(
     section(
       "Where your connections work",
       where.companies.length === 0
-        ? el(
-            "p",
-            {},
-            "None of your exports list companies. LinkedIn removed them on December 20, 2026.",
-          )
+        ? isThin(stats)
+          ? el("p", {}, "No companies yet. ", fillLink(source, "Fill in companies"), ".")
+          : el("p", {}, "None of your exports list companies.")
         : table(
             "Where your connections work",
             ["Company", "People", "Top titles"],
@@ -577,13 +652,13 @@ export function dashboardView(
           "p",
           {},
           mine.saved
-            ? "Your network is stored in this browser only. Keep your export file too: browsers can clear a site's data, and Safari may do so if you don't visit for a week. Importing it again is safe, but it won't bring back your notes, strengths or targets."
+            ? "Your network is stored in this browser only. Keep your export file too: browsers can clear a site's data, and Safari may do so if you don't visit for a week. Importing it again is safe, but it won't bring back your notes, strengths, the companies you filled in or targets."
             : "Nothing is being saved. Keep your export file, so you can import it again, and download your notes before you close this tab.",
         ),
         el(
           "p",
           {},
-          "Download your notes, strengths and targets to keep a copy. The file isn't encrypted: anyone who has it can read it.",
+          "Download your notes, strengths, the companies you filled in and targets to keep a copy. The file isn't encrypted: anyone who has it can read it.",
         ),
         el(
           "div",
@@ -748,9 +823,121 @@ export function noteForm(
   return form;
 }
 
+export interface RoleInput {
+  company: string;
+  title: string;
+}
+
+const roleInput = (c: ContactDetail): RoleInput => ({
+  company: c.role?.company ?? "",
+  title: c.role?.title ?? "",
+});
+
+/**
+ * The company and title the user enters for a contact (F-206). Marks itself
+ * `data-unsaved` like `noteForm`. Blank fields clear them. `onSave` resolves to
+ * the contact as saved, or null if saving failed.
+ */
+export function roleForm(
+  source: Source,
+  c: ContactDetail,
+  onSave: (value: RoleInput) => Promise<ContactDetail | null>,
+): HTMLFormElement {
+  const input = (id: string) =>
+    el("input", {
+      id,
+      autocomplete: "off",
+      maxlength: String(MAX_ROLE_CHARS),
+      "aria-describedby": "role-hint",
+    });
+  const company = input("role-company");
+  const title = input("role-title");
+  const fill = (v: RoleInput) => {
+    company.value = v.company;
+    title.value = v.title;
+  };
+  fill(roleInput(c));
+  const save = el("button", { type: "submit", class: "button" }, "Save");
+  const form = el(
+    "form",
+    { class: "role-form" },
+    el("label", { for: "role-company" }, "Company"),
+    company,
+    el("label", { for: "role-title" }, "Title"),
+    title,
+    el(
+      "p",
+      { id: "role-hint", class: "hint" },
+      source === "sample"
+        ? "Changes to sample data are gone when you close or reload this tab."
+        : "Your entry stays when you import a newer export. Leave both blank to remove it.",
+    ),
+    save,
+  );
+
+  const read = (): RoleInput => ({ company: company.value, title: title.value });
+  let saved = read();
+  const mark = () => {
+    const now = read();
+    form.toggleAttribute(
+      "data-unsaved",
+      now.company !== saved.company || now.title !== saved.title,
+    );
+  };
+  form.addEventListener("input", mark);
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (save.getAttribute("aria-disabled") === "true") return;
+    save.setAttribute("aria-disabled", "true"); // not `disabled`, which would drop the focus
+    const sent = read();
+    try {
+      const result = await onSave(sent);
+      if (result) {
+        saved = roleInput(result);
+        // Show the tidied text, unless the user typed more while it saved.
+        const now = read();
+        if (now.company === sent.company && now.title === sent.title) fill(saved);
+      }
+    } finally {
+      save.removeAttribute("aria-disabled");
+      mark();
+    }
+  });
+  return form;
+}
+
+/** The line under a contact's name: their current job, marked when the user entered it. */
+export function contactRoleLine(c: ContactDetail): HTMLElement {
+  const role = [c.current?.title, c.current?.company].filter(Boolean).join(" at ");
+  const line = el("p", { class: "sub contact-role" }, role && c.role ? `${role} (you)` : role);
+  line.hidden = role === "";
+  return line;
+}
+
+/** A contact's job history, newest first; the hand-entered role reads "You, {date}". */
+export function historySection(source: Source, c: ContactDetail): HTMLElement {
+  const node = section(
+    "Job history",
+    c.history.length === 0
+      ? el("p", {}, "Your exports don't list a job for this person.")
+      : table(
+          "Job history",
+          ["Seen", "Company", "Title"],
+          c.history.map((h) => [
+            h.byYou ? `You, ${formatDate(h.observedOn)}` : formatDate(h.observedOn),
+            h.company ? companyLink(source, h.company) : "Unknown",
+            h.title ?? "Unknown",
+          ]),
+        ),
+  );
+  node.classList.add("history");
+  return node;
+}
+
 export function contactView(
   source: Source,
   c: ContactDetail | null,
+  role: HTMLElement | null,
   note: HTMLElement | null,
 ): HTMLElement {
   if (!c) {
@@ -764,7 +951,6 @@ export function contactView(
   }
   const fact = (label: string, value: Child) =>
     el("div", {}, el("dt", {}, label), el("dd", {}, value));
-  const role = [c.current?.title, c.current?.company].filter(Boolean).join(" at ");
   const i = c.interactions;
   const kinds = Object.entries(i.byKind).map(([k, n]) => {
     const [one, many] = KINDS[k] ?? ["interaction", "interactions"];
@@ -777,7 +963,7 @@ export function contactView(
     {},
     backLink(source),
     heading(c.name),
-    role ? el("p", { class: "sub" }, role) : null,
+    contactRoleLine(c),
     el(
       "dl",
       { class: "facts" },
@@ -788,25 +974,18 @@ export function contactView(
       i.total > 0 ? fact("Last contact", formatDate(i.last)) : null,
       href ? fact("Profile", el("a", { href, rel: "noreferrer" }, "View on LinkedIn")) : null,
     ),
+    role && section("Where they work now", role),
     note && section("Your notes", note),
-    section(
-      "Job history",
-      c.history.length === 0
-        ? el("p", {}, "Your exports don't list a job for this person.")
-        : table(
-            "Job history",
-            ["Seen in export", "Company", "Title"],
-            c.history.map((h) => [
-              formatDate(h.observedOn),
-              h.company ? companyLink(source, h.company) : "Unknown",
-              h.title ?? "Unknown",
-            ]),
-          ),
-    ),
+    historySection(source, c),
   );
 }
 
-export function searchView(source: Source, text: string, r: SearchResult): HTMLElement {
+export function searchView(
+  source: Source,
+  text: string,
+  r: SearchResult,
+  thin = false,
+): HTMLElement {
   return el(
     "div",
     {},
@@ -818,6 +997,15 @@ export function searchView(source: Source, text: string, r: SearchResult): HTMLE
       r.atCompany.length === 0
         ? el("p", {}, "No company matches.")
         : peopleTable(source, "People at a matching company", r.atCompany),
+      r.atCompany.length === 0 && thin
+        ? el(
+            "p",
+            {},
+            "Your export has no companies, so only the ones you fill in can match. ",
+            fillLink(source, "Fill in companies"),
+            ".",
+          )
+        : null,
     ),
     section(
       "People with a matching name",
@@ -836,6 +1024,124 @@ export function searchView(source: Source, text: string, r: SearchResult): HTMLE
         ? el("p", { class: "hint" }, "Showing the first 20 names. Type more to narrow it down.")
         : null,
     ),
+  );
+}
+
+export interface FillActions {
+  /** Resolves to true once saved; main.ts then draws the next person. */
+  save(person: FillInRow, company: string, title: string): Promise<boolean>;
+  skip(person: FillInRow): void;
+}
+
+const FILL_HINT =
+  "Look each person up on LinkedIn, then type what their profile says. Rolodex doesn't visit LinkedIn for you.";
+
+/**
+ * The fill-in page (F-206): one person at a time, the people who matter most
+ * first. It only draws; main.ts keeps the list, the counts and the skips.
+ * The element marked `data-autofocus` takes the focus when it's shown.
+ */
+export function fillView(source: Source, list: FillInList, on: FillActions): HTMLElement {
+  const [person, ...rest] = list.people;
+  return el(
+    "div",
+    { class: "fill" },
+    backLink(source),
+    heading("Fill in companies"),
+    el(
+      "p",
+      { class: "fill-count" },
+      `${number.format(list.filled)} filled in · ${number.format(list.total)} still to go`,
+    ),
+    ...(person
+      ? [
+          fillCard(source, person, on),
+          rest.length > 0
+            ? el(
+                "p",
+                { class: "hint" },
+                `Next up: ${rest
+                  .slice(0, 5)
+                  .map((p) => p.name)
+                  .join(", ")}`,
+              )
+            : null,
+          el("p", { class: "hint" }, FILL_HINT),
+        ]
+      : [
+          el("p", {}, "Everyone you know has a company on record."),
+          el(
+            "p",
+            {},
+            el("a", { href: hashFor(source, { name: "home" }) }, "See where your connections work"),
+          ),
+        ]),
+  );
+}
+
+function fillCard(source: Source, p: FillInRow, on: FillActions): HTMLElement {
+  const input = (id: string, value: string) => {
+    const node = el("input", {
+      id,
+      autocomplete: "off",
+      maxlength: String(MAX_ROLE_CHARS),
+      "aria-describedby": "fill-hint",
+    });
+    node.value = value;
+    return node;
+  };
+  const company = input("fill-company", "");
+  company.setAttribute("data-autofocus", "");
+  const title = input("fill-title", p.title ?? "");
+  // Polite live region: says why nothing happened, without moving the focus.
+  const hint = el("p", { id: "fill-hint", class: "hint", "aria-live": "polite" });
+  const save = el("button", { type: "submit", class: "button" }, "Save and next");
+  const form = el(
+    "form",
+    { class: "fill-form", "aria-labelledby": "fill-name" },
+    el("label", { for: "fill-company" }, "Company"),
+    company,
+    el("label", { for: "fill-title" }, "Title"),
+    title,
+    hint,
+    el(
+      "div",
+      { class: "fill-actions" },
+      save,
+      button("Skip", () => on.skip(p), "button secondary"),
+    ),
+  );
+  // Enter in either field submits the form, so the keyboard alone is enough.
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (save.getAttribute("aria-disabled") === "true") return;
+    if (company.value.trim() === "" && title.value.trim() === "") {
+      hint.textContent = "Type a company or a title, or choose Skip.";
+      company.focus();
+      return;
+    }
+    hint.textContent = "";
+    save.setAttribute("aria-disabled", "true");
+    if (!(await on.save(p, company.value, title.value))) save.removeAttribute("aria-disabled");
+  });
+  // Sample people don't exist, so their profile addresses lead nowhere.
+  const href = source === "sample" ? null : profileHref(p.profileUrl);
+  return el(
+    "div",
+    { class: "fill-card" },
+    el("h2", { id: "fill-name" }, contactLink(source, p)),
+    el(
+      "p",
+      {},
+      `Strength ${strengthText(p)} · Last contact: ${
+        p.lastInteraction ? formatDate(p.lastInteraction) : "none recorded"
+      }`,
+    ),
+    // A new tab, so the user keeps their place here.
+    href
+      ? el("p", {}, el("a", { href, rel: "noreferrer", target: "_blank" }, "View on LinkedIn"))
+      : null,
+    form,
   );
 }
 
@@ -867,7 +1173,11 @@ export function deleteDialog(
     el(
       "p",
       {},
-      el("strong", {}, "Your notes, strengths and targets will be gone for good."),
+      el(
+        "strong",
+        {},
+        "Your notes, strengths, the companies you filled in and targets will be gone for good.",
+      ),
       " Importing your export again won't bring them back. Download them first if you want to keep them.",
     ),
     el(
