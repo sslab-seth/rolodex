@@ -19,7 +19,14 @@ export {
   type RestoreResult,
   restoreBackup,
 } from "./backup";
-export { ArchiveError, CsvError, ImportError, RolodexError, UsageError } from "./errors";
+export {
+  ArchiveError,
+  CsvError,
+  ImportError,
+  PersonExistsError,
+  RolodexError,
+  UsageError,
+} from "./errors";
 export { type ImportCounts, type ImportResult, importExport } from "./import";
 export {
   type ContactNote,
@@ -28,6 +35,32 @@ export {
   MAX_NOTE_CHARS,
   setNote,
 } from "./notes";
+export {
+  addPerson,
+  CONTACT_TABLES,
+  cleanHowKnown,
+  cleanName,
+  deletedKeys,
+  deletePerson,
+  dismissMerge,
+  editPerson,
+  isAddedByYou,
+  isDeletedKey,
+  MAX_HOW_KNOWN_CHARS,
+  MAX_NAME_CHARS,
+  type MergePreview,
+  type MergeSuggestion,
+  mergePeople,
+  mergeSuggestions,
+  type NewPerson,
+  nameKey,
+  PERSON_KEY_PREFIX,
+  type PersonChange,
+  type PersonRecord,
+  personRecord,
+  previewMerge,
+  undeletePerson,
+} from "./people";
 export {
   type ContactDetail,
   type ContactMatch,

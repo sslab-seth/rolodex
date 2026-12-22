@@ -137,3 +137,14 @@ export function parseIsoDate(s: string): string | null {
 /** A contact's name as shown: first and last, else the profile URL. */
 export const displayName = (first: string | null, last: string | null, url: string | null) =>
   [first, last].filter((s) => s && s.trim() !== "").join(" ") || url || "(unnamed)";
+
+/**
+ * A full name for matching: NFC, lowercased for any script, spaces collapsed.
+ * Accents are kept: "Zoe" and "Zoë" are different names.
+ */
+export const nameKey = (first: string | null, last: string | null): string =>
+  `${first ?? ""} ${last ?? ""}`
+    .normalize("NFC")
+    .toLocaleLowerCase("und")
+    .replace(/\s+/g, " ")
+    .trim();

@@ -1,7 +1,7 @@
 import { RolodexError } from "./errors";
 import type { SqlDatabase } from "./sql";
 
-export const SCHEMA_VERSION = 4;
+export const SCHEMA_VERSION = 5;
 
 export const MIGRATIONS: Record<number, string> = {
   1: `
@@ -143,6 +143,24 @@ export const MIGRATIONS: Record<number, string> = {
             ORDER BY o2.observed_on DESC, o2.import_id DESC, o2.id DESC
             LIMIT 1
           );
+  `,
+  5: `
+    -- People the user adds by hand (added_at set; profile_key is person:<hex>), what the
+    -- user says about how they know them, and names the user fixed (no import changes them).
+    ALTER TABLE contacts ADD COLUMN added_at TEXT;
+    ALTER TABLE contacts ADD COLUMN how_known TEXT;
+    ALTER TABLE contacts ADD COLUMN name_by_you_at TEXT;
+
+    -- One-way hashes of deleted people's keys and links: imports skip them.
+    CREATE TABLE deleted_people (key_hash TEXT PRIMARY KEY, deleted_at TEXT NOT NULL);
+
+    -- Pairs the user said are not the same person, by key (ids change on re-import).
+    CREATE TABLE merge_dismissed (
+      person_key TEXT NOT NULL,
+      other_key TEXT NOT NULL,
+      dismissed_at TEXT NOT NULL,
+      PRIMARY KEY (person_key, other_key)
+    );
   `,
 };
 

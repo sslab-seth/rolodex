@@ -38,7 +38,8 @@ export interface FillInList {
   people: FillInRow[];
 }
 
-const oneLine = (raw: string) =>
+/** Text on one line: runs of whitespace become one space, control characters go. */
+export const oneLine = (raw: string) =>
   raw
     .replace(/\s+/g, " ")
     .replace(/\p{Cc}/gu, "")

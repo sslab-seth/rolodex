@@ -41,6 +41,7 @@ describe("importExport", () => {
       interactions: 10,
       skippedRows: 0,
       skippedNoUrl: 0,
+      skippedDeleted: 0,
     });
     expect(res.warnings).toEqual([]);
     expect(count(db, "SELECT COUNT(*) AS n FROM contacts WHERE is_connection = 1")).toBe(8);

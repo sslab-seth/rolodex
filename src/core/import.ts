@@ -9,6 +9,7 @@ import {
   parseUtcTimestamp,
   sha256Hex,
 } from "./normalize";
+import { deletedKeys, isDeletedKey } from "./people";
 import type { SqlDatabase } from "./sql";
 
 export interface ImportCounts {
@@ -21,6 +22,8 @@ export interface ImportCounts {
   skippedRows: number;
   /** Interaction counterparts with no usable profile URL. */
   skippedNoUrl: number;
+  /** Rows about people the user deleted, left out. */
+  skippedDeleted: number;
 }
 
 export interface ImportResult {
@@ -39,6 +42,7 @@ const emptyCounts = (): ImportCounts => ({
   interactions: 0,
   skippedRows: 0,
   skippedNoUrl: 0,
+  skippedDeleted: 0,
 });
 
 /** Split a display name into first and rest. Only used when no better name is known. */
@@ -57,11 +61,11 @@ const SQL_SELECT_CONTACT = "SELECT id FROM contacts WHERE profile_key = $key";
 const SQL_INSERT_CONTACT = `INSERT INTO contacts (profile_key, profile_url, first_name, last_name, email, connected_on,
                              is_connection, first_import_id, last_import_id)
        VALUES ($key, $url, $first, $last, $email, $connected, $conn, $imp, $imp) RETURNING id`;
-// Connection rows: non-empty values overwrite.
+// Connection rows: non-empty values overwrite, except a name the user fixed.
 const SQL_UPDATE_CONNECTION = `UPDATE contacts SET
          profile_url = COALESCE($url, profile_url),
-         first_name = COALESCE($first, first_name),
-         last_name = COALESCE($last, last_name),
+         first_name = CASE WHEN name_by_you_at IS NULL THEN COALESCE($first, first_name) ELSE first_name END,
+         last_name = CASE WHEN name_by_you_at IS NULL THEN COALESCE($last, last_name) ELSE last_name END,
          email = COALESCE($email, email),
          connected_on = COALESCE($connected, connected_on),
          is_connection = 1,
@@ -70,8 +74,8 @@ const SQL_UPDATE_CONNECTION = `UPDATE contacts SET
 // Other sources: only fill names that are still missing.
 const SQL_UPDATE_PARTICIPANT = `UPDATE contacts SET
          profile_url = COALESCE(profile_url, $url),
-         first_name = COALESCE(first_name, $first),
-         last_name = COALESCE(last_name, $last),
+         first_name = CASE WHEN name_by_you_at IS NULL THEN COALESCE(first_name, $first) ELSE first_name END,
+         last_name = CASE WHEN name_by_you_at IS NULL THEN COALESCE(last_name, $last) ELSE last_name END,
          last_import_id = $imp
        WHERE id = $id`;
 const SQL_INSERT_OBSERVATION = `INSERT OR IGNORE INTO employment_observations
@@ -135,6 +139,7 @@ export function importExport(
   return db.transaction((): ImportResult => {
     const counts = emptyCounts();
     const warnings: string[] = [];
+    const deleted = deletedKeys(db);
 
     if (db.get(SQL_IMPORT_EXISTS, { sha: src.sha256 })) {
       return { status: "duplicate", counts, warnings };
@@ -176,7 +181,15 @@ export function importExport(
       url: string | null,
       fields: { first?: string; last?: string; email?: string; connected?: string | null },
       isConnection: boolean,
-    ): number => {
+    ): number | null => {
+      // The user deleted this person: leave the row out. Nothing about them is stored.
+      if (
+        isDeletedKey(deleted, key) ||
+        (url !== null && url !== key && isDeletedKey(deleted, url))
+      ) {
+        counts.skippedDeleted++;
+        return null;
+      }
       const first = nz(fields.first);
       const last = nz(fields.last);
       let id = idCache.get(key);
@@ -259,6 +272,7 @@ export function importExport(
         }
         if (self && key === self) continue;
         const cid = upsert(key, url, { first, last, email: r["email address"], connected }, true);
+        if (cid === null) continue;
         const company = nz(r.company);
         const title = nz(r.position);
         if (company || title) {
@@ -317,6 +331,7 @@ export function importExport(
           if (p.isSender) names = splitName(r.from ?? "");
           else if (recipientCount === 1) names = splitName(r.to ?? "");
           const cid = upsert(p.url, p.url, { first: names[0], last: names[1] }, false);
+          if (cid === null) continue;
           addInteraction(
             cid,
             "message",
@@ -354,6 +369,7 @@ export function importExport(
         if (url === self) continue;
         const [first, last] = splitName((outgoing ? r.to : r.from) ?? "");
         const cid = upsert(url, url, { first, last }, false);
+        if (cid === null) continue;
         addInteraction(
           cid,
           "invitation",
@@ -391,6 +407,7 @@ export function importExport(
           { first: r[`${who} first name`], last: r[`${who} last name`] },
           false,
         );
+        if (cid === null) continue;
         addInteraction(
           cid,
           kind,

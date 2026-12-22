@@ -128,6 +128,8 @@ describe("cli", () => {
       people: 1,
       roles: 0,
       targets: 1,
+      added: 0,
+      deleted: 0,
     });
     expect(statSync(file).mode & 0o777).toBe(0o600);
     expect((await mine("backup", file)).code).toBe(2); // never overwrites
@@ -211,6 +213,144 @@ describe("cli", () => {
     });
     expect((await mine("role", "Ada", "--clear")).out).toBe("Cleared the role for Ada Example.\n");
     expect((await mine("show", "Ada")).out).toBe(plain);
+  });
+
+  test("add, edit, delete --yes, undelete and export-person", async () => {
+    const t = makeIo();
+    await main(IMPORT, t.io);
+    const mine = async (...argv: string[]) => {
+      const r = makeIo();
+      r.io.env = t.io.env;
+      const code = await main(argv, r.io);
+      return { code, out: r.out(), err: r.err() };
+    };
+    const added = await mine(
+      "add",
+      "Zoë",
+      "van",
+      "Ñandú",
+      "--company",
+      "Hooli",
+      "--title",
+      "Recruiter",
+      "--url",
+      "https://www.linkedin.com/in/test-zoe",
+      "--how",
+      "Met at a meetup",
+    );
+    expect(added.code).toBe(0);
+    expect(added.out).toMatch(/^Added Zoë van Ñandú \(#\d+\)\.\n$/);
+    const id = Number(/#(\d+)/.exec(added.out)?.[1]);
+    const shown = (await mine("show", "ñandú")).out;
+    expect(shown).toContain("how known:    Met at a meetup");
+    expect(shown).toContain("(by you)");
+    expect(shown).toContain("Recruiter at Hooli");
+
+    // The same link again is refused, naming who is already there.
+    const again = await mine("add", "Someone", "--url", "linkedin.com/in/test-ada");
+    expect(again.code).toBe(1);
+    expect(again.err).toContain("Ada Example is already in your rolodex");
+    expect(again.err).toContain(`#${await idOf(mine, "Ada")}`);
+    expect((await mine("add", "X", "--url", "example.com")).code).toBe(2);
+    expect((await mine("add")).code).toBe(2);
+    expect(JSON.parse((await mine("add", "Solo", "--json")).out)).toMatchObject({
+      added: true,
+      name: "Solo",
+    });
+
+    expect((await mine("edit", `#${id}`, "--first", "Zoe")).out).toBe("Saved Zoe Ñandú.\n");
+    expect((await mine("edit", "Ada", "--how", "work")).code).toBe(2);
+    expect((await mine("edit", "Ada")).code).toBe(2);
+    expect((await mine("edit", "Ada", "--last", "Exampel")).out).toBe("Saved Ada Exampel.\n");
+
+    const file = join(tmpDir(), "zoe.json");
+    expect((await mine("export-person", "Zoe", file)).out).toContain(`to ${file}`);
+    expect(statSync(file).mode & 0o777).toBe(0o600);
+    expect((await mine("export-person", "Zoe", file)).code).toBe(2); // never overwrites
+    const record = JSON.parse((await mine("export-person", "Ada")).out);
+    expect(record).toMatchObject({
+      format: "rolodex-person",
+      contact: { email: "ada@example.com" },
+    });
+
+    const del = await mine("delete", "Ben", "--yes");
+    expect(del.out).toBe("Deleted Ben Sample. Rolodex will skip them in future imports.\n");
+    const later = writeFolder(
+      join(tmpDir(), "Complete_12-16-2026"),
+      withEdit(fixtureFiles(), "Connections.csv", "Gail,Mock", "Gail,Mockingbird"),
+    );
+    const reimport = await mine("import", later);
+    expect(reimport.out).toContain("about people you deleted");
+    expect((await mine("show", "Ben")).out).toBe("No match.\n");
+    expect((await mine("undelete", "https://www.linkedin.com/in/test-ben")).out).toContain("Done.");
+    expect((await mine("undelete", "https://www.linkedin.com/in/test-ben")).out).toContain(
+      "Nothing was changed",
+    );
+    expect((await mine("stats")).out).toContain("added by you:         2");
+  });
+
+  test("delete without --yes changes nothing", async () => {
+    const t = makeIo();
+    await main(IMPORT, t.io);
+    const r = makeIo();
+    r.io.env = t.io.env;
+    expect(await main(["delete", "Ada"], r.io)).toBe(0);
+    expect(r.out()).toContain("This deletes Ada Example");
+    expect(r.out()).toContain("  interactions: 3");
+    expect(r.out()).toContain("Nothing was changed. Add --yes to delete.");
+    const j = makeIo();
+    j.io.env = t.io.env;
+    await main(["delete", "Ada", "--json"], j.io);
+    expect(JSON.parse(j.out())).toMatchObject({ deleted: false, name: "Ada Example" });
+    expect(JSON.parse(j.out())).not.toHaveProperty("email");
+    const s = makeIo();
+    s.io.env = t.io.env;
+    await main(["show", "Ada"], s.io);
+    expect(s.out()).toContain("Ada Example");
+  });
+
+  test("merge lists, previews, merges with --yes and dismisses with --not-same", async () => {
+    const t = makeIo();
+    await main(IMPORT, t.io);
+    const mine = async (...argv: string[]) => {
+      const r = makeIo();
+      r.io.env = t.io.env;
+      const code = await main(argv, r.io);
+      return { code, out: r.out(), err: r.err() };
+    };
+    const ada = await idOf(mine, "Ada");
+    const ben = await idOf(mine, "Ben");
+    expect((await mine("merge")).out).toBe("No one looks like a duplicate.\n");
+    const a2 = Number(/#(\d+)/.exec((await mine("add", "Ada", "Example")).out)?.[1]);
+    const b2 = Number(/#(\d+)/.exec((await mine("add", "ben", "sample")).out)?.[1]);
+    const list = (await mine("merge")).out;
+    expect(list).toContain(`#${a2} Ada Example`);
+    expect(list).toContain(`#${ada} Ada Example`);
+    expect(list).toContain("same name");
+    expect(JSON.parse((await mine("merge", "--json")).out)).toHaveLength(2);
+
+    const preview = await mine("merge", String(a2), String(ada));
+    expect(preview.out).toContain(`keeps Ada Example (#${ada}) and removes Ada Example (#${a2})`);
+    expect(preview.out).toContain("Nothing was changed. Add --yes to merge");
+    expect(JSON.parse((await mine("merge", "--json")).out)).toHaveLength(2);
+
+    expect((await mine("merge", `#${a2}`, `#${ada}`, "--yes")).out).toBe(
+      `Merged into Ada Example (#${ada}).\n`,
+    );
+    expect((await mine("merge", String(b2), String(ben), "--not-same")).out).toContain(
+      "won't suggest them again",
+    );
+    expect((await mine("merge")).out).toBe("No one looks like a duplicate.\n");
+    for (const bad of [
+      ["merge", String(ada)],
+      ["merge", "x", "y"],
+      ["merge", "--yes"],
+      ["merge", "1", "2", "--yes", "--not-same"],
+      ["merge", String(ada), String(ada), "--yes"],
+    ]) {
+      expect((await mine(...bad)).code, bad.join(" ")).toBe(2);
+    }
+    expect((await mine("merge", String(ada), String(ben), "--yes")).code).toBe(2); // two exports
   });
 
   test("fill lists people without a company, text and json", async () => {
@@ -373,7 +513,7 @@ describe("cli", () => {
     const cli = ["bun", join(import.meta.dir, "..", "src", "cli", "main.ts"), "mcp"];
     for (const [flags, tools] of [
       [[], 7],
-      [["--allow-changes"], 12],
+      [["--allow-changes"], 14],
     ] as const) {
       const p = startMcp([...cli, ...flags, "--db", t.dbPath], {});
       await p.initialize();
@@ -386,3 +526,11 @@ describe("cli", () => {
     expect(await main(["stats", "--allow-changes"], t.io)).toBe(2);
   }, 20_000);
 });
+
+/** A person's id, through the CLI. */
+async function idOf(
+  run: (...argv: string[]) => Promise<{ out: string }>,
+  name: string,
+): Promise<number> {
+  return JSON.parse((await run("show", name, "--json")).out).id;
+}

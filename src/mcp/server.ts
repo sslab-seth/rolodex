@@ -3,18 +3,23 @@
 import { McpServer, type ToolAnnotations } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import {
+  addPerson,
   addTarget,
   type ContactDetail,
   countByName,
+  editPerson,
   fillInList,
   findTarget,
   getNote,
   isThin,
   listTargets,
   lostTouch,
+  MAX_HOW_KNOWN_CHARS,
+  MAX_NAME_CHARS,
   MAX_NOTE_CHARS,
   MAX_ROLE_CHARS,
   MAX_TARGET_CHARS,
+  PersonExistsError,
   RolodexError,
   removeTarget,
   type SqlDatabase,
@@ -64,10 +69,13 @@ const instructions = (allowChanges: boolean) =>
     "Lists are capped. When 'shown' is less than 'total', say so.",
     "Email addresses are never returned, only whether one is on file.",
     "If an answer has 'problems', tell the user about them.",
+    "To merge or delete people, the user does it in rolodex itself: the web app, or " +
+      "rolodex merge and rolodex delete.",
     "When the user's exports list no companies, offer fill_in_list: it ranks the people worth " +
       "adding a company and title for first.",
     allowChanges
-      ? "Add notes, strengths, roles (set_role) or targets only when the user asks for it."
+      ? "Add notes, strengths, roles (set_role), targets or people (add_person, edit_person) " +
+        "only when the user asks for it."
       : "This connection is read-only. The user can turn on 'Let Claude make changes' in the " +
         "extension's settings, or start the command-line server with --allow-changes.",
   ].join("\n");
@@ -83,6 +91,9 @@ const CHANGE = { readOnlyHint: false, destructiveHint: false, openWorldHint: fal
 
 const companyName = z.string().trim().min(1).max(MAX_TARGET_CHARS);
 const roleText = z.string().trim().max(MAX_ROLE_CHARS).nullable().optional();
+const nameText = z.string().max(MAX_NAME_CHARS);
+const howText = z.string().max(MAX_HOW_KNOWN_CHARS);
+const linkText = z.string().trim().max(300);
 const contactId = z.number().int().positive().describe("The person's id from another answer");
 const limit = (fallback: number, max: number) =>
   z.number().int().min(1).max(max).default(fallback).describe(`How many to return, up to ${max}`);
@@ -123,6 +134,8 @@ const contact = (c: ContactDetail) => ({
   },
   strength: strengthOf(c),
   note: c.note,
+  addedByYou: c.addedByYou,
+  howKnown: c.howKnown,
 });
 
 function contactById(db: SqlDatabase, id: number): ContactDetail {
@@ -426,6 +439,89 @@ export function createServer(ctx: ServerContext): McpServer {
         name,
         company: saved?.company ?? null,
         title: saved?.title ?? null,
+      };
+    },
+  );
+
+  tool(
+    "add_person",
+    "Add a person",
+    "Add someone the user knows who isn't a LinkedIn connection, such as a recruiter or someone " +
+      "met at an event. Give a first or last name, or both. If their LinkedIn profile link is " +
+      "already in rolodex, nothing is added and the answer gives that person's id.",
+    {
+      first: nameText.optional().describe("First name"),
+      last: nameText.optional().describe("Last name"),
+      profile_url: linkText.optional().describe("Their LinkedIn profile link"),
+      how_known: howText.optional().describe("How the user knows them, in a few words"),
+      company: roleText.describe("Where they work now"),
+      title: roleText.describe("Their job title"),
+    },
+    CHANGE,
+    (db, a) => {
+      try {
+        const id = addPerson(db, {
+          first: a.first ?? "",
+          last: a.last ?? "",
+          profileUrl: a.profile_url,
+          howKnown: a.how_known,
+          company: a.company,
+          title: a.title,
+        });
+        return { added: true, id, name: contactById(db, id).name };
+      } catch (e) {
+        if (!(e instanceof PersonExistsError)) throw e;
+        const { name } = contactById(db, e.contactId);
+        return { added: false, id: e.contactId, name, alreadyInRolodex: true };
+      }
+    },
+  );
+
+  tool(
+    "edit_person",
+    "Fix a person's details",
+    "Fix a person's name (no later import changes it). For people the user added, also their " +
+      "LinkedIn profile link and how the user knows them (null clears them). Leave a field out to keep it.",
+    {
+      id: contactId,
+      first: nameText.optional().describe("First name"),
+      last: nameText.optional().describe("Last name"),
+      profile_url: linkText
+        .nullable()
+        .optional()
+        .describe("LinkedIn profile link, or null to clear"),
+      how_known: howText
+        .nullable()
+        .optional()
+        .describe("How the user knows them, or null to clear"),
+    },
+    { ...CHANGE, idempotentHint: true },
+    (db, a) => {
+      if ([a.first, a.last, a.profile_url, a.how_known].every((v) => v === undefined)) {
+        throw new UsageError("Give a field to change. Nothing was changed.");
+      }
+      contactById(db, a.id);
+      try {
+        editPerson(db, a.id, {
+          first: a.first,
+          last: a.last,
+          profileUrl: a.profile_url,
+          howKnown: a.how_known,
+        });
+      } catch (e) {
+        if (!(e instanceof PersonExistsError)) throw e;
+        throw new RolodexError(
+          `Another person (id ${e.contactId}) already has that profile link. Nothing was changed.`,
+          e.code,
+        );
+      }
+      const c = contactById(db, a.id);
+      return {
+        saved: true,
+        id: c.id,
+        name: c.name,
+        profileUrl: c.profileUrl,
+        howKnown: c.howKnown,
       };
     },
   );

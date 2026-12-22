@@ -46,7 +46,15 @@ const READ_TOOLS = [
   "where_people_work",
   "who_at",
 ];
-const CHANGE_TOOLS = ["add_note", "add_target", "remove_target", "set_role", "set_strength"];
+const CHANGE_TOOLS = [
+  "add_note",
+  "add_person",
+  "add_target",
+  "edit_person",
+  "remove_target",
+  "set_role",
+  "set_strength",
+];
 
 async function connect(over: Partial<ServerContext>): Promise<Client> {
   const ctx = { db: null, problems: [], allowChanges: false, version: "0.0.0-test", ...over };
@@ -91,7 +99,7 @@ const ids = (rows: { id: number }[]) => rows.map((r) => r.id);
 const onlyId = (db: SqlDatabase, name: string) => (show(db, name) as { id: number }).id;
 
 describe("tool list", () => {
-  test("seven read-only tools by default, twelve when changes are allowed", async () => {
+  test("seven read-only tools by default, fourteen when changes are allowed", async () => {
     const db = await fixtureDb();
     const read = (await (await connect({ db })).listTools()).tools;
     expect(read).toHaveLength(7);
@@ -101,7 +109,7 @@ describe("tool list", () => {
     }
 
     const all = (await (await connect({ db, allowChanges: true })).listTools()).tools;
-    expect(all).toHaveLength(12);
+    expect(all).toHaveLength(14);
     expect(all.map((t) => t.name).sort()).toEqual([...READ_TOOLS, ...CHANGE_TOOLS].sort());
     for (const t of all.filter((t) => CHANGE_TOOLS.includes(t.name))) {
       expect(t.annotations).toMatchObject({
@@ -479,5 +487,69 @@ describe("hand-entered roles and thin exports", () => {
 
     const full = await ask(await connect({ db: await fixtureDb() }), "who_at", { company: "Acme" });
     expect(full.problems).toBeUndefined();
+  });
+});
+
+describe("people", () => {
+  test("add_person and edit_person, and PERSON_EXISTS is an answer, not an error", async () => {
+    const db = await fixtureDb();
+    const client = await connect({ db, allowChanges: true });
+    const added = await ask(client, "add_person", {
+      first: "Zoë",
+      last: "Ñandú",
+      profile_url: "https://www.linkedin.com/in/test-zoe",
+      how_known: "Met at a meetup",
+      company: "Hooli",
+      title: "Recruiter",
+    });
+    expect(added).toMatchObject({ added: true, name: "Zoë Ñandú" });
+    const shown = await ask(client, "show_contact", { id: added.id });
+    expect(shown.contact).toMatchObject({
+      addedByYou: true,
+      howKnown: "Met at a meetup",
+      isConnection: false,
+      current: { company: "Hooli", title: "Recruiter" },
+    });
+    expect(await ask(client, "show_contact", { query: "ñandú" })).toMatchObject({
+      contact: { id: added.id },
+    });
+
+    const ada = onlyId(db, "Ada");
+    expect(
+      await ask(client, "add_person", { first: "Ada", profile_url: "linkedin.com/in/test-ada" }),
+    ).toMatchObject({ added: false, id: ada, name: "Ada Example", alreadyInRolodex: true });
+    expect(stats(db).addedByYou).toBe(1);
+
+    expect(
+      await ask(client, "edit_person", { id: added.id, first: "Zoe", how_known: null }),
+    ).toMatchObject({ saved: true, name: "Zoe Ñandú", howKnown: null });
+    expect(await ask(client, "edit_person", { id: ada, last: "Exampel" })).toMatchObject({
+      name: "Ada Exampel",
+    });
+    for (const [args, text] of [
+      [{ id: ada, how_known: "work" }, "only people you added"],
+      [{ id: added.id }, "Give a field to change"],
+      [{ id: added.id, profile_url: "linkedin.com/in/test-ben" }, "already has that profile link"],
+      [{ id: added.id, profile_url: "example.com" }, "isn't a LinkedIn profile link"],
+      [{ id: 9999, first: "x" }, "No contact has that id"],
+    ] as const) {
+      const res = await call(client, "edit_person", args);
+      expect(res.error, JSON.stringify(args)).toBe(true);
+      expect(res.text).toContain(text);
+    }
+    for (const args of [{}, { first: "  " }, { first: "x".repeat(101) }]) {
+      expect((await call(client, "add_person", args)).error, JSON.stringify(args)).toBe(true);
+    }
+  });
+
+  test("merge and delete are not tools", async () => {
+    const db = await fixtureDb();
+    const client = await connect({ db, allowChanges: true });
+    const names = (await client.listTools()).tools.map((t) => t.name);
+    expect(names.filter((n) => /merge|delete/.test(n))).toEqual([]);
+    const ro = await connect({ db });
+    const roNames = (await ro.listTools()).tools.map((t) => t.name);
+    expect(roNames).not.toContain("add_person");
+    expect(roNames).not.toContain("edit_person");
   });
 });

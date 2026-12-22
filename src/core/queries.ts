@@ -1,5 +1,11 @@
 import { UsageError } from "./errors";
-import { companyTokens, displayName, normalizeCompany, normalizeProfileUrl } from "./normalize";
+import {
+  companyTokens,
+  displayName,
+  nameKey,
+  normalizeCompany,
+  normalizeProfileUrl,
+} from "./normalize";
 import { estimateStrength, getNote } from "./notes";
 import { type ContactRole, getRole } from "./roles";
 import type { SqlDatabase } from "./sql";
@@ -70,6 +76,13 @@ export interface ContactDetail {
   note: string | null;
   /** The company and title the user entered, or null. */
   role: ContactRole | null;
+  /** Added by the user, not from an export. */
+  addedByYou: boolean;
+  addedAt: string | null;
+  /** How the user knows them (hand-added people only). */
+  howKnown: string | null;
+  /** The user fixed the name; no import changes it. */
+  nameByYou: boolean;
 }
 
 export interface ContactMatch {
@@ -97,6 +110,10 @@ export interface Stats {
   companiesFromExports: number;
   /** Contacts with a company the user entered (part of `withCurrentCompany`). */
   companiesByYou: number;
+  /** People the user added by hand. */
+  addedByYou: number;
+  /** Deletions rolodex remembers, so imports skip those people. */
+  deletedPeople: number;
   selfUrlSet: boolean;
   imports: ImportSummary[];
 }
@@ -335,20 +352,35 @@ type ContactRow = {
   email: string | null;
   connected_on: string | null;
   is_connection: number;
+  added_at: string | null;
+  how_known: string | null;
+  name_by_you_at: string | null;
 };
 
-const SQL_NAME_MATCH =
-  "lower(trim(coalesce(first_name, '') || ' ' || coalesce(last_name, ''))) LIKE $p ESCAPE '\\'";
-const namePattern = (q: string) =>
-  `%${q
-    .trim()
-    .toLowerCase()
-    .replace(/[\\%_]/g, (m) => `\\${m}`)}%`;
+/**
+ * Ids of contacts with this text in their full name, by last name then first. Matched in
+ * JavaScript: SQLite's lower() folds only A-Z, so it would miss "Ñandú" for "ñandú".
+ */
+function idsByName(db: SqlDatabase, query: string): number[] {
+  const q = nameKey(query, null);
+  if (q === "") return [];
+  return db
+    .all<{ id: number; first_name: string | null; last_name: string | null }>(
+      "SELECT id, first_name, last_name FROM contacts",
+    )
+    .filter((c) => nameKey(c.first_name, c.last_name).includes(q))
+    .sort(
+      (a, b) =>
+        (a.last_name ?? "").localeCompare(b.last_name ?? "") ||
+        (a.first_name ?? "").localeCompare(b.first_name ?? "") ||
+        a.id - b.id,
+    )
+    .map((c) => c.id);
+}
 
 /** How many contacts have this text in their name. `show` lists at most 20 of them. */
 export function countByName(db: SqlDatabase, query: string): number {
-  const sql = `SELECT COUNT(*) AS n FROM contacts WHERE ${SQL_NAME_MATCH}`;
-  return (db.get<{ n: number }>(sql, { p: namePattern(query) }) as { n: number }).n;
+  return idsByName(db, query).length;
 }
 
 /** Look up a contact by profile URL or name substring. One match gives detail; several give a list. */
@@ -362,14 +394,17 @@ export function show(
   const url = normalizeProfileUrl(q);
   let found: ContactRow[];
   if (url) {
-    found = db.all<ContactRow>("SELECT * FROM contacts WHERE profile_key = $k", { k: url });
-  } else {
+    // Until merged, a hand-added person and an export contact can share a link.
     found = db.all<ContactRow>(
-      `SELECT * FROM contacts
-         WHERE ${SQL_NAME_MATCH}
-         ORDER BY last_name, first_name LIMIT 21`,
-      { p: namePattern(q) },
+      "SELECT * FROM contacts WHERE profile_key = $k OR profile_url = $k ORDER BY id",
+      { k: url },
     );
+  } else {
+    found = idsByName(db, q)
+      .slice(0, 21)
+      .map(
+        (id) => db.get<ContactRow>("SELECT * FROM contacts WHERE id = $id", { id }) as ContactRow,
+      );
   }
 
   if (found.length !== 1) {
@@ -449,6 +484,10 @@ function detail(db: SqlDatabase, c: ContactRow, now: Date = new Date()): Contact
     estimate: estimateStrength({ interactions: total, bothWays: directions > 1, last }, now),
     note: own?.note ?? null,
     role: getRole(db, c.id),
+    addedByYou: c.added_at !== null,
+    addedAt: c.added_at,
+    howKnown: c.how_known,
+    nameByYou: c.name_by_you_at !== null,
   };
 }
 
@@ -488,6 +527,8 @@ export function stats(db: SqlDatabase): Stats {
     companiesByYou: n(
       "SELECT COUNT(*) AS n FROM contact_roles WHERE company_norm IS NOT NULL AND company_norm <> ''",
     ),
+    addedByYou: n("SELECT COUNT(*) AS n FROM contacts WHERE added_at IS NOT NULL"),
+    deletedPeople: n("SELECT COUNT(*) AS n FROM deleted_people"),
     selfUrlSet: db.get("SELECT 1 FROM meta WHERE key = 'self_url'") !== null,
     imports,
   };

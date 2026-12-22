@@ -196,6 +196,9 @@ describe("web handler", () => {
       rolesKept: 0,
       notFound: [],
       targetsAdded: 1,
+      peopleAdded: 0,
+      peopleDeleted: 0,
+      namesRestored: 0,
     });
     expect((await ok<ContactDetail>({ type: "contact", contactId: await ada() })).note).toBe(note);
 

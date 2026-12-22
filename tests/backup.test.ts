@@ -1,14 +1,19 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { openExport } from "../src/core/bun";
 import {
+  addPerson,
   addTarget,
   type ContactDetail,
   checkBackupSize,
   createBackup,
+  deletePerson,
+  dismissMerge,
+  editPerson,
   getNote,
   getRole,
   importExport,
   listTargets,
+  mergeSuggestions,
   parseBackup,
   RolodexError,
   restoreBackup,
@@ -54,6 +59,9 @@ test("round trip into an empty database, before and after importing", async () =
     rolesKept: 0,
     notFound: ["linkedin.com/in/test-ada", "linkedin.com/in/test-ben", "linkedin.com/in/test-gail"],
     targetsAdded: 2,
+    peopleAdded: 0,
+    peopleDeleted: 0,
+    namesRestored: 0,
   });
   importExport(fresh, await openExport(FIXTURE_DIR, { exportDate: FIXTURE_DATE }), T3);
   expect(restoreBackup(fresh, text, T3)).toEqual({
@@ -63,6 +71,9 @@ test("round trip into an empty database, before and after importing", async () =
     rolesKept: 0,
     notFound: [],
     targetsAdded: 0,
+    peopleAdded: 0,
+    peopleDeleted: 0,
+    namesRestored: 0,
   });
   expect(JSON.stringify(createBackup(fresh, T2))).toBe(text);
   expect(listTargets(fresh, { now: T2 })).toEqual(listTargets(db, { now: T2 }));
@@ -124,6 +135,9 @@ test("version 1 files still restore", async () => {
     restored: 2,
     rolesRestored: 0,
     targetsAdded: 2,
+    peopleAdded: 0,
+    peopleDeleted: 0,
+    namesRestored: 0,
   });
   expect(createBackup(other, T3).roles).toEqual([]);
 });
@@ -185,7 +199,7 @@ describe("untrusted files", () => {
   });
 
   test("refuses a newer version by its own code", () => {
-    expect(code(edit((b) => Object.assign(b, { version: 3 })))).toBe("BACKUP_TOO_NEW");
+    expect(code(edit((b) => Object.assign(b, { version: 4 })))).toBe("BACKUP_TOO_NEW");
   });
 
   test("checks every field", () => {
@@ -242,5 +256,132 @@ describe("untrusted files", () => {
     const bad = edit((b) => b.notes.push({ profileKey: "x" }));
     expect(() => restoreBackup(other, bad, T3)).toThrow(RolodexError);
     expect(createBackup(other, T3)).toMatchObject({ notes: [], targets: [] });
+  });
+});
+
+describe("version 3: people, names, deletions", () => {
+  test("version 3 round trip: people, names, deletions and not-same pairs", async () => {
+    const zoe = addPerson(
+      db,
+      {
+        first: "Zoë",
+        last: "Ñandú",
+        profileUrl: "linkedin.com/in/test-zoe",
+        howKnown: "meetup",
+        company: "Hooli",
+      },
+      T2,
+    );
+    setNote(db, zoe, { strength: 3, note: "recruiter" }, T2);
+    const ada = idOf(db, "Ada Example");
+    const ada2 = addPerson(db, { first: "Ada", last: "Example" }, T2);
+    dismissMerge(db, ada2, ada, T2);
+    editPerson(db, idOf(db, "Hal Stub"), { first: "Harold" }, T2);
+    deletePerson(db, idOf(db, "Eve Demo"), T2);
+    const file = createBackup(db, T3);
+    expect(file.version).toBe(3);
+    expect(file.people).toHaveLength(2);
+    expect(file.names).toEqual([
+      {
+        profileKey: "linkedin.com/in/test-hal",
+        firstName: "Harold",
+        lastName: "Stub",
+        updatedAt: T2.toISOString(),
+      },
+    ]);
+    expect(file.deleted).toHaveLength(1);
+    expect(file.notSame).toHaveLength(1);
+    expect(JSON.stringify(file)).not.toContain("test-eve");
+
+    const other = await imported();
+    expect(restoreBackup(other, JSON.stringify(file), T3)).toMatchObject({
+      peopleAdded: 2,
+      peopleDeleted: 1,
+      namesRestored: 1,
+      notFound: [],
+    });
+    const there = show(other, "Zoë") as ContactDetail;
+    expect(there).toMatchObject({
+      addedByYou: true,
+      howKnown: "meetup",
+      profileUrl: "linkedin.com/in/test-zoe",
+      note: "recruiter",
+      current: { company: "Hooli" },
+    });
+    expect(show(other, "Eve")).toEqual([]);
+    expect((show(other, "Harold") as ContactDetail).nameByYou).toBe(true);
+    expect(mergeSuggestions(other)).toEqual([]); // the dismissed pair stays dismissed
+    // Restoring again adds nothing and never overwrites the hand-added person.
+    editPerson(other, there.id, { howKnown: "changed here" }, T3);
+    expect(restoreBackup(other, JSON.stringify(file), T3)).toMatchObject({
+      peopleAdded: 0,
+      peopleDeleted: 0,
+      namesRestored: 0,
+    });
+    expect((show(other, "Zoë") as ContactDetail).howKnown).toBe("changed here");
+    expect(createBackup(other, T3)).toMatchObject({
+      deleted: file.deleted,
+      notSame: file.notSame,
+    });
+  });
+
+  test("a damaged person entry is BACKUP_ERROR naming its position, never its contents", () => {
+    addPerson(db, { first: "Zoë", last: "N", profileUrl: "linkedin.com/in/test-zoe" }, T2);
+    const good = JSON.stringify(createBackup(db, T3));
+    const message = (fn: (b: Record<string, unknown[]>) => void) => {
+      const b = JSON.parse(good);
+      fn(b);
+      try {
+        parseBackup(JSON.stringify(b));
+      } catch (e) {
+        expect((e as RolodexError).code).toBe("BACKUP_ERROR");
+        expect((e as Error).message).not.toContain("SECRET");
+        return (e as Error).message;
+      }
+      return "ok";
+    };
+    const person = (bad: object) => message((b) => Object.assign(b.people?.[0] as object, bad));
+    for (const bad of [
+      { profileKey: "linkedin.com/in/SECRET" },
+      { profileKey: "person:SECRET" },
+      { firstName: null, lastName: "  " },
+      { firstName: `SECRET${"x".repeat(100)}` },
+      { firstName: 5 },
+      { profileUrl: "https://evil.example/SECRET" },
+      { howKnown: `SECRET${"x".repeat(200)}` },
+      { addedAt: "SECRET" },
+    ]) {
+      expect(person(bad), JSON.stringify(bad).slice(0, 30)).toBe(
+        "not a usable rolodex notes file: person 1",
+      );
+    }
+    expect(message((b) => b.deleted?.push("SECRET"))).toContain("deleted person 1");
+    expect(message((b) => b.names?.push({ profileKey: "person:0123456789abcdef" }))).toContain(
+      "name 1",
+    );
+    expect(
+      message((b) => b.notSame?.push({ personKey: "linkedin.com/in/x", otherKey: "SECRET" })),
+    ).toContain("not-same pair 1");
+    expect(message((b) => Object.assign(b, { people: "SECRET" }))).toContain("missing a list");
+    // A version 2 file needs none of the new lists.
+    expect(
+      message((b) => {
+        Object.assign(b, { version: 2 });
+        for (const k of ["people", "names", "deleted", "notSame"]) delete b[k];
+      }),
+    ).toBe("ok");
+  });
+
+  test("restoring a deletion removes the person and later imports skip them", async () => {
+    deletePerson(db, idOf(db, "Ben Sample"), T2);
+    const file = JSON.stringify(createBackup(db, T3));
+    const other = await imported();
+    setNote(other, idOf(other, "Ben Sample"), { note: "here" }, T2);
+    expect(restoreBackup(other, file, T3).peopleDeleted).toBe(1);
+    expect(show(other, "Ben")).toEqual([]);
+    const src = await openExport(FIXTURE_DIR, { exportDate: FIXTURE_DATE });
+    const res = importExport(other, { ...src, sha256: "again" }, T3);
+    expect(res.counts.skippedDeleted).toBeGreaterThan(0);
+    expect(show(other, "Ben")).toEqual([]);
   });
 });

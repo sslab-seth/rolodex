@@ -56,17 +56,18 @@ flowchart TB
 | --- | --- |
 | `src/core/archive.ts` | Opens an export in memory: zip bytes, a `File`, or a dropped folder's file list (the folder on disk is in `node/fs.ts`). Zips may have any name, including `.zip.zip`. Reads only five allowlisted files; caps entries at 50 MiB and the total at 200 MiB. Works out the export date and a content hash. |
 | `src/core/csv.ts` | RFC 4180 parser; finds the header row after LinkedIn's preamble. Errors give file and line, never cell values. |
-| `src/core/normalize.ts` | Profile URL, company name and the three LinkedIn date formats. |
+| `src/core/normalize.ts` | Profile URL, company name, the three LinkedIn date formats, and `nameKey` (a full name for matching: NFC, lowercased in any script, spaces collapsed, accents kept). |
 | `src/core/sql.ts` | The storage adapter interface (`SqlDatabase`: `exec`, `get`, `all`, `run`, `transaction`, `close`). SQL names params `$name`; callers pass bare keys. |
 | `src/core/schema.ts` | Migrations by `PRAGMA user_version`, shared by every driver. |
 | `src/core/hash.ts` | Synchronous SHA-256 (`@noble/hashes`), identical to `node:crypto` output. |
 | `src/core/wasm.ts` | The adapter over an open SQLite WASM database (imports driver types only). |
 | `src/core/import.ts` | Maps export rows to contacts, employment observations and interactions in one transaction. Drops free-text columns at parse time. |
-| `src/core/queries.ts` | `whoAt`, `lostTouch`, `where`, `show`, `stats`. |
+| `src/core/queries.ts` | `whoAt`, `lostTouch`, `where`, `show`, `stats`. Name search runs in JavaScript with `nameKey`, because SQLite's `lower()` folds only A-Z (it missed "Ñandú" for "ñandú"). A profile link finds a contact by key or by link, so a hand-added person and an export contact can both match until merged. |
 | `src/core/notes.ts` | A note and a strength (1-5) per contact, and the estimated strength (1-4) shown until the user sets one. |
 | `src/core/roles.ts` | The company and title the user enters for a contact (one per contact; it wins as the current job, except that a title-only role keeps the imported company, and no import changes it), and the fill-in list: connections with no company, strongest first. |
+| `src/core/people.ts` | People the user adds by hand, name fixes, delete and undelete (deletions remembered as one-way hashes), merge suggestions (worked out on demand, never stored), merge, "not the same person", and the one-person record. `CONTACT_TABLES` lists every table with a `contact_id`; delete and merge go through it. |
 | `src/core/targets.ts` | Target companies: whole-word matching (no typo matching, unlike `whoAt`) and ranked paths into each. |
-| `src/core/backup.ts` | Notes, strengths, hand-entered roles and targets as versioned JSON (file version 2; version 1 files still restore), keyed by `profile_key`. Checks every field of a file before merging it in one transaction. |
+| `src/core/backup.ts` | Notes, strengths, hand-entered roles, targets, hand-added people, fixed names, deletions (hashes) and not-same pairs as versioned JSON (file version 3; versions 1 and 2 still restore), keyed by `profile_key`. Restoring applies deletions first. Checks every field of a file before merging it in one transaction. |
 | `src/core/index.ts` | Portable API: no Bun or Node APIs (`tests/portable.test.ts` checks). Interfaces add the runtime pieces from `bun.ts` (CLI), `node.ts` (Claude Desktop extension) or `browser.ts` (web app). |
 | `src/core/bun.ts`, `src/core/bun/` | Bun entry point: the portable API, the `bun:sqlite` driver and the shared file code below. |
 | `src/core/node.ts`, `src/core/node/` | Node entry point with the `node:sqlite` driver (`sqlite.ts`), and the file code Bun shares: `openDbFile` (file 0600, folder 0700, WAL), `openExport(path)`, notes files and `defaultDbPath`. Nothing the CLI or web app loads may import `node/sqlite.ts`. |
@@ -97,18 +98,20 @@ flowchart TB
 - **Two copies can start at once.** Both file drivers take the write lock when a transaction begins, migrations read the version again once they hold it, and the switch to WAL is retried, because SQLite's busy timeout doesn't cover it.
 - **One bundled file.** `node:sqlite` is loaded when the database opens, not imported, so a Node without it can still say "update Claude Desktop".
 
-## Schema (v3)
+## Schema (v5)
 
 | Table | Holds |
 | --- | --- |
 | `meta` | Key/value settings, such as `self_url` (your own profile, never stored as a contact) and `mcp_notes_sha`. |
 | `imports` | One row per export: content hash (unique, so re-imports are no-ops), kind, export date, counts. |
-| `contacts` | One row per person, keyed by normalized profile URL (`noprofile:<hash>` when the export has none). Names and email only change when a new value is non-empty. |
+| `contacts` | One row per person, keyed by normalized profile URL (`noprofile:<hash>` when the export has none, `person:<16 hex>` for someone the user added by hand, whose link, if any, is in `profile_url`). Names and email only change when a new value is non-empty, and names never once the user fixed them (`name_by_you_at`). `added_at` is set only for hand-added people (`is_connection = 0`), and `how_known` says how the user knows them. |
 | `employment_observations` | One row per (contact, company, title, import), dated by the export date. Blank rows record nothing, so thin exports cannot erase history. |
 | `interactions` | Message, invitation and endorsement metadata: kind, direction, time. A unique source key stops overlapping exports from double-counting. |
 | `contact_notes` | The user's strength (1-5) and note for a contact, with the date they changed. Imports never touch it. |
 | `contact_roles` | The company and title the user entered for a contact, with the date they changed. One per contact; company or title may be blank, not both. Imports never touch it. |
 | `targets` | Companies the user wants to work for, unique by normalized name. |
+| `deleted_people` | SHA-256 of a deleted person's LinkedIn key and link (never the key itself). Imports skip a row whose key or link hash is listed; `rolodex undelete <link>` removes one. |
+| `merge_dismissed` | Pairs the user said are not the same person, by `profile_key` (ids change when data is imported again). |
 | `employment` (view) | Every job on record: the imported observations, plus the hand-entered role (`manual = 1`). Used by who-at, company matching and job history. |
 | `current_employment` (view) | Each contact's current job: the hand-entered role if there is one, else the observation with the latest export date. A title-only role takes its company from that latest observation. |
 
@@ -121,6 +124,7 @@ flowchart TB
 
 - **Notes have their own backup.** An export can rebuild contacts but never notes, strengths or targets. Restoring merges: the newer note wins, and people who aren't in the database are reported, not stored. A note cleared after the backup was made comes back.
 - **A hand-entered role always wins.** Since December 20, 2026, exports list no company or title, so the user enters them. The role lives in its own table (not `employment_observations`, whose `import_id` is required), is in the notes backup, and is the current job whatever the export dates say. A title-only role keeps the latest imported company, since entering a title says nothing about a change of employer (decided 2026-12-22, until use says otherwise). Job history still shows every imported job. "Thin" means no imported export lists a company; hand entries don't change that, so the guidance stays until a fuller export arrives.
+- **Merging is suggested, then confirmed; deleting is remembered** (decided 2026-12-22). Nothing merges on its own: rolodex lists likely duplicates (same profile link, or same full name, when at least one was added by hand; two export contacts are never suggested, since the next import would recreate both), and the user confirms each merge or marks the pair "not the same person". A merge keeps the export contact, else the one added first. Deleting a person removes every row about them and stores one-way hashes of their key and link, so no later import brings them back; the link itself isn't kept. The Claude extension can add and edit people, but not merge or delete them: those need a confirmation given in rolodex itself.
 
 - **Offline by default, network opt-in.** Everything except the trusted circle and intros works with no account.
 - **No rolodex server.** Each client syncs the Spaces it can access directly from PDS hosts. Users sign in with any AT Protocol account.

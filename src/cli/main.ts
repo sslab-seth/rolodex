@@ -2,18 +2,27 @@
 import { parseArgs } from "node:util";
 import pkg from "../../package.json" with { type: "json" };
 import {
+  addPerson,
   addTarget,
   type ContactDetail,
   createBackup,
   defaultDbPath,
+  deletePerson,
+  dismissMerge,
+  editPerson,
   fillInList,
   findTarget,
   importExport,
   isThin,
   listTargets,
   lostTouch,
+  mergePeople,
+  mergeSuggestions,
   openDb,
   openExport,
+  PersonExistsError,
+  personRecord,
+  previewMerge,
   RolodexError,
   readBackupFile,
   removeTarget,
@@ -22,8 +31,10 @@ import {
   setNote,
   setRole,
   show,
+  showById,
   stats,
   UsageError,
+  undeletePerson,
   where,
   whoAt,
   writeBackupFile,
@@ -50,6 +61,12 @@ Usage:
   rolodex lost-touch [--days N] [--limit N]
   rolodex where [--limit N]
   rolodex show <name|profile-url>
+  rolodex add <first> <last> [--company "..."] [--title "..."] [--url <profile-url>] [--how "..."]
+  rolodex edit <who> [--first "..."] [--last "..."] [--url <profile-url>] [--how "..."]
+  rolodex delete <who> [--yes]
+  rolodex undelete <profile-url>
+  rolodex merge [<id> <id> [--yes | --not-same]]
+  rolodex export-person <who> [file.json]
   rolodex stats
   rolodex note <name|profile-url> --text "..." | --clear
   rolodex strength <name|profile-url> <1-5|clear>
@@ -60,6 +77,8 @@ Usage:
   rolodex backup <file.json>
   rolodex restore <file.json>
   rolodex mcp [--allow-changes]
+
+<who> is a name, a profile URL or #id (the id from rolodex merge or --json).
 
 Global options:
   --db <path>   Database file (default: $ROLODEX_DB, $XDG_DATA_HOME/rolodex/rolodex.db
@@ -72,7 +91,13 @@ Since December 20, 2026, LinkedIn exports list no company or title. "rolodex fil
 lists the people worth filling in first; "rolodex role" saves what you know, and no
 import ever changes it.
 
-A backup holds your notes, roles, strengths and targets, which no LinkedIn export
+People you add by hand are not LinkedIn connections. "rolodex merge" lists people who
+may be the same person and merges them only when you add --yes. "rolodex delete --yes"
+removes a person; rolodex remembers a one-way hash of their link so no later import
+brings them back ("rolodex undelete <profile-url>" lifts it; someone with no profile
+link can't be undeleted that way: add them again by hand).
+
+A backup holds your notes, roles, strengths, targets and the people you added, which no LinkedIn export
 can bring back. Anyone who has the file can read it.
 
 "rolodex mcp" lets an AI assistant ask about your network; its answers go to that
@@ -97,6 +122,12 @@ const OPTIONS = {
   title: { type: "string" },
   clear: { type: "boolean" },
   "allow-changes": { type: "boolean" },
+  url: { type: "string" },
+  how: { type: "string" },
+  first: { type: "string" },
+  last: { type: "string" },
+  yes: { type: "boolean" },
+  "not-same": { type: "boolean" },
 } as const;
 
 /** Which command-specific flags each command accepts. */
@@ -115,6 +146,12 @@ const COMMAND_FLAGS: Record<string, string[]> = {
   backup: [],
   restore: [],
   mcp: ["allow-changes"],
+  add: ["company", "title", "url", "how"],
+  edit: ["first", "last", "url", "how"],
+  delete: ["yes"],
+  undelete: [],
+  merge: ["yes", "not-same"],
+  "export-person": [],
 };
 const GLOBAL_FLAGS = new Set(["db", "json", "help", "version"]);
 
@@ -128,11 +165,17 @@ function positiveInt(value: string | undefined, flag: string): number | undefine
 
 /** The one person a name or profile URL means. Unlike `show`, a list is not an answer here. */
 function onePerson(db: SqlDatabase, query: string): ContactDetail {
+  const byId = /^#(\d+)$/.exec(query.trim());
+  if (byId) {
+    const c = showById(db, Number(byId[1]));
+    if (!c) throw new RolodexError("no one has that id");
+    return c;
+  }
   const found = show(db, query);
   if (!Array.isArray(found)) return found;
   if (found.length === 0) throw new RolodexError("no one matches that name or profile URL");
   throw new RolodexError(
-    `${found.length} people match; use a full name or profile URL (rolodex show lists them)`,
+    `${found.length} people match; use a full name or profile URL or #id (rolodex show --json lists ids)`,
   );
 }
 
@@ -146,6 +189,17 @@ const THIN_GUIDANCE =
   'Then save what you know with: rolodex role <name> --company "..." --title "..."\n';
 
 const guidance = (db: SqlDatabase) => (isThin(stats(db)) ? THIN_GUIDANCE : "");
+
+/** A `PERSON_EXISTS` error as guidance naming who is already there; other errors as they are. */
+function alreadyThere(db: SqlDatabase, e: unknown): unknown {
+  if (!(e instanceof PersonExistsError)) return e;
+  const there = showById(db, e.contactId);
+  return new RolodexError(
+    `${there?.name ?? "that person"} is already in your rolodex with that profile link: ` +
+      `rolodex show "#${e.contactId}" or rolodex edit "#${e.contactId}"`,
+    e.code,
+  );
+}
 
 /** "Engineer at Acme", or whichever of the two is known. */
 const jobText = (j: { title: string | null; company: string | null }) =>
@@ -206,7 +260,9 @@ export async function main(argv: string[], io: Io = defaultIo): Promise<number> 
               `  contacts:     ${c.contacts} (${c.newContacts} new)\n` +
               `  job records:  ${c.observations}\n` +
               `  interactions: ${c.interactions}\n` +
-              `  skipped:      ${c.skippedRows} rows, ${c.skippedNoUrl} without a profile URL\n` +
+              `  skipped:      ${c.skippedRows} rows, ${c.skippedNoUrl} without a profile URL${
+                c.skippedDeleted > 0 ? `, ${c.skippedDeleted} about people you deleted` : ""
+              }\n` +
               thin
             );
           },
@@ -270,7 +326,8 @@ export async function main(argv: string[], io: Io = defaultIo): Promise<number> 
       case "show": {
         if (args.length === 0) throw new UsageError("usage: rolodex show <name|profile-url>");
         db = openDb(dbPath);
-        const res = show(db, args.join(" "));
+        const query = args.join(" ");
+        const res = /^#\d+$/.test(query.trim()) ? onePerson(db, query) : show(db, query);
         out(res, () => {
           if (Array.isArray(res)) {
             if (res.length === 0) return "No match.\n";
@@ -288,6 +345,8 @@ export async function main(argv: string[], io: Io = defaultIo): Promise<number> 
             `  profile:      ${res.profileUrl ?? "-"}`,
             `  email:        ${res.email ?? "-"}`,
             `  connected:    ${res.isConnection ? (res.connectedOn ?? "yes") : "no"}`,
+            ...(res.addedAt ? [`  added:        ${res.addedAt.slice(0, 10)} (by you)`] : []),
+            ...(res.howKnown ? [`  how known:    ${res.howKnown}`] : []),
             `  current:      ${res.current ? jobText(res.current) : "-"}${res.role ? " (you)" : ""}`,
             `  interactions: ${res.interactions.total}${
               res.interactions.total
@@ -301,6 +360,7 @@ export async function main(argv: string[], io: Io = defaultIo): Promise<number> 
           if (res.note !== null) {
             lines.push(`  note:         ${res.note.replaceAll("\n", `\n${" ".repeat(16)}`)}`);
           }
+          if (res.nameByYou) lines.push("  name:         fixed by you; imports keep it");
           let text = `${lines.join("\n")}\n`;
           if (res.history.length > 0) {
             text += `\nJob history (yours first, then newest first):\n${printTable(
@@ -328,6 +388,8 @@ export async function main(argv: string[], io: Io = defaultIo): Promise<number> 
             `contacts:             ${s.contacts}\n` +
             `connections:          ${s.connections}\n` +
             `with current company: ${s.withCurrentCompany}\n` +
+            `added by you:         ${s.addedByYou}\n` +
+            `deleted by you:       ${s.deletedPeople}\n` +
             `own profile known:    ${s.selfUrlSet ? "yes" : "no"}\n`;
           if (s.imports.length > 0) {
             text += `\nImports (newest first):\n${printTable(
@@ -492,10 +554,13 @@ export async function main(argv: string[], io: Io = defaultIo): Promise<number> 
         const people = backup.notes.length;
         const roles = backup.roles.length;
         const targets = backup.targets.length;
+        const added = backup.people.length;
+        const deleted = backup.deleted.length;
         out(
-          { file, people, roles, targets },
+          { file, people, roles, targets, added, deleted },
           () =>
-            `Saved notes for ${people} people, roles for ${roles} people and ${targets} target(s) to ${file}.\n` +
+            `Saved notes for ${people} people, roles for ${roles} people, ${targets} target(s), ` +
+            `${added} people you added and ${deleted} deletion(s) to ${file}.\n` +
             "Anyone who has this file can read it.\n",
         );
         return 0;
@@ -512,6 +577,9 @@ export async function main(argv: string[], io: Io = defaultIo): Promise<number> 
             `  people:        ${res.restored} (${res.kept} kept as they were, already as new)`,
             `  roles:         ${res.rolesRestored} (${res.rolesKept} kept as they were, already as new)`,
             `  targets added: ${res.targetsAdded}`,
+            `  people added:  ${res.peopleAdded}`,
+            `  names:         ${res.namesRestored}`,
+            `  deleted:       ${res.peopleDeleted} (deleted in the file)`,
           ];
           if (res.notFound.length > 0) {
             lines.push(
@@ -521,6 +589,188 @@ export async function main(argv: string[], io: Io = defaultIo): Promise<number> 
           }
           return `${lines.join("\n")}\n`;
         });
+        return 0;
+      }
+      case "add": {
+        if (args.length === 0) {
+          throw new UsageError(
+            'usage: rolodex add <first> <last> [--company "..."] [--title "..."] [--url <profile-url>] [--how "..."]',
+          );
+        }
+        // The last word is the last name; a one-word name is a first name.
+        const first = args.length === 1 ? (args[0] as string) : args.slice(0, -1).join(" ");
+        const last = args.length === 1 ? "" : (args.at(-1) as string);
+        db = openDb(dbPath);
+        let id: number;
+        try {
+          id = addPerson(db, {
+            first,
+            last,
+            profileUrl: values.url,
+            howKnown: values.how,
+            company: values.company,
+            title: values.title,
+          });
+        } catch (e) {
+          throw alreadyThere(db, e);
+        }
+        const who = showById(db, id) as ContactDetail;
+        out({ added: true, id, name: who.name }, () => `Added ${who.name} (#${id}).\n`);
+        return 0;
+      }
+      case "edit": {
+        const given = ["first", "last", "url", "how"].filter(
+          (k) => values[k as keyof typeof values] !== undefined,
+        );
+        if (args.length === 0 || given.length === 0) {
+          throw new UsageError(
+            'usage: rolodex edit <who> [--first "..."] [--last "..."] [--url <profile-url>] [--how "..."]',
+          );
+        }
+        db = openDb(dbPath);
+        const who = onePerson(db, args.join(" "));
+        try {
+          editPerson(db, who.id, {
+            first: values.first,
+            last: values.last,
+            profileUrl: values.url,
+            howKnown: values.how,
+          });
+        } catch (e) {
+          throw alreadyThere(db, e);
+        }
+        const now = showById(db, who.id) as ContactDetail;
+        out(
+          { id: now.id, name: now.name, profileUrl: now.profileUrl, howKnown: now.howKnown },
+          () => `Saved ${now.name}.\n`,
+        );
+        return 0;
+      }
+      case "delete": {
+        if (args.length === 0) throw new UsageError("usage: rolodex delete <who> [--yes]");
+        db = openDb(dbPath);
+        const who = onePerson(db, args.join(" "));
+        if (values.yes !== true) {
+          const what = {
+            id: who.id,
+            name: who.name,
+            note: who.note !== null,
+            strength: who.strength !== null,
+            interactions: who.interactions.total,
+            history: who.history.length,
+          };
+          out({ deleted: false, ...what }, () =>
+            [
+              `This deletes ${who.name} (#${who.id}) and everything rolodex holds about them:`,
+              `  note:         ${what.note ? "yes" : "none"}`,
+              `  strength:     ${what.strength ? "yes" : "none"}`,
+              `  interactions: ${what.interactions}`,
+              `  job history:  ${what.history}`,
+              "Later imports will skip them.",
+              "Nothing was changed. Add --yes to delete.",
+              "",
+            ].join("\n"),
+          );
+          return 0;
+        }
+        const { name } = deletePerson(db, who.id);
+        out(
+          { deleted: true, id: who.id, name },
+          () => `Deleted ${name}. Rolodex will skip them in future imports.\n`,
+        );
+        return 0;
+      }
+      case "undelete": {
+        if (args.length !== 1) throw new UsageError("usage: rolodex undelete <profile-url>");
+        db = openDb(dbPath);
+        const lifted = undeletePerson(db, args[0] as string);
+        out({ undeleted: lifted }, () =>
+          lifted
+            ? "Done. The next import that lists them brings them back.\n"
+            : "No deleted person has that profile link. Nothing was changed.\n",
+        );
+        return 0;
+      }
+      case "merge": {
+        const notSame = values["not-same"] === true;
+        const yes = values.yes === true;
+        if (args.length === 0) {
+          if (notSame || yes) throw new UsageError("usage: rolodex merge <id> <id> --yes");
+          db = openDb(dbPath);
+          const list = mergeSuggestions(db);
+          out(list, () =>
+            list.length === 0
+              ? "No one looks like a duplicate.\n"
+              : `${printTable(
+                  list.map((s) => ({
+                    person: `#${s.person.id} ${s.person.name}`,
+                    other: `#${s.other.id} ${s.other.name}`,
+                    reason: s.reason === "same-profile" ? "same profile link" : "same name",
+                  })),
+                  [
+                    { key: "person", header: "Added by you" },
+                    { key: "other", header: "Maybe the same as" },
+                    { key: "reason", header: "Why" },
+                  ],
+                )}\nSee what a merge would do: rolodex merge <id> <id>\n`,
+          );
+          return 0;
+        }
+        const ids = args.map((a) => a.replace(/^#/, ""));
+        if (ids.length !== 2 || !ids.every((a) => /^\d+$/.test(a)) || (notSame && yes)) {
+          throw new UsageError("usage: rolodex merge <id> <id> [--yes | --not-same]");
+        }
+        const [a, b] = ids.map(Number) as [number, number];
+        db = openDb(dbPath);
+        if (notSame) {
+          dismissMerge(db, a, b);
+          out(
+            { dismissed: true, ids: [a, b] },
+            () => "Noted: they are different people. Rolodex won't suggest them again.\n",
+          );
+          return 0;
+        }
+        const preview = previewMerge(db, a, b);
+        if (!yes) {
+          out({ merged: false, ...preview }, () => {
+            const moves = Object.entries(preview.moves).map(([t, n]) => `${t} ${n}`);
+            return (
+              `Merging keeps ${preview.kept.name} (#${preview.kept.id}) and removes ` +
+              `${preview.removed.name} (#${preview.removed.id}).\n` +
+              "Notes are joined, the newer strength and role are kept, and everything else moves over" +
+              `${moves.length > 0 ? ` (${moves.join(", ")})` : ""}.\n` +
+              "Nothing was changed. Add --yes to merge, or --not-same if they are different people.\n"
+            );
+          });
+          return 0;
+        }
+        const res = mergePeople(db, a, b);
+        out(
+          { merged: true, ...res, removedId: preview.removed.id },
+          () => `Merged into ${res.name} (#${res.keptId}).\n`,
+        );
+        return 0;
+      }
+      case "export-person": {
+        // A last word ending in .json is the file; without one, the record goes to stdout.
+        const file = args.length > 1 && /\.json$/i.test(args.at(-1) as string) ? args.at(-1) : null;
+        const who = file ? args.slice(0, -1) : args;
+        if (who.length === 0)
+          throw new UsageError("usage: rolodex export-person <who> [file.json]");
+        db = openDb(dbPath);
+        const person = onePerson(db, who.join(" "));
+        const record = personRecord(db, person.id);
+        if (!file) {
+          io.stdout(printJson(record));
+          return 0;
+        }
+        writeBackupFile(file, printJson(record));
+        out(
+          { file, id: person.id, name: person.name },
+          () =>
+            `Saved everything rolodex holds about ${person.name} to ${file}.\n` +
+            "Anyone who has this file can read it.\n",
+        );
         return 0;
       }
       case "mcp": {

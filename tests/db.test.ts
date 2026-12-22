@@ -11,6 +11,19 @@ afterEach(cleanup);
 
 const mode = (p: string) => statSync(p).mode & 0o777;
 
+/** Rows read before an upgrade, as they read after it: version 5 adds three empty contact columns. */
+const withV5Columns = (tables: string[], before: unknown[][]) =>
+  before.map((rows, i) =>
+    tables[i] === "contacts"
+      ? rows.map((r) => ({
+          ...(r as object),
+          added_at: null,
+          how_known: null,
+          name_by_you_at: null,
+        }))
+      : rows,
+  );
+
 describe("openDb", () => {
   test("creates file with mode 0600", () => {
     const { path } = freshDb();
@@ -40,7 +53,7 @@ describe("openDb", () => {
 
   test("migrates to the current version", () => {
     const { db } = freshDb();
-    expect(SCHEMA_VERSION).toBe(4);
+    expect(SCHEMA_VERSION).toBe(5);
     expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(
       SCHEMA_VERSION,
     );
@@ -54,10 +67,12 @@ describe("openDb", () => {
       "contact_roles",
       "contacts",
       "current_employment",
+      "deleted_people",
       "employment",
       "employment_observations",
       "imports",
       "interactions",
+      "merge_dismissed",
       "meta",
       "targets",
     ]);
@@ -89,7 +104,9 @@ describe("openDb", () => {
     expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(
       SCHEMA_VERSION,
     );
-    expect(tables.map((t) => db.all(`SELECT * FROM ${t} ORDER BY rowid`))).toEqual(before);
+    expect(tables.map((t) => db.all(`SELECT * FROM ${t} ORDER BY rowid`))).toEqual(
+      withV5Columns(tables, before),
+    );
     expect(db.all("SELECT * FROM contact_notes")).toEqual([]);
     expect(db.all("SELECT * FROM targets")).toEqual([]);
     db.close();
@@ -117,7 +134,9 @@ describe("openDb", () => {
     expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(
       SCHEMA_VERSION,
     );
-    expect(tables.map((t) => db.all(`SELECT * FROM ${t} ORDER BY rowid`))).toEqual(before);
+    expect(tables.map((t) => db.all(`SELECT * FROM ${t} ORDER BY rowid`))).toEqual(
+      withV5Columns(tables, before),
+    );
     expect(db.all("SELECT * FROM contact_roles")).toEqual([]);
     expect(
       db.all(
@@ -155,7 +174,9 @@ describe("openDb", () => {
     raw.close();
 
     const db = openDb(path);
-    expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(4);
+    expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(
+      SCHEMA_VERSION,
+    );
     expect(
       db.all(
         "SELECT contact_id, company, company_norm, title, manual FROM current_employment ORDER BY contact_id",
@@ -164,6 +185,30 @@ describe("openDb", () => {
       { contact_id: 1, company: "Acme", company_norm: "acme", title: "Staff Engineer", manual: 1 },
       { contact_id: 2, company: "Hooli", company_norm: "hooli", title: null, manual: 1 },
     ]);
+    db.close();
+  });
+
+  test("upgrades a version 4 file: contacts gain empty columns, new tables are empty", () => {
+    const path = join(tmpDir(), "v4.db");
+    const raw = new Database(path);
+    for (const v of [1, 2, 3, 4]) raw.exec(MIGRATIONS[v] as string);
+    raw.exec("PRAGMA user_version = 4");
+    raw.exec(`
+      INSERT INTO imports VALUES (1, 'sha', 'x.zip', 'full', '2026-12-15', '2026-12-16T00:00:00.000Z', '{}');
+      INSERT INTO contacts (id, profile_key, first_name, is_connection) VALUES (1, 'linkedin.com/in/test-a', 'A', 1);
+      INSERT INTO contact_notes VALUES (1, 4, 'kept', '2026-12-16T00:00:00.000Z');
+    `);
+    const tables = ["imports", "contacts", "contact_notes"];
+    const before = tables.map((t) => raw.query(`SELECT * FROM ${t} ORDER BY rowid`).all());
+    raw.close();
+
+    const db = openDb(path);
+    expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(5);
+    expect(tables.map((t) => db.all(`SELECT * FROM ${t} ORDER BY rowid`))).toEqual(
+      withV5Columns(tables, before),
+    );
+    expect(db.all("SELECT * FROM deleted_people")).toEqual([]);
+    expect(db.all("SELECT * FROM merge_dismissed")).toEqual([]);
     db.close();
   });
 

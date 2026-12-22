@@ -26,6 +26,12 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 - Claude extension: `fill_in_list` (read-only) and `set_role` (with changes allowed). `network_stats` says whether your exports list companies, and who-at, where and target answers explain a thin export.
 - Web app: after importing an export that lists no companies, the dashboard says what already works and links to a new **Fill in companies** page. It shows one person at a time, strongest relationship first, so you can fill in company and title with the keyboard alone. Each contact's page has a "Where they work now" form, and their job history marks your entry "You". Download my notes and Restore notes include the companies you filled in.
 - Importing the first part of LinkedIn's larger archive, which has no connections, now says what it is and to use the second export LinkedIn emails, in the web app, the command line and the Claude extension. Rolodex recognises it by its file names only and still opens none of those files.
+- People who aren't LinkedIn connections: `rolodex add` adds someone by hand, with an optional company, title, LinkedIn profile link and how you know them. They show in who-at, targets, show and search, but not in where, the fill-in list or the connection count.
+- `rolodex edit` fixes a person's name (no later import changes it), and a hand-added person's link or how you know them.
+- `rolodex merge` lists people who may be the same person (the same profile link, or the same name, when at least one was added by hand), previews a merge, merges only with `--yes`, and with `--not-same` stops suggesting a pair. A merge joins notes and keeps the newer strength and role.
+- `rolodex delete` removes a person and everything about them, only with `--yes`. Rolodex keeps a one-way hash of their link so later imports skip them; `rolodex undelete <profile-url>` lifts it.
+- `rolodex export-person`: everything rolodex holds about one person, as a JSON file (mode 0600) or on stdout.
+- Claude extension: `add_person` and `edit_person` (with changes allowed). Claude can't merge or delete people.
 
 ### Changed
 
@@ -38,8 +44,12 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 - `show --json` also returns `strength`, `estimate` and `note`. Text output is unchanged unless you've set a note or strength.
 - Delete my data now warns that notes, strengths and targets can't be recovered, and offers to download them first.
 - Only pages under `/app/` may run scripts; the rest of the site still allows none. Wrangler now builds the app's scripts during each deploy.
+- The database is now schema version 5, which adds hand-added people, fixed names, the deletion list and dismissed merge suggestions. Existing data upgrades the first time it's opened; older versions of rolodex can't open it afterwards.
+- The notes file is now version 3 and includes people you added, names you fixed, deletions (as hashes) and pairs you said are different people. Version 1 and 2 files still restore; restoring applies the deletions first. An older rolodex refuses a version 3 file.
+- `show --json` also returns `addedByYou`, `addedAt`, `howKnown` and `nameByYou`; `stats --json` also returns `addedByYou` and `deletedPeople`; import counts include `skippedDeleted`; `backup --json` also returns `added` and `deleted`, and `restore --json` returns `peopleAdded`, `peopleDeleted` and `namesRestored`. A profile link given to `show` also finds a hand-added person with that link.
 
 ### Fixed
 
 - Two copies of rolodex can now open a new database at the same time; one of them used to fail.
 - Opening browser storage while another tab holds it can no longer delete the saved data.
+- Searching by name now finds names with accented capitals: "ñandú" finds "Ñandú". SQLite only lowercased A to Z.

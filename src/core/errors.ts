@@ -53,3 +53,14 @@ export class UsageError extends RolodexError {
     this.name = "UsageError";
   }
 }
+
+/** The person is already in rolodex. Carries their id; never their name or link. */
+export class PersonExistsError extends RolodexError {
+  readonly contactId: number;
+
+  constructor(contactId: number) {
+    super("that person is already in your rolodex", "PERSON_EXISTS");
+    this.name = "PersonExistsError";
+    this.contactId = contactId;
+  }
+}

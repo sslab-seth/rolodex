@@ -63,7 +63,12 @@ rolodex strength "Ada Example" 4     # how well you know someone, 1 to 5
 rolodex note "Ada Example" --text "Met at a meetup"
 rolodex fill                         # who to fill in first: connections with no company
 rolodex role "Ada Example" --company Acme --title "Staff Engineer"
-rolodex backup notes.json            # save your notes, roles, strengths and targets
+rolodex add Jo Recruiter --company Hooli --how "Met at a meetup"   # someone who isn't a connection
+rolodex edit "Ada Example" --first Adelaide   # a name you fix stays fixed
+rolodex merge                        # people who may be the same; merges only with --yes
+rolodex delete "Ben Sample" --yes    # gone, and later imports skip them
+rolodex export-person "Ada" ada.json # everything rolodex holds about one person
+rolodex backup notes.json            # save your notes, roles, strengths, targets and people you added
 rolodex restore notes.json
 rolodex where --json                 # every command takes --json
 ```
@@ -71,6 +76,8 @@ rolodex where --json                 # every command takes --json
 The export date comes from the file name; pass `--export-date YYYY-MM-DD` if you renamed the file. Importing the same export twice changes nothing, and a later export without company or position (LinkedIn's format from December 20, 2026) never erases what an earlier one recorded.
 
 Exports since December 20, 2026 list no company or title, so who-at, where and target companies start out empty. `rolodex import` says so, and `rolodex fill` lists the people worth filling in first, strongest relationship first. A company and title you enter with `rolodex role` is never changed by an import.
+
+You can add people who aren't LinkedIn connections, such as recruiters and people you meet at events. Rolodex never merges anyone on its own: `rolodex merge` lists likely duplicates (the same profile link or the same name), shows what a merge would do, and merges only when you add `--yes`; `--not-same` stops a pair being suggested. `rolodex delete` shows what it would remove and deletes only with `--yes`. Rolodex then remembers a one-way hash of the person's profile link, so no later import brings them back; `rolodex undelete <profile-url>` lifts it.
 
 Until you set a strength, rolodex shows an estimate from how often and how recently you were in touch. Notes, roles, strengths and targets can't be recovered from LinkedIn, so back them up: importing an export again brings back your contacts, not your notes. The backup isn't encrypted.
 
@@ -92,7 +99,7 @@ The extension has been tested in Claude Desktop on macOS, but not yet on Windows
 
 **Claude Code:** `claude mcp add rolodex -- rolodex mcp`. Other assistants can run `rolodex mcp` as a stdio server.
 
-**Changes are off by default.** Turn on **Let Claude make changes** in the extension's settings, or run `rolodex mcp --allow-changes`, to let Claude add notes, set strengths, save a person's company and title (`set_role`), and add or remove target companies. Notes added this way are in the database on your computer, not in the web app.
+**Changes are off by default.** Turn on **Let Claude make changes** in the extension's settings, or run `rolodex mcp --allow-changes`, to let Claude add notes, set strengths, save a person's company and title (`set_role`), add or remove target companies, add a person (`add_person`) and fix a person's details (`edit_person`). Claude can't merge or delete people: you do that in rolodex itself. Notes added this way are in the database on your computer, not in the web app.
 
 **What is sent.** Rolodex itself makes no network calls, but whatever it answers becomes part of your chat and goes to the AI provider: names, employers, job titles, profile links, contact dates and strengths, plus your note about a person when that person is looked up. Email addresses from your export are never sent. See [docs/PRIVACY.md](docs/PRIVACY.md#using-rolodex-with-an-ai-assistant).
 
