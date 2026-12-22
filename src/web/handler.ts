@@ -7,6 +7,7 @@ import {
   addTarget,
   checkBackupSize,
   clearOutreach,
+  companyCandidates,
   createBackup,
   dataSummary,
   deletePerson,
@@ -15,6 +16,7 @@ import {
   type ExportSource,
   editPerson,
   fillInList,
+  findNamesInText,
   findTarget,
   getPitch,
   getSearchRole,
@@ -36,6 +38,7 @@ import {
   removeTarget,
   restoreBackup,
   type SqlDatabase,
+  setCompanyFor,
   setNote,
   setOutreach,
   setPitch,
@@ -210,6 +213,14 @@ export function createHandler(deps: HandlerDeps): (req: Request) => Promise<Repl
         return showById(db, req.contactId);
       case "fillInList":
         return fillInList(db, { limit: req.limit ?? 150 });
+      // Fill in a company (F-207): sample data allows these too, in memory. The pasted
+      // text is read here and dropped; nothing keeps a reference to it.
+      case "companyCandidates":
+        return companyCandidates(db, req.company);
+      case "findNames":
+        return findNamesInText(db, req.text);
+      case "setCompanyFor":
+        return setCompanyFor(db, req.company, req.contactIds);
       case "targets":
         return listTargets(db, { today: req.today });
       case "findTarget":

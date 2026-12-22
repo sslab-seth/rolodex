@@ -21,6 +21,7 @@ Rolodex keeps each piece of data at the most private tier that still lets it wor
 - The export is opened and read in your browser. Only the five files rolodex needs are read, and none of it is uploaded.
 - Your network is stored in the browser's private storage for this site. It isn't encrypted, so anyone who can use your browser profile can open it.
 - The **Your data** page shows what is stored, where, how much space the site uses, whether the browser agreed to keep it, and when you last downloaded your notes. It is where you download, restore and delete your data, and where you can let a deleted person back in. The date of your last download is kept in the same storage; it isn't in the notes file.
+- To fill in who works at a company, you can paste text from LinkedIn. It is read in your browser to find the names of people already in rolodex, then discarded: it isn't stored, and nothing is sent to LinkedIn or anywhere else. The **Search LinkedIn** link only opens LinkedIn in a new tab.
 - **Delete my data** on that page removes it. So does clearing the site's data in the browser.
 - Browsers can clear a site's storage on their own; Safari may after a week of use without a visit. Keep the export file: importing it again is safe. It doesn't bring back your notes, strengths, target companies or the people you added, so download those too.
 

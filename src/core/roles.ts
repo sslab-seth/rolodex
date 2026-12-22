@@ -122,6 +122,32 @@ export function setRole(
   });
 }
 
+/** What fill-in order ranks by. */
+export interface RankedRow {
+  id: number;
+  name: string;
+  strength: number | null;
+  estimate: number;
+  lastInteraction: string | null;
+  interactions: number;
+}
+
+/**
+ * Sort in place, the people worth filling in first at the top: strongest (the user's own
+ * strength, else the estimate), then most recent contact, then most contact, then name.
+ */
+export function rankRows<T extends RankedRow>(rows: T[]): T[] {
+  const rank = (p: T) => p.strength ?? p.estimate;
+  return rows.sort((a, b) => {
+    if (rank(a) !== rank(b)) return rank(b) - rank(a);
+    const la = a.lastInteraction ?? "";
+    const lb = b.lastInteraction ?? "";
+    if (la !== lb) return la < lb ? 1 : -1;
+    if (a.interactions !== b.interactions) return b.interactions - a.interactions;
+    return a.name.localeCompare(b.name) || a.id - b.id;
+  });
+}
+
 /**
  * Connections with no current company, the people worth filling in first at the top:
  * strongest (the user's own strength, else the estimate), then most recent contact,
@@ -162,15 +188,7 @@ export function fillInList(db: SqlDatabase, opts: { limit?: number; now?: Date }
       lastInteraction: s.last,
     };
   });
-  const rank = (p: FillInRow) => p.strength ?? p.estimate;
-  people.sort((a, b) => {
-    if (rank(a) !== rank(b)) return rank(b) - rank(a);
-    const la = a.lastInteraction ?? "";
-    const lb = b.lastInteraction ?? "";
-    if (la !== lb) return la < lb ? 1 : -1;
-    if (a.interactions !== b.interactions) return b.interactions - a.interactions;
-    return a.name.localeCompare(b.name) || a.id - b.id;
-  });
+  rankRows(people);
   const filled = (
     db.get<{ n: number }>(
       "SELECT COUNT(*) AS n FROM contact_roles WHERE company_norm IS NOT NULL AND company_norm <> ''",

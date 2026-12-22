@@ -1,20 +1,30 @@
 import { describe, expect, test } from "bun:test";
-import { openExportBytes, openExportFiles, type PathReason } from "../src/core/index";
+import {
+  type CompanyCandidate,
+  openExportBytes,
+  openExportFiles,
+  type PathReason,
+} from "../src/core/index";
 import { toZip } from "../src/sample/generate";
 import { AppError } from "../src/web/client";
 import { readDrop, readPick } from "../src/web/files";
 import {
+  autoTick,
   backupCounts,
+  candidateNote,
   errorText,
   fileSlug,
   followUpText,
+  foundText,
   hashFor,
   lastBackupText,
+  linkedInPeopleSearch,
   parseRoute,
   pathStageText,
   profileHref,
   reasonText,
   restoreSummary,
+  samplePaste,
   splitName,
   stageText,
 } from "../src/web/views";
@@ -365,5 +375,81 @@ describe("web routes and wording", () => {
   test("lastBackupText", () => {
     expect(lastBackupText(null)).toBe("Last backup: never");
     expect(lastBackupText("2026-12-20T15:30:00.000Z")).toBe("Last backup: Dec 20, 2026");
+  });
+
+  test("routes: #/fill/<company> and #/sample/fill/<company>; #/fill stays the fill-in page", () => {
+    expect(parseRoute("#/fill")).toEqual({ source: "mine", page: { name: "fill" } });
+    expect(parseRoute("#/fill/Acme%2C%20Inc.")).toEqual({
+      source: "mine",
+      page: { name: "fillCompany", company: "Acme, Inc." },
+    });
+    expect(parseRoute("#/sample/fill/Acme")).toEqual({
+      source: "sample",
+      page: { name: "fillCompany", company: "Acme" },
+    });
+    for (const source of ["mine", "sample"] as const) {
+      for (const company of ["Acme", "A/B & Søns, 100%", "<img src=x>"]) {
+        const page = { name: "fillCompany", company } as const;
+        expect(parseRoute(hashFor(source, page))).toEqual({ source, page });
+      }
+    }
+    expect(hashFor("sample", { name: "fillCompany", company: "A/B" })).toBe("#/sample/fill/A%2FB");
+    expect(parseRoute("#/fill/%20").page).toEqual({ name: "home" });
+    expect(parseRoute("#/fill/a/b").page).toEqual({ name: "home" });
+  });
+
+  test("fill a company: PASTE_TOO_LARGE is worded, and rows, finds and the sample paste never quote a paste", () => {
+    expect(errorText(new AppError("PASTE_TOO_LARGE", "pasted text is too long"))).toBe(
+      "That's more text than one page of results. Paste one page at a time.",
+    );
+    const base: CompanyCandidate = {
+      id: 1,
+      name: "Ada Example",
+      profileUrl: null,
+      isConnection: true,
+      addedByYou: false,
+      current: null,
+      here: false,
+      strength: null,
+      estimate: 1,
+      interactions: 0,
+      lastInteraction: null,
+    };
+    const at = (company: string, byYou: boolean, here = false): CompanyCandidate => ({
+      ...base,
+      here,
+      current: { company, title: null, byYou },
+    });
+    expect(candidateNote(base)).toBe("no company yet");
+    expect(candidateNote(at("Acme", true, true))).toBe("already here");
+    expect(candidateNote(at("Globex", true))).toBe("you entered Globex");
+    expect(candidateNote(at("Globex", false))).toBe("Globex (from your exports)");
+    expect(autoTick(base)).toBe(true);
+    expect(autoTick(at("Globex", false))).toBe(true);
+    expect(autoTick(at("Acme", true, true))).toBe(true);
+    expect(autoTick(at("Globex", true))).toBe(false);
+
+    expect(foundText({ ids: [], shared: [] }, 0)).toEqual([
+      "No names from your rolodex found. Tick people below instead.",
+    ]);
+    expect(foundText({ ids: [1, 2, 3], shared: [[4, 5]] }, 1)).toEqual([
+      "Found 3 people.",
+      "1 of them has a different company you entered, so isn't ticked. Tick them if they moved.",
+      "1 name belongs to more than one person: pick the right one.",
+    ]);
+    expect(foundText({ ids: [1], shared: [] }, 0)).toEqual(["Found 1 person."]);
+
+    const people = ["Ada Example", "Ben Sample", "Ada Example", "Zoë Ñandú"].map((name, i) => ({
+      ...base,
+      id: i + 1,
+      name,
+    }));
+    const paste = samplePaste(people);
+    expect(paste).toContain("View Ben Sample’s profile");
+    expect(paste).toContain("Zoë Ñandú");
+    expect(paste).not.toContain("Ada Example");
+    expect(linkedInPeopleSearch("A&B Co")).toBe(
+      "https://www.linkedin.com/search/results/people/?network=%5B%22F%22%5D&keywords=A%26B%20Co",
+    );
   });
 });

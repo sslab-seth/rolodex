@@ -27,6 +27,7 @@ import {
   existsNotice,
   type FillActions,
   fileSlug,
+  fillCompanyView,
   fillView,
   followUpText,
   hashFor,
@@ -263,6 +264,15 @@ async function pageView(source: Source, page: Page): Promise<HTMLElement> {
         (link) => undeleteLink(source, link),
       );
     }
+    case "fillCompany": {
+      const { company, candidates } = await client.request("companyCandidates", source, {
+        company: page.company,
+      });
+      return fillCompanyView(source, company, candidates, {
+        findNames: (text) => findNames(source, text),
+        save: (ids) => saveCompanyFor(source, company, ids),
+      });
+    }
     case "fill":
       return fillPage(source, await client.request("fillInList", source, { limit: FILL_BATCH }));
     case "home": {
@@ -285,7 +295,7 @@ async function pageView(source: Source, page: Page): Promise<HTMLElement> {
           stats,
           where,
           lostTouch,
-          targets: targetsSection(source, targets, targetActions(source, page, thin), thin),
+          targets: targetsSection(source, targets, targetActions(source, page, thin)),
           fill,
           duplicates: duplicatesSection(source, suggestions, (s) => void reviewMerge(source, s)),
           followUps: outreach.due,
@@ -582,6 +592,38 @@ function fillPage(source: Source, first: FillInList): HTMLElement {
   return draw();
 }
 
+/** Names in pasted text. The text goes to the Worker only, and is never shown or kept. */
+async function findNames(source: Source, text: string): Promise<Api["findNames"]["data"] | null> {
+  try {
+    await ensureSameData(source);
+    return await client.request("findNames", source, { text });
+  } catch (e) {
+    fail(e);
+    return null;
+  }
+}
+
+/**
+ * Save one company for the people ticked, then open the company. `goAndSay` changes the
+ * address, whose hashchange runs after the form has seen the save succeed, so leaving
+ * doesn't ask.
+ */
+async function saveCompanyFor(source: Source, company: string, ids: number[]): Promise<boolean> {
+  try {
+    await ensureSameData(source);
+    const result = await client.request("setCompanyFor", source, { company, contactIds: ids });
+    goAndSay(source, { name: "company", company: result.company }, [
+      result.saved === 0
+        ? `Nothing to change: everyone ticked was already at ${result.company}.`
+        : `Saved ${result.company} for ${result.saved === 1 ? "1 person" : `${result.saved.toLocaleString("en-US")} people`}.`,
+    ]);
+    return true;
+  } catch (e) {
+    fail(e);
+    return false;
+  }
+}
+
 /**
  * Change the target list or a role, then redraw only its part of the page and put the focus
  * back on the field used (`focusId`). Resolves to what `run` gave, or undefined if it failed.
@@ -606,7 +648,7 @@ function targetActions(source: Source, page: Page, thin = false): TargetActions 
         ?.replaceWith(
           page.name === "targets"
             ? targetsView(source, targets, searchRole, actions, thin)
-            : targetsSection(source, targets, actions, thin),
+            : targetsSection(source, targets, actions),
         );
       notify([line]);
       document.getElementById(focusId)?.focus();

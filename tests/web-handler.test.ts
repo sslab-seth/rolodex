@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import sqlite3InitModule from "@sqlite.org/sqlite-wasm";
 import { type BrowserDb, openBrowserDb } from "../src/core/browser";
 import type {
+  CompanyCandidate,
   ContactDetail,
   DataSummary,
   Draft,
@@ -9,6 +10,7 @@ import type {
   ImportResult,
   LostTouchRow,
   MergeSuggestion,
+  NameMatches,
   OutreachList,
   RestoreResult,
   Stats,
@@ -17,7 +19,7 @@ import type {
   WhereResult,
   WhoAtRow,
 } from "../src/core/index";
-import { localDay, RolodexError } from "../src/core/index";
+import { localDay, MAX_PASTE_CHARS, RolodexError } from "../src/core/index";
 import { generateExport, toZip } from "../src/sample/generate";
 import { AppError, Client, type WorkerLike } from "../src/web/client";
 import { createHandler, type HandlerDeps } from "../src/web/handler";
@@ -824,6 +826,64 @@ describe("web handler", () => {
     expect(await code({ type: "undelete", profileUrl: "nope" }, "sample")).toBe(
       "NOT_A_PROFILE_LINK",
     );
+  });
+
+  test("companyCandidates, findNames and setCompanyFor round trip", async () => {
+    const { ok, importZip } = setup();
+    await ok({ type: "open" });
+    await ok(importZip(fixtureZip()));
+    const { company, candidates } = await ok<{ company: string; candidates: CompanyCandidate[] }>({
+      type: "companyCandidates",
+      company: " Initech ",
+    });
+    expect(company).toBe("Initech");
+    expect(candidates.length).toBe(8);
+    const found = await ok<NameMatches>({
+      type: "findNames",
+      text: "• 1st\nView Gail Mock’s profile\nMessage\nEve Demo (She/Her)\nnobody here",
+    });
+    expect(found.shared).toEqual([]);
+    const names = found.ids.map((id) => candidates.find((c) => c.id === id)?.name);
+    expect(names).toEqual(["Gail Mock", "Eve Demo"]);
+    expect(await ok({ type: "setCompanyFor", company: "Initech", contactIds: found.ids })).toEqual({
+      company: "Initech",
+      saved: 2,
+    });
+    const here = await ok<WhoAtRow[]>({ type: "whoAt", company: "Initech", exact: true });
+    expect(here.map((r) => r.name).sort()).toEqual(["Dan Placeholder", "Eve Demo", "Gail Mock"]);
+  });
+
+  test("sample allows companyCandidates, findNames and setCompanyFor, in memory", async () => {
+    const { ok } = setup();
+    const { candidates } = await ok<{ candidates: CompanyCandidate[] }>(
+      { type: "companyCandidates", company: "Acme" },
+      "sample",
+    );
+    const count = new Map<string, number>();
+    for (const c of candidates) count.set(c.name, (count.get(c.name) ?? 0) + 1);
+    const picked = candidates.filter((c) => count.get(c.name) === 1).slice(0, 3);
+    expect(picked).toHaveLength(3);
+    const found = await ok<NameMatches>(
+      { type: "findNames", text: picked.map((c) => `${c.name}\nMessage`).join("\n") },
+      "sample",
+    );
+    expect(found).toEqual({ ids: picked.map((c) => c.id), shared: [] });
+    const saved = await ok<{ saved: number }>(
+      { type: "setCompanyFor", company: "Acme", contactIds: found.ids },
+      "sample",
+    );
+    expect(saved.saved).toBe(3);
+    const here = await ok<WhoAtRow[]>({ type: "whoAt", company: "Acme", exact: true }, "sample");
+    expect(here.length).toBeGreaterThanOrEqual(saved.saved);
+  });
+
+  test("a too-long paste gives PASTE_TOO_LARGE", async () => {
+    const { ok, code } = setup();
+    await ok({ type: "open" });
+    expect(await code({ type: "findNames", text: "a ".repeat(MAX_PASTE_CHARS) })).toBe(
+      "PASTE_TOO_LARGE",
+    );
+    expect(await code({ type: "companyCandidates", company: "  " })).toBe("USAGE_ERROR");
   });
 });
 

@@ -1,5 +1,6 @@
 // Messages between the page (client.ts) and the Worker (worker.ts, handler.ts).
 import type {
+  CompanyCandidate,
   ContactDetail,
   ContactMatch,
   DataSummary,
@@ -8,6 +9,7 @@ import type {
   ImportResult,
   LostTouchRow,
   MergeSuggestion,
+  NameMatches,
   OutreachList,
   RestoreResult,
   Stats,
@@ -82,6 +84,18 @@ export interface Api {
   };
   /** Connections with no company, the ones worth filling in first at the top. */
   fillInList: { payload: { limit?: number }; data: FillInList };
+  /** Everyone who could work at a company, strongest first (F-207). */
+  companyCandidates: {
+    payload: { company: string };
+    data: { company: string; candidates: CompanyCandidate[] };
+  };
+  /** Names of people in rolodex found in pasted text. The text is never kept. */
+  findNames: { payload: { text: string }; data: NameMatches };
+  /** Set one company for many people at once; `saved` counts the changes. */
+  setCompanyFor: {
+    payload: { company: string; contactIds: number[] };
+    data: { company: string; saved: number };
+  };
   /** `today` is the user's own day (`localDay` on the page), for which follow-ups are due. */
   targets: { payload: { today: string }; data: TargetRow[] };
   findTarget: { payload: { company: string }; data: Target | null };

@@ -1,6 +1,9 @@
 // Routes, wording and page rendering. Export text is untrusted: every string
 // reaches the page as a text node or a checked attribute, never as HTML.
+
+import { MAX_PASTE_CHARS } from "../core/fillcompany";
 import type {
+  CompanyCandidate,
   ContactDetail,
   DataSummary,
   Draft,
@@ -8,6 +11,7 @@ import type {
   FillInRow,
   ImportResult,
   LostTouchRow,
+  NameMatches,
   OutreachList,
   OutreachRow,
   OutreachStage,
@@ -20,6 +24,7 @@ import type {
   WhereResult,
   WhoAtRow,
 } from "../core/index";
+import { nameKey } from "../core/normalize";
 import { MAX_NOTE_CHARS } from "../core/notes";
 import { MAX_PITCH_CHARS, OUTREACH_STAGES } from "../core/outreach";
 import { MAX_HOW_KNOWN_CHARS, MAX_NAME_CHARS, type MergeSuggestion } from "../core/people";
@@ -35,6 +40,7 @@ export type Page =
   | { name: "home" }
   | { name: "targets" }
   | { name: "fill" }
+  | { name: "fillCompany"; company: string }
   | { name: "outreach" }
   | { name: "data" }
   | { name: "company"; company: string }
@@ -48,7 +54,7 @@ export interface Route {
 }
 
 /**
- * `#/`, `#/targets`, `#/fill`, `#/outreach`, `#/data`, `#/company/<name>`, `#/contact/<id>`, `#/search/<text>`,
+ * `#/`, `#/targets`, `#/fill`, `#/fill/<company>`, `#/outreach`, `#/data`, `#/company/<name>`, `#/contact/<id>`, `#/search/<text>`,
  * `#/add` and `#/add/<name>` (the name prefilled), each also under `#/sample/`. The source
  * is in the address because contact ids differ between the two databases: Back and reload
  * must not open the wrong person.
@@ -72,6 +78,7 @@ export function parseRoute(hash: string): Route {
   if (name === "add") return { source, page: { name, text: value } };
   if (value === "") return home;
   if (name === "company") return { source, page: { name, company: value } };
+  if (name === "fill") return { source, page: { name: "fillCompany", company: value } };
   if (name === "search") return { source, page: { name, text: value } };
   if (name === "contact" && /^\d{1,15}$/.test(value)) {
     return { source, page: { name, contactId: Number(value) } };
@@ -88,6 +95,8 @@ export function hashFor(source: Source, page: Page): string {
       return `${base}targets`;
     case "fill":
       return `${base}fill`;
+    case "fillCompany":
+      return `${base}fill/${encodeURIComponent(page.company)}`;
     case "outreach":
       return `${base}outreach`;
     case "data":
@@ -142,6 +151,7 @@ const ERROR_TEXT: Record<string, string> = {
   BAD_DATE: "Use a date like 2026-12-28.",
   PITCH_TOO_LONG: `Your pitch can have up to ${MAX_PITCH_CHARS} characters. One or two sentences is plenty.`,
   NO_OUTREACH: "Choose a stage first, such as Contacted.",
+  PASTE_TOO_LARGE: "That's more text than one page of results. Paste one page at a time.",
 };
 
 /** Plain wording for an error, by code. Never the underlying message, which may be CLI phrasing. */
@@ -375,6 +385,14 @@ const fillLink = (source: Source, text: string, className?: string) =>
     "a",
     { href: hashFor(source, { name: "fill" }), ...(className ? { class: className } : {}) },
     text,
+  );
+
+/** To the page that fills in one company for many people at once (F-207). */
+export const fillCompanyLink = (source: Source, company: string) =>
+  el(
+    "a",
+    { href: hashFor(source, { name: "fillCompany", company }), class: "fill-company-link" },
+    "Fill in who works here",
   );
 
 const addLink = (source: Source, text: string, label: string) =>
@@ -638,18 +656,15 @@ const rankedForLine = (t: TargetRow): HTMLElement | null =>
     t.rankedFor.source === "search" ? " (your search)" : " (this company)",
   );
 
-/** With a thin export, an empty path is usually a missing company: say where to add it. */
-const noPathCell = (source: Source, thin: boolean): Child =>
-  thin
-    ? el("span", {}, "No one you know yet. ", fillLink(source, "Fill in companies"))
-    : "No one you know yet";
+/** An empty path is often a missing company: say where to add who works there. */
+const noPathCell = (source: Source, company: string): Child =>
+  el("span", {}, "No one you know yet. ", fillCompanyLink(source, company));
 
 /** The dashboard's target list: the best way into each company. */
 export function targetsSection(
   source: Source,
   targets: TargetRow[],
   on: TargetActions,
-  thin = false,
 ): HTMLElement {
   const node = section(
     "Your target companies",
@@ -663,7 +678,7 @@ export function targetsSection(
             const [best] = t.paths;
             return [
               t.name,
-              ...(best ? pathCells(source, best, t) : [noPathCell(source, thin), "", "", "", ""]),
+              ...(best ? pathCells(source, best, t) : [noPathCell(source, t.name), "", "", "", ""]),
               number.format(t.paths.length),
             ];
           }),
@@ -744,7 +759,7 @@ export function targetsView(
           t.role,
           (role) => on.setTargetRole(t, role),
         ),
-        el("div", { class: "actions" }, remove),
+        el("div", { class: "actions" }, fillCompanyLink(source, t.name), remove),
       );
     }),
   );
@@ -1175,6 +1190,7 @@ export function companyView(
     backLink(source),
     heading(company),
     target,
+    el("p", {}, fillCompanyLink(source, company)),
     section(
       "Work here now",
       current.length === 0
@@ -1557,6 +1573,7 @@ export function fillView(source: Source, list: FillInList, on: FillActions): HTM
               )
             : null,
           el("p", { class: "hint" }, FILL_HINT),
+          wholeCompanyHint(source),
         ]
       : [
           el("p", {}, "Everyone you know has a company on record."),
@@ -1568,6 +1585,16 @@ export function fillView(source: Source, list: FillInList, on: FillActions): HTM
         ]),
   );
 }
+
+/** Points from the one-at-a-time page to filling in a whole company. */
+const wholeCompanyHint = (source: Source) =>
+  el(
+    "p",
+    { class: "hint" },
+    "Or fill in a whole company at once: choose Fill in who works here on its page or on your ",
+    targetsLink(source, "target list"),
+    ".",
+  );
 
 function fillCard(source: Source, p: FillInRow, on: FillActions): HTMLElement {
   const input = (id: string, value: string) => {
@@ -2474,4 +2501,264 @@ export function outreachSection(
   );
   node.classList.add("outreach-section");
   return node;
+}
+
+// --- Fill in a company (F-207) ---
+
+export interface FillCompanyActions {
+  /** Names of people in rolodex found in the text, or null if asking failed (already said). */
+  findNames(text: string): Promise<NameMatches | null>;
+  /** Resolves to true once saved; main.ts then opens the company. */
+  save(ids: number[]): Promise<boolean>;
+}
+
+/** The most unticked people listed at once; the filter finds the rest. */
+export const MAX_FILL_ROWS = 100;
+
+/** A LinkedIn search for the user's own connections at a company. */
+export const linkedInPeopleSearch = (company: string) =>
+  `https://www.linkedin.com/search/results/people/?network=%5B%22F%22%5D&keywords=${encodeURIComponent(company)}`;
+
+/** What rolodex knows of where a candidate works, for their row in the checklist. */
+export function candidateNote(c: CompanyCandidate): string {
+  if (c.here) return "already here";
+  const company = c.current?.company;
+  if (!company) return "no company yet";
+  return c.current?.byYou ? `you entered ${company}` : `${company} (from your exports)`;
+}
+
+/** A paste is ticked unless the user entered a different company for them. */
+export const autoTick = (c: CompanyCandidate) => !(c.current?.byYou && !c.here);
+
+/**
+ * Text like a LinkedIn results page, made from the first 8 candidates whose name is theirs
+ * alone, for "Try a sample paste". Sample people are made up.
+ */
+export function samplePaste(candidates: CompanyCandidate[]): string {
+  const count = new Map<string, number>();
+  for (const c of candidates) count.set(c.name, (count.get(c.name) ?? 0) + 1);
+  const picked = candidates.filter((c) => count.get(c.name) === 1).slice(0, 8);
+  const lines = ["About 8 results", ""];
+  picked.forEach((c, i) => {
+    lines.push(
+      `View ${c.name}’s profile`,
+      i % 3 === 0 ? `${c.name} (They/Them)` : c.name,
+      "• 1st",
+      c.current?.title ?? "Open to work",
+      "Message",
+      "",
+    );
+  });
+  lines.push("Page 1 of 1", "Next");
+  return lines.join("\n");
+}
+
+/** What a paste found, in words. Never quotes the pasted text. */
+export function foundText(found: NameMatches, untickedIds: number): string[] {
+  if (found.ids.length === 0 && found.shared.length === 0) {
+    return ["No names from your rolodex found. Tick people below instead."];
+  }
+  const lines: string[] = [];
+  if (found.ids.length > 0) lines.push(`Found ${plural(found.ids.length, "person", "people")}.`);
+  if (untickedIds > 0) {
+    lines.push(
+      `${plural(untickedIds, "of them has", "of them have")} a different company you entered, so ${untickedIds === 1 ? "isn't" : "aren't"} ticked. Tick them if they moved.`,
+    );
+  }
+  if (found.shared.length > 0) {
+    lines.push(
+      `${plural(found.shared.length, "name belongs", "names belong")} to more than one person: pick the right one.`,
+    );
+  }
+  return lines;
+}
+
+const filterKey = (s: string) => nameKey(s, null);
+
+/**
+ * Fill in one company for many people: paste text that lists people, or tick them.
+ * The pasted text stays on this page: it goes to the Worker to find names and is never kept.
+ */
+export function fillCompanyView(
+  source: Source,
+  company: string,
+  candidates: CompanyCandidate[],
+  on: FillCompanyActions,
+): HTMLElement {
+  const byId = new Map(candidates.map((c) => [c.id, c]));
+  const ticked = new Set<number>();
+  /** Found by a paste but not ticked: shared names, or another company the user entered. */
+  const found = new Set<number>();
+
+  // Paste
+  const paste = el("textarea", {
+    id: "paste-text",
+    rows: "6",
+    maxlength: String(MAX_PASTE_CHARS),
+    "aria-describedby": "paste-hint",
+  });
+  const foundStatus = el("div", { class: "fill-found", role: "status" });
+  const findButton = button("Find names", () => void find());
+  const pasteActions = el(
+    "div",
+    { class: "actions" },
+    findButton,
+    source === "sample"
+      ? button(
+          "Try a sample paste",
+          () => {
+            paste.value = samplePaste(candidates);
+            paste.focus();
+          },
+          "button secondary",
+        )
+      : null,
+  );
+
+  // Checklist
+  const filter = el("input", { type: "search", id: "fill-filter", autocomplete: "off" });
+  const rows = el("div", { class: "fill-rows" });
+  const more = el("p", { class: "hint fill-more" });
+  const submit = el("button", { type: "submit", class: "button" }, "");
+  const form = el(
+    "form",
+    { class: "fill-company-form" },
+    el(
+      "fieldset",
+      {},
+      el("legend", { class: "visually-hidden" }, `People who work at ${company}`),
+      rows,
+    ),
+    more,
+    el(
+      "p",
+      { class: "hint" },
+      "Saving sets their company only. Titles you entered are kept.",
+      source === "sample" ? ` ${sampleHint}` : "",
+    ),
+    submit,
+  );
+
+  const updateCount = () => {
+    submit.textContent = `Save ${company} for ${plural(ticked.size, "person", "people")}`;
+    if (ticked.size === 0) submit.setAttribute("aria-disabled", "true");
+    else submit.removeAttribute("aria-disabled");
+  };
+
+  const row = (c: CompanyCandidate) => {
+    const box = el("input", { type: "checkbox", id: `fill-${c.id}`, value: String(c.id) });
+    box.checked = ticked.has(c.id);
+    box.addEventListener("change", () => {
+      if (box.checked) ticked.add(c.id);
+      else ticked.delete(c.id);
+      updateCount();
+    });
+    return el(
+      "div",
+      { class: "fill-row" },
+      box,
+      el(
+        "label",
+        { for: `fill-${c.id}` },
+        el("span", { class: "fill-name" }, c.name),
+        el("span", { class: "sub" }, candidateNote(c)),
+      ),
+    );
+  };
+
+  /** Ticked first, then the ones a paste found but didn't tick, then the rest, ranked. */
+  const draw = () => {
+    const q = filterKey(filter.value);
+    const shown = q === "" ? candidates : candidates.filter((c) => filterKey(c.name).includes(q));
+    const first = shown.filter((c) => ticked.has(c.id));
+    const next = shown.filter((c) => !ticked.has(c.id) && found.has(c.id));
+    const rest = shown.filter((c) => !ticked.has(c.id) && !found.has(c.id));
+    const unticked = [...next, ...rest];
+    rows.replaceChildren(
+      ...[...first, ...unticked.slice(0, MAX_FILL_ROWS)].map(row),
+      ...(shown.length === 0 ? [el("p", {}, "No one by that name.")] : []),
+    );
+    more.textContent =
+      unticked.length > MAX_FILL_ROWS
+        ? `Showing ${number.format(MAX_FILL_ROWS)} of ${number.format(unticked.length)}. Filter by name to find others.`
+        : "";
+    updateCount();
+  };
+
+  async function find(): Promise<void> {
+    if (findButton.getAttribute("aria-disabled") === "true") return;
+    if (paste.value.trim() === "") {
+      foundStatus.replaceChildren(el("p", {}, "Paste some text first."));
+      paste.focus();
+      return;
+    }
+    findButton.setAttribute("aria-disabled", "true");
+    try {
+      const result = await on.findNames(paste.value);
+      if (!result) return;
+      found.clear();
+      let elsewhere = 0;
+      for (const id of result.ids) {
+        const c = byId.get(id);
+        if (!c) continue;
+        if (autoTick(c)) ticked.add(id);
+        else if (!ticked.has(id)) {
+          found.add(id);
+          elsewhere++;
+        }
+      }
+      for (const id of result.shared.flat()) if (!ticked.has(id)) found.add(id);
+      filter.value = "";
+      draw();
+      // Ticks changed without an input event: let the form see it is unsaved.
+      form.dispatchEvent(new Event("input", { bubbles: true }));
+      foundStatus.replaceChildren(...foundText(result, elsewhere).map((l) => el("p", {}, l)));
+    } finally {
+      findButton.removeAttribute("aria-disabled");
+    }
+  }
+
+  filter.addEventListener("input", draw);
+  trackForm(
+    form,
+    submit,
+    () => ({ ids: [...ticked].sort((a, b) => a - b) }),
+    async (v) => (v.ids.length > 0 && (await on.save(v.ids)) ? v : null),
+  );
+  draw();
+
+  return el(
+    "div",
+    { class: "fill-company" },
+    backLink(source),
+    heading(`Who works at ${company}?`),
+    section(
+      "Paste from LinkedIn",
+      el(
+        "p",
+        { id: "paste-hint" },
+        `Search LinkedIn for your connections at ${company}, select the results, copy them and paste here. Rolodex looks only for the names of people already in your rolodex. What you paste isn't kept.`,
+      ),
+      // A new tab, so the user keeps their place here.
+      el(
+        "p",
+        {},
+        el(
+          "a",
+          { href: linkedInPeopleSearch(company), rel: "noreferrer", target: "_blank" },
+          "Search LinkedIn",
+        ),
+      ),
+      el("label", { for: "paste-text" }, "Pasted text"),
+      paste,
+      pasteActions,
+      foundStatus,
+    ),
+    section(
+      "Who works here",
+      el("label", { for: "fill-filter" }, "Filter by name"),
+      filter,
+      candidates.length === 0 ? el("p", {}, "There's no one in your rolodex yet.") : form,
+    ),
+  );
 }

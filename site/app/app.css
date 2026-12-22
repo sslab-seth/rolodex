@@ -470,6 +470,7 @@ select {
 }
 
 .pitch-form textarea,
+#paste-text,
 #draft {
   display: block;
   width: 100%;
@@ -519,4 +520,65 @@ select {
 
 .your-data .totals + p {
   margin-top: 1rem;
+}
+
+/* Fill in a company (F-207) */
+
+.fill-company #fill-filter {
+  display: block;
+  width: 100%;
+  max-width: 28rem;
+  box-sizing: border-box;
+  margin-bottom: 1rem;
+}
+
+.fill-company fieldset {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+
+.fill-company .actions,
+.fill-found {
+  margin-top: 0.75rem;
+}
+
+.fill-company .fill-found p {
+  margin: 0.25rem 0;
+}
+
+.fill-rows {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.fill-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.75rem;
+}
+
+.fill-company .fill-row input {
+  margin-top: 0.3rem;
+  flex: none;
+}
+
+.fill-row label {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.fill-row .sub {
+  display: block;
+  margin: 0;
+  font-size: 0.9375rem;
+}
+
+/* Saving stays in reach while the list scrolls. */
+.fill-company-form .button {
+  position: sticky;
+  bottom: 1rem;
+  margin-top: 0.5rem;
+  box-shadow: 0 0 0 0.25rem var(--paper);
 }

@@ -35,6 +35,14 @@ export {
   RolodexError,
   UsageError,
 } from "./errors";
+export {
+  type CompanyCandidate,
+  companyCandidates,
+  findNamesInText,
+  MAX_PASTE_CHARS,
+  type NameMatches,
+  setCompanyFor,
+} from "./fillcompany";
 export { type ImportCounts, type ImportResult, importExport } from "./import";
 export {
   type ContactNote,
@@ -124,6 +132,8 @@ export {
   getRole,
   MAX_FILL_IN,
   MAX_ROLE_CHARS,
+  type RankedRow,
+  rankRows,
   setRole,
 } from "./roles";
 export { migrate, SCHEMA_VERSION } from "./schema";
