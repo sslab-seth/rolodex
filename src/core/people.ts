@@ -171,8 +171,9 @@ export function addPerson(db: SqlDatabase, input: NewPerson, now: Date = new Dat
 }
 
 /**
- * Change a person's name (anyone; no later import changes it), or a hand-added person's
- * link and how the user knows them. A field left out keeps its value.
+ * Change a person's name (anyone; no later import changes it), a hand-added person's link, or
+ * how the user knows them (anyone who has it: a merge can move it onto an export contact).
+ * A field left out keeps its value.
  */
 export function editPerson(
   db: SqlDatabase,
@@ -189,7 +190,9 @@ export function editPerson(
   const url = change.profileUrl === undefined ? undefined : cleanLink(change.profileUrl);
   db.transaction(() => {
     const row = personRow(db, id);
-    if ((url !== undefined || howKnown !== undefined) && row.added_at === null) {
+    // A merge can leave how-you-know on an export contact; it stays editable there.
+    const howAllowed = row.added_at !== null || row.how_known !== null;
+    if ((url !== undefined && row.added_at === null) || (howKnown !== undefined && !howAllowed)) {
       throw new UsageError("only people you added can have that changed");
     }
     const sets: string[] = [];
@@ -246,6 +249,15 @@ export function deletionHashes(profileKey: string, profileUrl: string | null): s
   if (!profileKey.startsWith(PERSON_KEY_PREFIX)) out.add(sha256Hex(profileKey));
   if (profileUrl) out.add(sha256Hex(profileUrl));
   return [...out];
+}
+
+/** True if the user deleted the person with this profile link (imports skip that link). */
+export function isDeletedLink(db: SqlDatabase, profileUrl: string): boolean {
+  const url = normalizeProfileUrl(profileUrl);
+  return (
+    url !== null &&
+    db.get("SELECT 1 FROM deleted_people WHERE key_hash = $h", { h: sha256Hex(url) }) !== null
+  );
 }
 
 /** Remove every contact whose key or link hash is in `hashes` (a restored deletion list). */

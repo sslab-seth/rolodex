@@ -64,6 +64,7 @@ rolodex note "Ada Example" --text "Met at a meetup"
 rolodex fill                         # who to fill in first: connections with no company
 rolodex role "Ada Example" --company Acme --title "Staff Engineer"
 rolodex add Jo Recruiter --company Hooli --how "Met at a meetup"   # someone who isn't a connection
+rolodex add --first "Mary Ann" --last "van Dijk"   # when the last word isn't the last name
 rolodex edit "Ada Example" --first Adelaide   # a name you fix stays fixed
 rolodex merge                        # people who may be the same; merges only with --yes
 rolodex delete "Ben Sample" --yes    # gone, and later imports skip them

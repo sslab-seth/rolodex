@@ -11,6 +11,7 @@ import {
   fillInList,
   findTarget,
   getNote,
+  isDeletedLink,
   isThin,
   listTargets,
   lostTouch,
@@ -468,7 +469,18 @@ export function createServer(ctx: ServerContext): McpServer {
           company: a.company,
           title: a.title,
         });
-        return { added: true, id, name: contactById(db, id).name };
+        const linkDeleted = a.profile_url !== undefined && isDeletedLink(db, a.profile_url);
+        return {
+          added: true,
+          id,
+          name: contactById(db, id).name,
+          ...(linkDeleted && {
+            problems: [
+              "The user deleted this person earlier, so imports still skip their LinkedIn record. " +
+                "To let it back in, the user runs: rolodex undelete <profile link>",
+            ],
+          }),
+        };
       } catch (e) {
         if (!(e instanceof PersonExistsError)) throw e;
         const { name } = contactById(db, e.contactId);

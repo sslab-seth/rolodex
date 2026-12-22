@@ -46,6 +46,7 @@ export {
   editPerson,
   isAddedByYou,
   isDeletedKey,
+  isDeletedLink,
   MAX_HOW_KNOWN_CHARS,
   MAX_NAME_CHARS,
   type MergePreview,

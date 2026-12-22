@@ -1,0 +1,18 @@
+# Rolodex: notes for working in this repo
+
+Start with `README.md` and `docs/ARCHITECTURE.md`. Run `bun run check` before committing: it covers typecheck, lint, tests, WASM tests, and the site and extension checks.
+
+## Core conventions
+
+- `src/core/index.ts` is the portable API. It runs on Bun, Node and in browsers and must not import `node:*` or `bun:*` (`tests/portable.test.ts` checks).
+- `SqlDatabase.transaction` is not re-entrant. Inside a transaction, write with the `put*` functions (`putNote`, `putRole`), never the `set*` ones (`setNote`, `setRole`): those open their own transaction.
+- Error messages never include names, profile links, notes or any other cell value. They reach logs and AI assistants. Carry an id on the error instead (for example `PersonExistsError.contactId`), and let the interface look up what to show.
+- Every table with a `contact_id` is listed in `CONTACT_TABLES` (`src/core/people.ts`). Delete and merge go through that list, so a new table must be added there.
+- MCP answers are built field by field (`src/mcp/server.ts`). A field added to the core never reaches the assistant on its own, and email addresses are never sent.
+
+## Tests
+
+- `freshDb()` (`tests/helpers.ts`) gives bun:sqlite, or SQLite WASM under `ROLODEX_TEST_ADAPTER=wasm`. A core test file that uses it belongs in the `test:wasm` script in `package.json`.
+- Imports skip an export whose content hash they have seen. To import "again" in a core test, pass `{ ...src, sha256: "something-new" }` to `importExport`. In a CLI test, change a fixture row with `withEdit` and `writeFolder`.
+- A new column on `contacts` breaks the "upgrades a version N file" tests in `tests/db.test.ts`, which compare `SELECT *`. Extend `withV5Columns` there.
+- Tests use synthetic data only.

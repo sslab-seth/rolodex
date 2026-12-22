@@ -15,6 +15,7 @@ import {
   getRole,
   importExport,
   isAddedByYou,
+  isDeletedLink,
   listTargets,
   mergePeople,
   mergeSuggestions,
@@ -226,11 +227,17 @@ describe("delete and undelete", () => {
 
   test("undelete by link lets the next import bring them back", async () => {
     deletePerson(db, idOf("Ben Sample"));
+    expect(isDeletedLink(db, "https://www.linkedin.com/in/test-ben")).toBe(true);
+    expect(isDeletedLink(db, "linkedin.com/in/test-ada")).toBe(false);
+    expect(isDeletedLink(db, "not a link")).toBe(false);
+    // Adding them back by hand is allowed; the deletion stays until undelete.
+    addPerson(db, { first: "Ben", last: "Again", profileUrl: "linkedin.com/in/test-ben" });
+    expect(isDeletedLink(db, "linkedin.com/in/test-ben")).toBe(true);
     expect(() => undeletePerson(db, "not a link")).toThrow(UsageError);
     expect(undeletePerson(db, "linkedin.com/in/someone-else")).toBe(false);
     expect(undeletePerson(db, "https://www.linkedin.com/in/test-ben/")).toBe(true);
     await importFixture(db, T3);
-    expect((show(db, "Ben") as ContactDetail).name).toBe("Ben Sample");
+    expect((show(db, "Ben Sample") as ContactDetail).name).toBe("Ben Sample");
   });
 
   test("a deleted participant in a group message: the others' interactions are kept", async () => {
@@ -349,6 +356,24 @@ describe("merge", () => {
     db.run("UPDATE interactions SET contact_id = $y WHERE contact_id = $dan", { y, dan });
     mergePeople(db, y, x, T3);
     expect(detail(x)).toMatchObject({ howKnown: "work; school", interactions: { total: 2 } });
+  });
+
+  test("how-you-know moved onto an export contact by a merge can still be edited and cleared", () => {
+    const ada = idOf("Ada Example");
+    const hand = addPerson(db, { first: "Ada", last: "Example", howKnown: "meetup" });
+    mergePeople(db, hand, ada, T2);
+    expect(detail(ada).howKnown).toBe("meetup");
+    editPerson(db, ada, { howKnown: "conference" });
+    expect(detail(ada).howKnown).toBe("conference");
+    editPerson(db, ada, { howKnown: null });
+    expect(detail(ada).howKnown).toBeNull();
+    // Cleared, it is an ordinary export contact again: the link never was editable.
+    expect(thrown(() => editPerson(db, ada, { howKnown: "x" })).message).toBe(
+      "only people you added can have that changed",
+    );
+    expect(thrown(() => editPerson(db, ada, { profileUrl: null })).message).toBe(
+      "only people you added can have that changed",
+    );
   });
 
   test("merge refuses a combined note over 5000 characters and changes nothing", () => {

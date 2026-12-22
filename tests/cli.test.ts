@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -253,6 +254,16 @@ describe("cli", () => {
     expect(again.err).toContain(`#${await idOf(mine, "Ada")}`);
     expect((await mine("add", "X", "--url", "example.com")).code).toBe(2);
     expect((await mine("add")).code).toBe(2);
+    const split = JSON.parse(
+      (await mine("add", "--first", "Mary Ann", "--last", "van Dijk", "--json")).out,
+    );
+    expect(split.name).toBe("Mary Ann van Dijk");
+    const raw = new Database(t.dbPath, { readonly: true });
+    expect(
+      raw.query("SELECT first_name AS f, last_name AS l FROM contacts WHERE id = ?").get(split.id),
+    ).toEqual({ f: "Mary Ann", l: "van Dijk" });
+    raw.close();
+    expect((await mine("add", "Zoë", "--last", "x")).code).toBe(2); // words and flags, not both
     expect(JSON.parse((await mine("add", "Solo", "--json")).out)).toMatchObject({
       added: true,
       name: "Solo",
@@ -282,11 +293,20 @@ describe("cli", () => {
     const reimport = await mine("import", later);
     expect(reimport.out).toContain("about people you deleted");
     expect((await mine("show", "Ben")).out).toBe("No match.\n");
+    // Adding them back by hand says the deletion still applies to their LinkedIn record.
+    const back = await mine("add", "Ben", "Again", "--url", "linkedin.com/in/test-ben");
+    expect(back.out).toContain("imports still skip their LinkedIn record");
+    expect(back.out).toContain("rolodex undelete linkedin.com/in/test-ben");
+    expect(
+      JSON.parse(
+        (await mine("add", "Ben", "Third", "--url", "linkedin.com/in/test-ben2", "--json")).out,
+      ),
+    ).not.toHaveProperty("linkDeleted");
     expect((await mine("undelete", "https://www.linkedin.com/in/test-ben")).out).toContain("Done.");
     expect((await mine("undelete", "https://www.linkedin.com/in/test-ben")).out).toContain(
       "Nothing was changed",
     );
-    expect((await mine("stats")).out).toContain("added by you:         2");
+    expect((await mine("stats")).out).toContain("added by you:         5");
   });
 
   test("delete without --yes changes nothing", async () => {

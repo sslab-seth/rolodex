@@ -4,6 +4,7 @@ import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { openExport } from "../src/core/bun";
 import {
   addTarget,
+  deletePerson,
   fillInList,
   getNote,
   getRole,
@@ -540,6 +541,20 @@ describe("people", () => {
     for (const args of [{}, { first: "  " }, { first: "x".repeat(101) }]) {
       expect((await call(client, "add_person", args)).error, JSON.stringify(args)).toBe(true);
     }
+  });
+
+  test("add_person says when the link was deleted earlier", async () => {
+    const db = await fixtureDb();
+    deletePerson(db, onlyId(db, "Ben"));
+    const client = await connect({ db, allowChanges: true });
+    const res = await ask(client, "add_person", {
+      first: "Ben",
+      profile_url: "https://www.linkedin.com/in/test-ben",
+    });
+    expect(res).toMatchObject({ added: true, name: "Ben" });
+    expect(res.problems.join(" ")).toContain("imports still skip their LinkedIn record");
+    const plain = await ask(client, "add_person", { first: "New", last: "Person" });
+    expect(plain.problems).toBeUndefined();
   });
 
   test("merge and delete are not tools", async () => {

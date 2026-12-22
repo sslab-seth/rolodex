@@ -13,6 +13,7 @@ import {
   fillInList,
   findTarget,
   importExport,
+  isDeletedLink,
   isThin,
   listTargets,
   lostTouch,
@@ -61,7 +62,7 @@ Usage:
   rolodex lost-touch [--days N] [--limit N]
   rolodex where [--limit N]
   rolodex show <name|profile-url>
-  rolodex add <first> <last> [--company "..."] [--title "..."] [--url <profile-url>] [--how "..."]
+  rolodex add <first> <last> | --first "..." --last "..." [--company "..."] [--title "..."] [--url <profile-url>] [--how "..."]
   rolodex edit <who> [--first "..."] [--last "..."] [--url <profile-url>] [--how "..."]
   rolodex delete <who> [--yes]
   rolodex undelete <profile-url>
@@ -146,7 +147,7 @@ const COMMAND_FLAGS: Record<string, string[]> = {
   backup: [],
   restore: [],
   mcp: ["allow-changes"],
-  add: ["company", "title", "url", "how"],
+  add: ["first", "last", "company", "title", "url", "how"],
   edit: ["first", "last", "url", "how"],
   delete: ["yes"],
   undelete: [],
@@ -592,14 +593,20 @@ export async function main(argv: string[], io: Io = defaultIo): Promise<number> 
         return 0;
       }
       case "add": {
-        if (args.length === 0) {
+        const named = values.first !== undefined || values.last !== undefined;
+        if (args.length > 0 === named) {
           throw new UsageError(
-            'usage: rolodex add <first> <last> [--company "..."] [--title "..."] [--url <profile-url>] [--how "..."]',
+            'usage: rolodex add <first> <last> | --first "..." --last "..." [--company "..."] [--title "..."] [--url <profile-url>] [--how "..."]',
           );
         }
-        // The last word is the last name; a one-word name is a first name.
-        const first = args.length === 1 ? (args[0] as string) : args.slice(0, -1).join(" ");
-        const last = args.length === 1 ? "" : (args.at(-1) as string);
+        // The last word is the last name and a one-word name is a first name, unless
+        // --first and --last say otherwise ("Zoë" "van Ñandú").
+        const first = named
+          ? (values.first ?? "")
+          : args.length === 1
+            ? (args[0] as string)
+            : args.slice(0, -1).join(" ");
+        const last = named ? (values.last ?? "") : args.length === 1 ? "" : (args.at(-1) as string);
         db = openDb(dbPath);
         let id: number;
         try {
@@ -615,7 +622,14 @@ export async function main(argv: string[], io: Io = defaultIo): Promise<number> 
           throw alreadyThere(db, e);
         }
         const who = showById(db, id) as ContactDetail;
-        out({ added: true, id, name: who.name }, () => `Added ${who.name} (#${id}).\n`);
+        const linkDeleted = values.url !== undefined && isDeletedLink(db, values.url);
+        out({ added: true, id, name: who.name, ...(linkDeleted && { linkDeleted }) }, () =>
+          linkDeleted
+            ? `Added ${who.name} (#${id}).\n` +
+              "You deleted this person earlier, so imports still skip their LinkedIn record.\n" +
+              `To let it back in: rolodex undelete ${who.profileUrl}\n`
+            : `Added ${who.name} (#${id}).\n`,
+        );
         return 0;
       }
       case "edit": {
