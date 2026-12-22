@@ -116,6 +116,20 @@ describe("web handler", () => {
     expect((await ok<Stats>({ type: "stats" })).imports).toHaveLength(1);
   });
 
+  test("LinkedIn's first installment returns FIRST_INSTALLMENT and changes nothing", async () => {
+    const { ok, code, importZip } = setup();
+    await ok({ type: "open" });
+    const first = toZip(
+      new Map([
+        ["Profile.csv", "x"],
+        ["Positions.csv", "x"],
+      ]),
+    );
+    const file = new File([new Uint8Array(first)], "Basic_LinkedInDataExport_12-22-2026.zip");
+    expect(await code(importZip(file))).toBe("FIRST_INSTALLMENT");
+    expect((await ok<Stats>({ type: "stats" })).contacts).toBe(0);
+  });
+
   test("not a zip and truncated zip return ARCHIVE_ERROR", async () => {
     const { ok, code, importZip } = setup();
     await ok({ type: "open" });

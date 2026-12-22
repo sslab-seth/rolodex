@@ -86,6 +86,8 @@ export function hashFor(source: Source, page: Page): string {
 const ERROR_TEXT: Record<string, string> = {
   ARCHIVE_ERROR:
     "That doesn't look like a complete LinkedIn export. Choose the zip LinkedIn sent you, or the unpacked folder with Connections.csv in it.",
+  FIRST_INSTALLMENT:
+    "This is the first part of your LinkedIn export, and it doesn't include your connections. LinkedIn emails a second, larger export, usually within a day. Add that one when it arrives.",
   CSV_ERROR: "A file in this export is damaged. Try downloading the export again.",
   IMPORT_ERROR:
     "A file in this export doesn't have the columns rolodex expects. LinkedIn may have changed its format.",

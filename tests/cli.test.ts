@@ -295,6 +295,23 @@ describe("cli", () => {
     expect(t.err()).not.toContain("SECRET");
   });
 
+  test("import of LinkedIn's first installment explains what to do", async () => {
+    const t = makeIo();
+    const path = join(tmpDir(), "Basic_LinkedInDataExport_12-22-2026.zip");
+    writeFileSync(
+      path,
+      toZip(
+        new Map([
+          ["Profile.csv", "x"],
+          ["Positions.csv", "x"],
+        ]),
+      ),
+    );
+    expect(await main(["import", path], t.io)).toBe(1);
+    expect(t.err()).toContain("first part of your LinkedIn export");
+    expect(t.err()).toContain("Nothing was changed");
+  });
+
   test("import twice says already imported", async () => {
     const t = makeIo();
     expect(await main(IMPORT, t.io)).toBe(0);

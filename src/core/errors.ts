@@ -27,8 +27,8 @@ export class CsvError extends RolodexError {
 
 /** Unreadable, oversized or incomplete export archive. */
 export class ArchiveError extends RolodexError {
-  constructor(message: string) {
-    super(message, "ARCHIVE_ERROR");
+  constructor(message: string, code = "ARCHIVE_ERROR") {
+    super(message, code);
     this.name = "ArchiveError";
   }
 }

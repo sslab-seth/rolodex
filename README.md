@@ -45,7 +45,7 @@ bun link         # puts `rolodex` on your PATH (or run `bun src/cli/main.ts`)
 
 ### Get your LinkedIn export
 
-On LinkedIn, open **Settings & Privacy > Data Privacy > Download your data** ([direct link](https://www.linkedin.com/mypreferences/d/download-my-data)) and request the larger archive. LinkedIn emails a zip named like `Complete_LinkedInDataExport_12-15-2026.zip`, usually within a day. Rolodex reads only connections, message metadata (who and when, never the text), invitations and endorsements. It never opens `Profile.csv` or any other file in the archive.
+On LinkedIn, open **Settings & Privacy > Data Privacy > Download your data** ([direct link](https://www.linkedin.com/mypreferences/d/download-my-data)) and request the larger archive. LinkedIn emails a zip named like `Complete_LinkedInDataExport_12-15-2026.zip`, usually within a day. It may send a smaller first part sooner: that one doesn't include your connections, so wait for the second email. Rolodex reads only connections, message metadata (who and when, never the text), invitations and endorsements. It never opens `Profile.csv` or any other file in the archive.
 
 ### Use it
 

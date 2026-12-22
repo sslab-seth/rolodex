@@ -15,6 +15,19 @@ export const ALLOWED_FILES: readonly string[] = [
   "Endorsement_Given_Info.csv",
 ];
 
+/**
+ * Files in the first installment LinkedIn sends for the larger archive, which has no
+ * Connections.csv. Rolodex only compares names with these; it never opens them.
+ */
+const FIRST_INSTALLMENT_FILES = new Set(
+  ["Profile.csv", "Positions.csv", "Registration.csv", "Education.csv", "Skills.csv"].map((f) =>
+    f.toLowerCase(),
+  ),
+);
+
+export const FIRST_INSTALLMENT_MESSAGE =
+  "this is the first part of your LinkedIn export, which doesn't include your connections. LinkedIn emails a second, complete export, usually within a day: import that one. Nothing was changed";
+
 export const MAX_ENTRY_BYTES = 50 * 1024 * 1024;
 export const MAX_TOTAL_BYTES = 200 * 1024 * 1024;
 
@@ -87,13 +100,25 @@ export function resolveExportDate(sourceName: string, opts: { exportDate?: strin
   return d;
 }
 
-/** Finish an export from its allowlisted files: requires Connections.csv, adds kind and hash. */
+/**
+ * Finish an export from its allowlisted files: requires Connections.csv, adds kind and hash.
+ * `entryNames` are the paths of every file in the export, used only to recognise LinkedIn's
+ * first installment when Connections.csv is missing.
+ */
 export function buildSource(
   files: Map<string, Uint8Array>,
   sourceName: string,
   exportDate: string,
+  entryNames: Iterable<string> = [],
 ): ExportSource {
-  if (!files.has("Connections.csv")) throw new ArchiveError("export has no Connections.csv");
+  if (!files.has("Connections.csv")) {
+    for (const name of entryNames) {
+      if (FIRST_INSTALLMENT_FILES.has(baseName(name).toLowerCase())) {
+        throw new ArchiveError(FIRST_INSTALLMENT_MESSAGE, "FIRST_INSTALLMENT");
+      }
+    }
+    throw new ArchiveError("export has no Connections.csv");
+  }
   return {
     files,
     exportDate,
@@ -103,8 +128,11 @@ export function buildSource(
   };
 }
 
-/** Decompress only the allowlisted entries of a zip, within the size caps. */
-export function readZip(bytes: Uint8Array): Map<string, Uint8Array> {
+/**
+ * Decompress only the allowlisted entries of a zip, within the size caps. `names` lists
+ * every entry's path, read from the zip's directory without decompressing anything else.
+ */
+export function readZip(bytes: Uint8Array): { files: Map<string, Uint8Array>; names: string[] } {
   if (
     bytes.length < 4 ||
     bytes[0] !== 0x50 ||
@@ -116,10 +144,12 @@ export function readZip(bytes: Uint8Array): Map<string, Uint8Array> {
   }
   let total = 0;
   const seen = new Set<string>();
+  const names: string[] = [];
   let raw: Record<string, Uint8Array>;
   try {
     raw = unzipSync(bytes, {
       filter: (f) => {
+        names.push(f.name);
         const canon = allowedName(f.name);
         if (!canon || seen.has(canon)) return false;
         if (f.originalSize > MAX_ENTRY_BYTES) {
@@ -144,7 +174,7 @@ export function readZip(bytes: Uint8Array): Map<string, Uint8Array> {
       throw new ArchiveError(`${canon} is larger than the size limit`);
     files.set(canon, data);
   }
-  return files;
+  return { files, names };
 }
 
 /** Open an export zip from bytes (an upload, a fetch, a file read). Nothing is written anywhere. */
@@ -154,7 +184,8 @@ export async function openExportBytes(
   opts: { exportDate?: string } = {},
 ): Promise<ExportSource> {
   const exportDate = resolveExportDate(sourceName, opts);
-  return buildSource(readZip(bytes), sourceName, exportDate);
+  const { files, names } = readZip(bytes);
+  return buildSource(files, sourceName, exportDate, names);
 }
 
 /** Open an export zip from a `File` (or any named `Blob`). The date comes from the name first. */
@@ -165,7 +196,8 @@ export async function openExportFile(
   const sourceName = baseName(file.name);
   const exportDate = resolveExportDate(sourceName, opts);
   const bytes = new Uint8Array(await file.arrayBuffer());
-  return buildSource(readZip(bytes), sourceName, exportDate);
+  const { files, names } = readZip(bytes);
+  return buildSource(files, sourceName, exportDate, names);
 }
 
 /**
@@ -210,5 +242,10 @@ export async function openExportFiles(
     }
     out.set(canon, data);
   }
-  return buildSource(out, sourceName, exportDate);
+  return buildSource(
+    out,
+    sourceName,
+    exportDate,
+    files.map((f) => f.name),
+  );
 }

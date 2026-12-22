@@ -12,9 +12,11 @@ import {
 import { checkBackupSize } from "../backup";
 import { ArchiveError, UsageError } from "../errors";
 
-function readFolder(dir: string): Map<string, Uint8Array> {
+function readFolder(dir: string): { files: Map<string, Uint8Array>; names: string[] } {
   const files = new Map<string, Uint8Array>();
+  const names: string[] = [];
   const take = (full: string, name: string) => {
+    names.push(name);
     const canon = allowedName(name);
     if (!canon || files.has(canon)) return;
     const st = statSync(full);
@@ -30,7 +32,7 @@ function readFolder(dir: string): Map<string, Uint8Array> {
       if (sub.isFile()) take(join(dir, e.name, sub.name), sub.name);
     }
   }
-  return files;
+  return { files, names };
 }
 
 /** Open a LinkedIn export on disk (zip of any name, or an unpacked folder). Nothing is written to disk. */
@@ -47,12 +49,12 @@ export async function openExport(
   const sourceName = baseName(path);
   const exportDate = resolveExportDate(sourceName, opts);
 
-  let files: Map<string, Uint8Array>;
-  if (st.isDirectory()) files = readFolder(path);
-  else if (st.isFile()) files = readZip(new Uint8Array(readFileSync(path)));
+  let contents: { files: Map<string, Uint8Array>; names: string[] };
+  if (st.isDirectory()) contents = readFolder(path);
+  else if (st.isFile()) contents = readZip(new Uint8Array(readFileSync(path)));
   else throw new UsageError(`not a file or folder: ${path}`);
 
-  return buildSource(files, sourceName, exportDate);
+  return buildSource(contents.files, sourceName, exportDate, contents.names);
 }
 
 /** Write a new notes file that only the user can read (0600). Never overwrites one. */

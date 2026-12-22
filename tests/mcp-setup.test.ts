@@ -44,6 +44,20 @@ function exportZip(name = NAME, files = fixtureFiles()): string {
   );
   return path;
 }
+test("a first-installment export gets a plain explanation", async () => {
+  const first = new Map([
+    ["Profile.csv", "x"],
+    ["Positions.csv", "x"],
+  ]);
+  const ctx = await start({
+    ROLODEX_DB: join(tmpDir(), "data", "rolodex.db"),
+    ROLODEX_EXPORT: exportZip("Basic_LinkedInDataExport_12-22-2026.zip", first),
+  });
+  expect(ctx.problems).toHaveLength(1);
+  expect(ctx.problems[0]).toContain("first part of the LinkedIn export");
+  expect(ctx.problems[0]).not.toContain("/");
+});
+
 const newDb = () => join(tmpDir(), "data", "rolodex.db");
 const contacts = (db: SqlDatabase | null) => stats(db as SqlDatabase).contacts;
 const idOf = (db: SqlDatabase, name: string) => (show(db, name) as { id: number }).id;

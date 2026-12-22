@@ -28,6 +28,8 @@ function explain(what: "LinkedIn export" | "notes file", e: unknown): string {
     case "EACCES":
     case "EPERM":
       return `${start}this app isn't allowed to read it. Move the file to another folder, or allow access in your system's privacy settings, then choose it again.`;
+    case "FIRST_INSTALLMENT":
+      return `${start}it's the first part of the LinkedIn export, which doesn't include connections. LinkedIn emails a second, complete export, usually within a day. Choose that one in the settings.`;
     case "EXPORT_DATE_REQUIRED":
       return `${start}its name must contain the export date, as LinkedIn names it, like Complete_LinkedInDataExport_12-15-2026.zip.`;
     case "BACKUP_TOO_NEW":

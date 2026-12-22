@@ -254,6 +254,36 @@ describe("openExportFiles", () => {
     await expect(openExportFiles(list)).rejects.toBeInstanceOf(ArchiveError);
   });
 
+  test("openExportFiles: LinkedIn's first installment is recognised by name, never read", async () => {
+    const list = [
+      fakeFile(`${ROOT}/Profile.csv`, "ROLODEX-SENTINEL-PROFILE", { forbidden: true }),
+      fakeFile(`${ROOT}/Positions.csv`, "x", { forbidden: true }),
+      fakeFile(`${ROOT}/Rich_Media.csv`, "x", { forbidden: true }),
+    ];
+    await expect(openExportFiles(list)).rejects.toMatchObject({ code: "FIRST_INSTALLMENT" });
+  });
+
+  test("first installment as a zip and as a folder on disk", async () => {
+    const first = new Map([
+      ["Profile.csv", "ROLODEX-SENTINEL-PROFILE"],
+      ["Positions.csv", "x"],
+      ["Skills.csv", "x"],
+    ]);
+    const name = "Basic_LinkedInDataExport_12-22-2026.zip.zip";
+    await expect(openExport(writeZip(name, first))).rejects.toMatchObject({
+      code: "FIRST_INSTALLMENT",
+      message: expect.stringContaining("first part"),
+    });
+    const dir = join(tmpDir(), "Basic_LinkedInDataExport_12-22-2026");
+    writeFolder(dir, first);
+    await expect(openExport(dir)).rejects.toMatchObject({ code: "FIRST_INSTALLMENT" });
+
+    // Without any of those names it is just an incomplete export.
+    await expect(openExport(writeZip(name, new Map([["notes.txt", "x"]])))).rejects.toMatchObject({
+      code: "ARCHIVE_ERROR",
+    });
+  });
+
   test("openExportFiles: non-ASCII folder name", async () => {
     const root = "Basic_LinkedInDataExport_12-15-2026 é";
     const src = await openExportFiles(folderList(root, fixtureFiles()));

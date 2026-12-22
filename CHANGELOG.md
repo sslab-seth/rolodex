@@ -25,6 +25,7 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 - After importing an export that lists no companies, and when who-at, where or target list find nothing, the command line explains why and points to `rolodex fill`. JSON output is unchanged.
 - Claude extension: `fill_in_list` (read-only) and `set_role` (with changes allowed). `network_stats` says whether your exports list companies, and who-at, where and target answers explain a thin export.
 - Web app: after importing an export that lists no companies, the dashboard says what already works and links to a new **Fill in companies** page. It shows one person at a time, strongest relationship first, so you can fill in company and title with the keyboard alone. Each contact's page has a "Where they work now" form, and their job history marks your entry "You". Download my notes and Restore notes include the companies you filled in.
+- Importing the first part of LinkedIn's larger archive, which has no connections, now says what it is and to use the second export LinkedIn emails, in the web app, the command line and the Claude extension. Rolodex recognises it by its file names only and still opens none of those files.
 
 ### Changed
 
