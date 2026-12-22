@@ -1,11 +1,11 @@
 // Companies the user wants to work for, and the best way into each.
-import { UsageError } from "./errors";
 import { companyTokens, normalizeCompany } from "./normalize";
-import { estimateStrength, type Signals } from "./notes";
+import { estimateStrength, signalsByContact } from "./notes";
 import { companyNorms, peopleAt, type WhoAtRow } from "./queries";
+import { cleanCompany, MAX_ROLE_CHARS } from "./roles";
 import type { SqlDatabase } from "./sql";
 
-export const MAX_TARGET_CHARS = 200;
+export const MAX_TARGET_CHARS = MAX_ROLE_CHARS;
 
 export interface Target {
   id: number;
@@ -28,14 +28,7 @@ export interface TargetRow extends Target {
 
 /** A target's display name and matching key. Throws when there is no name in it. */
 export function cleanTarget(raw: string): { name: string; norm: string } {
-  const name = raw
-    .replace(/\s+/g, " ")
-    .replace(/\p{Cc}/gu, "")
-    .trim();
-  const norm = normalizeCompany(name);
-  if (norm === "") throw new UsageError("company name is empty");
-  if (name.length > MAX_TARGET_CHARS) throw new UsageError("company name is too long");
-  return { name, norm };
+  return cleanCompany(raw);
 }
 
 /** Same name, or every word of the target in the company name. No typo matching, unlike `whoAt`. */
@@ -94,14 +87,7 @@ export function listTargets(db: SqlDatabase, opts: { now?: Date } = {}): TargetR
   if (targets.length === 0) return [];
 
   const norms = companyNorms(db);
-  const signals = new Map<number, Signals>();
-  for (const r of db.all<{ id: number; n: number; dirs: number; last: string }>(
-    `SELECT contact_id AS id, COUNT(*) AS n, COUNT(DISTINCT direction) AS dirs,
-            MAX(occurred_at) AS last
-       FROM interactions GROUP BY contact_id`,
-  )) {
-    signals.set(r.id, { interactions: r.n, bothWays: r.dirs > 1, last: r.last });
-  }
+  const signals = signalsByContact(db);
   const strengths = new Map(
     db
       .all<{ id: number; strength: number | null }>(

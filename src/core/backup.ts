@@ -1,12 +1,13 @@
-// Notes, strengths and targets as a JSON file: the one part of the database that
-// a LinkedIn export can't bring back.
+// Notes, strengths, hand-entered roles and targets as a JSON file: the part of the
+// database that a LinkedIn export can't bring back.
 import { RolodexError } from "./errors";
 import { cleanNote, getNote, isStrength, putNote } from "./notes";
+import { cleanCompany, cleanTitle, getRole, putRole } from "./roles";
 import type { SqlDatabase } from "./sql";
 import { addTarget, cleanTarget } from "./targets";
 
 export const BACKUP_FORMAT = "rolodex-notes";
-export const BACKUP_VERSION = 1;
+export const BACKUP_VERSION = 2;
 export const MAX_BACKUP_BYTES = 50 * 1024 * 1024;
 
 interface BackupNote {
@@ -17,11 +18,20 @@ interface BackupNote {
   updatedAt: string;
 }
 
+interface BackupRole {
+  profileKey: string;
+  company: string | null;
+  title: string | null;
+  updatedAt: string;
+}
+
 export interface NotesBackup {
   format: typeof BACKUP_FORMAT;
   version: typeof BACKUP_VERSION;
   exportedAt: string;
   notes: BackupNote[];
+  /** Added in version 2; read as empty from a version 1 file. */
+  roles: BackupRole[];
   targets: { name: string; createdAt: string }[];
 }
 
@@ -30,7 +40,11 @@ export interface RestoreResult {
   restored: number;
   /** People whose note here is as new as the file's, or newer, and was kept. */
   kept: number;
-  /** Profile keys in the file that no imported export has. Nothing is stored for them. */
+  /** People whose company and title were written. */
+  rolesRestored: number;
+  /** People whose role here is as new as the file's, or newer, and was kept. */
+  rolesKept: number;
+  /** Profile keys in the file that no imported export has, once each. Nothing is stored for them. */
   notFound: string[];
   targetsAdded: number;
 }
@@ -43,6 +57,10 @@ export function createBackup(db: SqlDatabase, now: Date = new Date()): NotesBack
     notes: db.all<BackupNote>(
       `SELECT c.profile_key AS profileKey, n.strength, n.note, n.updated_at AS updatedAt
          FROM contact_notes n JOIN contacts c ON c.id = n.contact_id ORDER BY c.profile_key`,
+    ),
+    roles: db.all<BackupRole>(
+      `SELECT c.profile_key AS profileKey, r.company, r.title, r.updated_at AS updatedAt
+         FROM contact_roles r JOIN contacts c ON c.id = r.contact_id ORDER BY c.profile_key`,
     ),
     targets: db.all<{ name: string; createdAt: string }>(
       "SELECT name, created_at AS createdAt FROM targets ORDER BY name_norm",
@@ -98,6 +116,8 @@ export function parseBackup(text: string): NotesBackup {
   }
   if (!isTimestamp(raw.exportedAt)) throw damaged("bad export date");
   if (!Array.isArray(raw.notes) || !Array.isArray(raw.targets)) throw damaged("missing a list");
+  const rawRoles = raw.version === 1 ? [] : raw.roles;
+  if (!Array.isArray(rawRoles)) throw damaged("missing a list");
 
   const notes = raw.notes.map((n: unknown, i): BackupNote => {
     const what = `note ${i + 1}`;
@@ -111,6 +131,19 @@ export function parseBackup(text: string): NotesBackup {
     if (strength === null && clean === null) throw damaged(what);
     return { profileKey, strength, note: clean, updatedAt };
   });
+  const roles = rawRoles.map((r: unknown, i): BackupRole => {
+    const what = `role ${i + 1}`;
+    if (!isObject(r)) throw damaged(what);
+    const { profileKey, company, title, updatedAt } = r;
+    if (typeof profileKey !== "string" || !PROFILE_KEY.test(profileKey)) throw damaged(what);
+    if (company !== null && typeof company !== "string") throw damaged(what);
+    if (title !== null && typeof title !== "string") throw damaged(what);
+    if (!isTimestamp(updatedAt)) throw damaged(what);
+    const cleanName = company === null ? null : checked(what, () => cleanCompany(company)).name;
+    const cleanJob = title === null ? null : checked(what, () => cleanTitle(title));
+    if (cleanName === null && cleanJob === null) throw damaged(what);
+    return { profileKey, company: cleanName, title: cleanJob, updatedAt };
+  });
   const targets = raw.targets.map((t: unknown, i) => {
     const what = `target ${i + 1}`;
     if (!isObject(t)) throw damaged(what);
@@ -123,11 +156,12 @@ export function parseBackup(text: string): NotesBackup {
     version: BACKUP_VERSION,
     exportedAt: raw.exportedAt,
     notes,
+    roles,
     targets,
   };
 }
 
-/** Merge a notes file in one transaction: the newer note wins, and no target is removed. */
+/** Merge a notes file in one transaction: the newer note or role wins, and no target is removed. */
 export function restoreBackup(
   db: SqlDatabase,
   text: string,
@@ -135,30 +169,53 @@ export function restoreBackup(
 ): RestoreResult {
   const backup = parseBackup(text);
   const latest = now.toISOString();
+  // A date in the future would beat every later edit, so it counts as now.
+  const capped = (at: string) => (at > latest ? latest : at);
   return db.transaction(() => {
-    const result: RestoreResult = { restored: 0, kept: 0, notFound: [], targetsAdded: 0 };
+    const result: RestoreResult = {
+      restored: 0,
+      kept: 0,
+      rolesRestored: 0,
+      rolesKept: 0,
+      notFound: [],
+      targetsAdded: 0,
+    };
+    const missing = new Set<string>();
+    const contactId = (k: string) => {
+      const id = db.get<{ id: number }>("SELECT id FROM contacts WHERE profile_key = $k", {
+        k,
+      })?.id;
+      if (id === undefined) missing.add(k);
+      return id;
+    };
     for (const { profileKey, ...n } of backup.notes) {
-      const contact = db.get<{ id: number }>("SELECT id FROM contacts WHERE profile_key = $k", {
-        k: profileKey,
-      });
-      if (!contact) {
-        result.notFound.push(profileKey);
-        continue;
-      }
-      // A date in the future would beat every later edit, so it counts as now.
-      let updatedAt = n.updatedAt;
-      if (updatedAt > latest) updatedAt = latest;
-      const here = getNote(db, contact.id);
+      const id = contactId(profileKey);
+      if (id === undefined) continue;
+      const updatedAt = capped(n.updatedAt);
+      const here = getNote(db, id);
       if (here && here.updatedAt >= updatedAt) {
         result.kept++;
         continue;
       }
-      putNote(db, contact.id, { ...n, updatedAt });
+      putNote(db, id, { ...n, updatedAt });
       result.restored++;
+    }
+    for (const { profileKey, ...r } of backup.roles) {
+      const id = contactId(profileKey);
+      if (id === undefined) continue;
+      const updatedAt = capped(r.updatedAt);
+      const here = getRole(db, id);
+      if (here && here.updatedAt >= updatedAt) {
+        result.rolesKept++;
+        continue;
+      }
+      putRole(db, id, { ...r, updatedAt });
+      result.rolesRestored++;
     }
     for (const t of backup.targets) {
       if (addTarget(db, t.name, new Date(t.createdAt)).added) result.targetsAdded++;
     }
+    result.notFound = [...missing];
     return result;
   });
 }

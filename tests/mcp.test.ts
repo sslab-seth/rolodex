@@ -4,10 +4,13 @@ import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { openExport } from "../src/core/bun";
 import {
   addTarget,
+  fillInList,
   getNote,
+  getRole,
   importExport,
   listTargets,
   lostTouch,
+  openExportBytes,
   type SqlDatabase,
   setNote,
   show,
@@ -16,6 +19,7 @@ import {
   whoAt,
 } from "../src/core/index";
 import { createServer, type ServerContext } from "../src/mcp/server";
+import { generateExport, toZip } from "../src/sample/generate";
 import { writeFolder } from "./fixtures/generate";
 import {
   bunDb,
@@ -34,6 +38,7 @@ afterEach(async () => {
 });
 
 const READ_TOOLS = [
+  "fill_in_list",
   "list_targets",
   "lost_touch",
   "network_stats",
@@ -41,7 +46,7 @@ const READ_TOOLS = [
   "where_people_work",
   "who_at",
 ];
-const CHANGE_TOOLS = ["add_note", "add_target", "remove_target", "set_strength"];
+const CHANGE_TOOLS = ["add_note", "add_target", "remove_target", "set_role", "set_strength"];
 
 async function connect(over: Partial<ServerContext>): Promise<Client> {
   const ctx = { db: null, problems: [], allowChanges: false, version: "0.0.0-test", ...over };
@@ -86,15 +91,17 @@ const ids = (rows: { id: number }[]) => rows.map((r) => r.id);
 const onlyId = (db: SqlDatabase, name: string) => (show(db, name) as { id: number }).id;
 
 describe("tool list", () => {
-  test("six read-only tools by default, ten when changes are allowed", async () => {
+  test("seven read-only tools by default, twelve when changes are allowed", async () => {
     const db = await fixtureDb();
     const read = (await (await connect({ db })).listTools()).tools;
+    expect(read).toHaveLength(7);
     expect(read.map((t) => t.name).sort()).toEqual(READ_TOOLS);
     for (const t of read) {
       expect(t.annotations).toMatchObject({ readOnlyHint: true, openWorldHint: false });
     }
 
     const all = (await (await connect({ db, allowChanges: true })).listTools()).tools;
+    expect(all).toHaveLength(12);
     expect(all.map((t) => t.name).sort()).toEqual([...READ_TOOLS, ...CHANGE_TOOLS].sort());
     for (const t of all.filter((t) => CHANGE_TOOLS.includes(t.name))) {
       expect(t.annotations).toMatchObject({
@@ -166,8 +173,10 @@ describe("read tools", () => {
       await call(client, "show_contact", { query: "ex" }),
       await call(client, "list_targets"),
       await call(client, "network_stats"),
+      await call(client, "fill_in_list", { limit: 50 }),
       await call(client, "add_note", { id: ada, text: "more" }),
       await call(client, "set_strength", { id: ada, strength: 4 }),
+      await call(client, "set_role", { id: ada, company: "Hooli", title: "CTO" }),
       await call(client, "add_target", { company: "Globex" }),
       await call(client, "remove_target", { company: "Globex" }),
     ];
@@ -344,5 +353,131 @@ describe("when something is wrong", () => {
     db.exec("DROP VIEW current_employment");
     const res = await call(client, "who_at", { company: "Acme" });
     expect(res).toEqual({ error: true, text: "Something went wrong in rolodex." });
+  });
+});
+
+describe("hand-entered roles and thin exports", () => {
+  const THIN_NAME = "Complete_LinkedInDataExport_12-21-2026.zip";
+  async function thinDb(connections = 80): Promise<SqlDatabase> {
+    const { db } = bunDb();
+    const zip = toZip(generateExport({ seed: 205, connections, messages: 400, thin: true }));
+    importExport(db, await openExportBytes(zip, THIN_NAME));
+    return db;
+  }
+
+  test("fill_in_list ranks and caps, without emails", async () => {
+    const db = await thinDb();
+    const client = await connect({ db });
+    const res = await ask(client, "fill_in_list");
+    const core = fillInList(db, { limit: 20 });
+    expect(res).toMatchObject({ total: 80, filled: 0, shown: 20 });
+    expect(ids(res.people)).toEqual(ids(core.people));
+    expect(Object.keys(res.people[0]).sort()).toEqual([
+      "id",
+      "lastInteraction",
+      "name",
+      "strength",
+      "title",
+    ]);
+    expect(res.people[0].strength.source).toBe("estimate");
+    expect((await ask(client, "fill_in_list", { limit: 50 })).shown).toBe(50);
+    expect((await call(client, "fill_in_list", { limit: 51 })).error).toBe(true);
+    expect((await call(client, "fill_in_list", { limit: 0 })).error).toBe(true);
+
+    const full = await fixtureDb(); // Ada has an email address, and only Gail no company
+    const text = (await call(await connect({ db: full }), "fill_in_list")).text;
+    expect(text).not.toContain("@");
+    expect(JSON.parse(text).people.map((p: { name: string }) => p.name)).toEqual(["Gail Mock"]);
+  });
+
+  test("set_role sets, clears, refuses an empty call, and who_at finds the person", async () => {
+    const db = await fixtureDb();
+    const gail = onlyId(db, "Gail");
+    const client = await connect({ db, allowChanges: true });
+    expect(
+      await ask(client, "set_role", {
+        id: gail,
+        company: " Vandelay Industries ",
+        title: "Importer",
+      }),
+    ).toMatchObject({
+      saved: true,
+      id: gail,
+      name: "Gail Mock",
+      company: "Vandelay Industries",
+      title: "Importer",
+    });
+    const found = await ask(client, "who_at", { company: "Vandelay" });
+    expect(found.people).toMatchObject([{ id: gail, status: "current", title: "Importer" }]);
+    expect(found.problems).toBeUndefined();
+    expect((await ask(client, "show_contact", { id: gail })).contact.current).toEqual({
+      company: "Vandelay Industries",
+      title: "Importer",
+    });
+
+    expect(await ask(client, "set_role", { id: gail, company: null })).toMatchObject({
+      company: null,
+      title: "Importer",
+    });
+    expect(await ask(client, "set_role", { id: gail, title: "" })).toMatchObject({
+      company: null,
+      title: null,
+    });
+    expect(getRole(db, gail)).toBeNull();
+
+    for (const args of [
+      { id: gail },
+      { id: gail, company: "x".repeat(201) },
+      { id: gail, company: ",,," },
+      { id: 99_999, company: "Hooli" },
+      { id: gail, company: "Hooli", extra: 1 },
+    ]) {
+      expect((await call(client, "set_role", args)).error, JSON.stringify(args).slice(0, 40)).toBe(
+        true,
+      );
+    }
+    expect(getRole(db, gail)).toBeNull();
+    const empty = await call(client, "set_role", { id: gail });
+    expect(empty.text).toContain("Nothing was changed");
+  });
+
+  test("a thin database adds the problem to who_at, where_people_work and list_targets", async () => {
+    const db = await thinDb(20);
+    addTarget(db, "Acme");
+    const client = await connect({ db, problems: ["The notes file is gone."], allowChanges: true });
+    for (const [name, args] of [
+      ["who_at", { company: "Acme" }],
+      ["where_people_work", {}],
+      ["list_targets", {}],
+    ] as const) {
+      const res = await ask(client, name, args);
+      expect(res.problems, name).toHaveLength(2);
+      expect(res.problems[0]).toBe("The notes file is gone.");
+      expect(res.problems[1]).toContain("fill_in_list");
+    }
+    const stats0 = await ask(client, "network_stats");
+    expect(stats0).toMatchObject({
+      exportsListCompanies: false,
+      companiesByYou: 0,
+      stillWithoutCompany: 20,
+    });
+    expect((await ask(client, "lost_touch", { days: 1 })).problems).toEqual([
+      "The notes file is gone.",
+    ]);
+
+    const first = (await ask(client, "fill_in_list", { limit: 1 })).people[0];
+    await ask(client, "set_role", { id: first.id, company: "Acme" });
+    expect(
+      (await ask(client, "who_at", { company: "Acme" })).people.map((p: { id: number }) => p.id),
+    ).toEqual([first.id]);
+    expect(await ask(client, "network_stats")).toMatchObject({
+      exportsListCompanies: false,
+      companiesByYou: 1,
+      stillWithoutCompany: 19,
+    });
+    expect(client.getInstructions()).toContain("fill_in_list");
+
+    const full = await ask(await connect({ db: await fixtureDb() }), "who_at", { company: "Acme" });
+    expect(full.problems).toBeUndefined();
   });
 });

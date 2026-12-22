@@ -168,7 +168,7 @@ describe("show", () => {
     const one = show(db, "chloé") as ContactDetail;
     expect(one.name).toBe("Chloé Exemplo");
     expect(one.history).toEqual([
-      { company: "Globex Corporation", title: "Designer", observedOn: FIXTURE_DATE },
+      { company: "Globex Corporation", title: "Designer", observedOn: FIXTURE_DATE, byYou: false },
     ]);
     expect(show(db, "nobody-like-this")).toEqual([]);
     expect(show(db, "100%")).toEqual([]);

@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "no
 import { dirname, join } from "node:path";
 import { openDb } from "../src/core/bun";
 import { RolodexError } from "../src/core/errors";
-import { SCHEMA_VERSION } from "../src/core/schema";
+import { MIGRATIONS, SCHEMA_VERSION } from "../src/core/schema";
 import { cleanup, bunDb as freshDb, tmpDir } from "./helpers";
 
 afterEach(cleanup);
@@ -40,8 +40,8 @@ describe("openDb", () => {
 
   test("migrates to the current version", () => {
     const { db } = freshDb();
-    expect(SCHEMA_VERSION).toBe(2);
-    expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(2);
+    expect(SCHEMA_VERSION).toBe(3);
+    expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(3);
     const tables = db
       .all<{ name: string }>(
         "SELECT name FROM sqlite_master WHERE type IN ('table','view') ORDER BY name",
@@ -49,8 +49,10 @@ describe("openDb", () => {
       .map((r) => r.name);
     expect(tables).toEqual([
       "contact_notes",
+      "contact_roles",
       "contacts",
       "current_employment",
+      "employment",
       "employment_observations",
       "imports",
       "interactions",
@@ -82,10 +84,45 @@ describe("openDb", () => {
     raw.close();
 
     const db = openDb(path);
-    expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(2);
+    expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(3);
     expect(tables.map((t) => db.all(`SELECT * FROM ${t} ORDER BY rowid`))).toEqual(before);
     expect(db.all("SELECT * FROM contact_notes")).toEqual([]);
     expect(db.all("SELECT * FROM targets")).toEqual([]);
+    db.close();
+  });
+
+  test("upgrades a version 2 file without changing its data", () => {
+    const path = join(tmpDir(), "v2.db");
+    const raw = new Database(path);
+    raw.exec(MIGRATIONS[1] as string);
+    raw.exec(MIGRATIONS[2] as string);
+    raw.exec("PRAGMA user_version = 2");
+    raw.exec(`
+      INSERT INTO imports VALUES (1, 'sha', 'x.zip', 'full', '2026-12-15', '2026-12-16T00:00:00.000Z', '{}');
+      INSERT INTO contacts (id, profile_key, first_name, is_connection) VALUES (1, 'linkedin.com/in/test-a', 'A', 1);
+      INSERT INTO employment_observations VALUES (1, 1, 'Acme', 'acme', 'Engineer', '2026-12-15', 1);
+      INSERT INTO contact_notes VALUES (1, 4, 'kept', '2026-12-16T00:00:00.000Z');
+      INSERT INTO targets VALUES (1, 'Acme', 'acme', '2026-12-16T00:00:00.000Z');
+    `);
+    const tables = ["imports", "contacts", "employment_observations", "contact_notes", "targets"];
+    const before = tables.map((t) => raw.query(`SELECT * FROM ${t} ORDER BY rowid`).all());
+    const current = raw.query("SELECT * FROM current_employment").all();
+    raw.close();
+
+    const db = openDb(path);
+    expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(3);
+    expect(tables.map((t) => db.all(`SELECT * FROM ${t} ORDER BY rowid`))).toEqual(before);
+    expect(db.all("SELECT * FROM contact_roles")).toEqual([]);
+    expect(
+      db.all(
+        "SELECT contact_id, company, company_norm, title, observed_on FROM current_employment",
+      ),
+    ).toEqual(
+      current.map((r) => {
+        const { id: _id, import_id: _imp, ...rest } = r as Record<string, unknown>;
+        return rest;
+      }),
+    );
     db.close();
   });
 

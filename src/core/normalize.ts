@@ -133,3 +133,7 @@ export function parseIsoDate(s: string): string | null {
   if (!m) return null;
   return validYmd(Number(m[1]), Number(m[2]), Number(m[3]));
 }
+
+/** A contact's name as shown: first and last, else the profile URL. */
+export const displayName = (first: string | null, last: string | null, url: string | null) =>
+  [first, last].filter((s) => s && s.trim() !== "").join(" ") || url || "(unnamed)";

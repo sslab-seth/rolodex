@@ -26,7 +26,8 @@ Rolodex keeps each piece of data at the most private tier that still lets it wor
 ## Your notes
 
 - Notes and strengths are about other people. They stay on your device, in the same unencrypted database as the rest.
-- A notes file (**Download my notes**, or `rolodex backup`) holds your notes, strengths and target companies. It identifies people by LinkedIn profile address, or by a hash when they have none; it adds no names or email addresses beyond what you typed. It isn't encrypted, so anyone who has it can read it. The command line creates it with mode 0600.
+- So do the companies and job titles you enter for people (LinkedIn exports stopped listing them on December 20, 2026). They are stored like notes, and no import changes them.
+- A notes file (**Download my notes**, or `rolodex backup`) holds your notes, strengths, the companies and titles you entered, and your target companies. It identifies people by LinkedIn profile address, or by a hash when they have none; it adds no names or email addresses beyond what you typed. It isn't encrypted, so anyone who has it can read it. The command line creates it with mode 0600.
 - Deleting your data deletes your notes for good, unless you kept a notes file.
 - Restoring treats the file as untrusted: its size and every field are checked, and a damaged file changes nothing.
 - Company names and searches are part of the page address after the `#`, so they appear in your local browser history. Browsers don't send that part to the server.
@@ -35,10 +36,10 @@ Rolodex keeps each piece of data at the most private tier that still lets it wor
 
 The Claude Desktop extension and `rolodex mcp` let an assistant look things up in your database. Nothing is connected until you set it up. Rolodex runs on your machine and makes no network calls, but **each answer becomes part of your chat, so it goes to the AI provider** (Anthropic, for Claude). The provider's own terms and privacy settings apply to it.
 
-- **Sent when the assistant asks:** names, employers, job titles, profile links, job history, the dates and number of times you were in touch, strengths, target companies and import dates. Most answers are lists of people, each with a limit.
+- **Sent when the assistant asks:** names, employers and job titles (including the ones you entered by hand), profile links, job history, the dates and number of times you were in touch, strengths, target companies and import dates. Most answers are lists of people, each with a limit.
 - **Sent only when that one person is looked up:** your note about them, exactly as you wrote it.
 - **Never sent:** the email addresses in your export (only whether one is on file), the names and locations of your files, and the text of your messages, which rolodex doesn't have.
-- **Read-only by default.** The database itself refuses changes until you allow them. Even then, the assistant can only add to a note, set a strength, or add and remove target companies. It can't delete people or notes.
+- **Read-only by default.** The database itself refuses changes until you allow them. Even then, the assistant can only add to a note, set a strength, set or clear a person's company and title, or add and remove target companies. It can't delete people or notes.
 - **Text from other people reaches the assistant.** Someone could write instructions into their own job title. Rolodex tells the assistant to treat all of it as data, and has no tool that sends or uploads anything. Other connectors turned on in the same chat may have one, and rolodex can't control those.
 - The extension uses the same database file as the command line, `~/.local/share/rolodex/rolodex.db` unless you moved it. Removing the extension doesn't delete that file; delete it yourself if you want the data gone.
 

@@ -6,16 +6,20 @@ import {
   addTarget,
   type ContactDetail,
   countByName,
+  fillInList,
   findTarget,
   getNote,
+  isThin,
   listTargets,
   lostTouch,
   MAX_NOTE_CHARS,
+  MAX_ROLE_CHARS,
   MAX_TARGET_CHARS,
   RolodexError,
   removeTarget,
   type SqlDatabase,
   setNote,
+  setRole,
   show,
   showById,
   stats,
@@ -43,6 +47,10 @@ const NO_DATA =
   "choose your LinkedIn export (the zip file LinkedIn sent you), then try again. " +
   "With the command line, run: rolodex import <zip-or-folder>";
 
+const THIN =
+  "None of the user's LinkedIn exports list companies (LinkedIn removed them on December 20, 2026). " +
+  "Only companies the user entered by hand are included; fill_in_list shows who to fill in first.";
+
 const instructions = (allowChanges: boolean) =>
   [
     "Rolodex answers questions about the user's own professional network, from their LinkedIn export.",
@@ -56,16 +64,25 @@ const instructions = (allowChanges: boolean) =>
     "Lists are capped. When 'shown' is less than 'total', say so.",
     "Email addresses are never returned, only whether one is on file.",
     "If an answer has 'problems', tell the user about them.",
+    "When the user's exports list no companies, offer fill_in_list: it ranks the people worth " +
+      "adding a company and title for first.",
     allowChanges
-      ? "Add notes, strengths or targets only when the user asks for it."
+      ? "Add notes, strengths, roles (set_role) or targets only when the user asks for it."
       : "This connection is read-only. The user can turn on 'Let Claude make changes' in the " +
         "extension's settings, or start the command-line server with --allow-changes.",
   ].join("\n");
+
+/** A tool's answer. `problems` are added to the setup problems, never in place of them. */
+type Answer = Record<string, unknown> & { problems?: string[] };
+
+/** The thin-export problem, when it applies. */
+const thinProblem = (db: SqlDatabase) => (isThin(stats(db)) ? { problems: [THIN] } : {});
 
 const READ = { readOnlyHint: true, openWorldHint: false } as const;
 const CHANGE = { readOnlyHint: false, destructiveHint: false, openWorldHint: false } as const;
 
 const companyName = z.string().trim().min(1).max(MAX_TARGET_CHARS);
+const roleText = z.string().trim().max(MAX_ROLE_CHARS).nullable().optional();
 const contactId = z.number().int().positive().describe("The person's id from another answer");
 const limit = (fallback: number, max: number) =>
   z.number().int().min(1).max(max).default(fallback).describe(`How many to return, up to ${max}`);
@@ -142,15 +159,17 @@ export function createServer(ctx: ServerContext): McpServer {
   });
 
   /** Runs every handler. The SDK would send the text of a thrown error to the client. */
-  function answer(fn: (db: SqlDatabase) => Record<string, unknown>) {
+  function answer(fn: (db: SqlDatabase) => Answer) {
     try {
       const { db } = ctx;
       const hasData = db?.get("SELECT 1 FROM contacts LIMIT 1");
       if (!db || !hasData) return fail(db ? NO_DATA : "Rolodex couldn't open its data.");
+      const { problems: own = [], ...rest } = fn(db);
+      const problems = [...ctx.problems, ...own];
       const result = {
-        ...fn(db),
+        ...rest,
         exportDate: db.get<{ d: string }>("SELECT MAX(export_date) AS d FROM imports")?.d ?? null,
-        ...(ctx.problems.length > 0 && { problems: ctx.problems }),
+        ...(problems.length > 0 && { problems }),
       };
       return { content: [{ type: "text" as const, text: JSON.stringify(result) }] };
     } catch (e) {
@@ -165,10 +184,7 @@ export function createServer(ctx: ServerContext): McpServer {
     description: string,
     shape: S,
     annotations: ToolAnnotations,
-    run: (
-      db: SqlDatabase,
-      args: z.infer<z.ZodObject<S, z.core.$strict>>,
-    ) => Record<string, unknown>,
+    run: (db: SqlDatabase, args: z.infer<z.ZodObject<S, z.core.$strict>>) => Answer,
   ) {
     server.registerTool(
       name,
@@ -191,7 +207,7 @@ export function createServer(ctx: ServerContext): McpServer {
     (db, a) => {
       const rows = whoAt(db, a.company, { includeFormer: !a.current_only });
       const people = rows.slice(0, a.limit).map(person);
-      return { total: rows.length, shown: people.length, people };
+      return { total: rows.length, shown: people.length, people, ...thinProblem(db) };
     },
   );
 
@@ -237,6 +253,7 @@ export function createServer(ctx: ServerContext): McpServer {
         shown: companies.length,
         companies,
         connectionsWithoutCompany: all.unknown,
+        ...thinProblem(db),
       };
     },
   );
@@ -305,7 +322,7 @@ export function createServer(ctx: ServerContext): McpServer {
         }));
         return { company: t.name, total: t.paths.length, shown: paths.length, paths };
       });
-      return { total: rows.length, shown: targets.length, targets };
+      return { total: rows.length, shown: targets.length, targets, ...thinProblem(db) };
     },
   );
 
@@ -321,12 +338,36 @@ export function createServer(ctx: ServerContext): McpServer {
         contacts: s.contacts,
         connections: s.connections,
         withCurrentCompany: s.withCurrentCompany,
+        exportsListCompanies: !isThin(s),
+        companiesByYou: s.companiesByYou,
+        stillWithoutCompany: fillInList(db, { limit: 1 }).total,
         ownProfileKnown: s.selfUrlSet,
         importsTotal: s.imports.length,
         imports: s.imports
           .slice(0, MAX_IMPORTS)
           .map((i) => ({ exportDate: i.exportDate, kind: i.kind, importedAt: i.importedAt })),
       };
+    },
+  );
+
+  tool(
+    "fill_in_list",
+    "Who to fill in first",
+    "Connections with no known company, the people most worth adding a company and title for first: " +
+      "strongest relationship, then most recent contact. LinkedIn exports since December 20, 2026 " +
+      "list no companies, so this is how who_at and target companies start working.",
+    { limit: limit(20, 50) },
+    READ,
+    (db, a) => {
+      const res = fillInList(db, { limit: a.limit });
+      const people = res.people.map((p) => ({
+        id: p.id,
+        name: p.name,
+        title: p.title,
+        strength: strengthOf(p),
+        lastInteraction: p.lastInteraction,
+      }));
+      return { total: res.total, filled: res.filled, shown: people.length, people };
     },
   );
 
@@ -359,6 +400,33 @@ export function createServer(ctx: ServerContext): McpServer {
       const { name } = contactById(db, a.id);
       setNote(db, a.id, { strength: a.strength });
       return { saved: true, id: a.id, name, strength: strengthOf(contactById(db, a.id)) };
+    },
+  );
+
+  tool(
+    "set_role",
+    "Set company and title",
+    "Record where a person works now and their job title, as the user says. " +
+      "Leave a field out to keep it; null or an empty company clears it. No import ever changes it.",
+    {
+      id: contactId,
+      company: roleText.describe("Company name, or null to clear"),
+      title: roleText.describe("Job title, or null to clear"),
+    },
+    { ...CHANGE, idempotentHint: true },
+    (db, a) => {
+      if (a.company === undefined && a.title === undefined) {
+        throw new UsageError("Give a company, a title or both. Nothing was changed.");
+      }
+      const { name } = contactById(db, a.id);
+      const saved = setRole(db, a.id, { company: a.company, title: a.title });
+      return {
+        saved: true,
+        id: a.id,
+        name,
+        company: saved?.company ?? null,
+        title: saved?.title ?? null,
+      };
     },
   );
 

@@ -1,6 +1,7 @@
 import { UsageError } from "./errors";
-import { companyTokens, normalizeCompany, normalizeProfileUrl } from "./normalize";
+import { companyTokens, displayName, normalizeCompany, normalizeProfileUrl } from "./normalize";
 import { estimateStrength, getNote } from "./notes";
+import { type ContactRole, getRole } from "./roles";
 import type { SqlDatabase } from "./sql";
 
 const DAY_MS = 86_400_000;
@@ -43,6 +44,8 @@ export interface EmploymentEntry {
   company: string | null;
   title: string | null;
   observedOn: string;
+  /** Entered by the user, not from an export. */
+  byYou: boolean;
 }
 
 export interface ContactDetail {
@@ -65,6 +68,8 @@ export interface ContactDetail {
   /** 1-4, from interactions. Shown when `strength` is null. */
   estimate: number;
   note: string | null;
+  /** The company and title the user entered, or null. */
+  role: ContactRole | null;
 }
 
 export interface ContactMatch {
@@ -88,12 +93,16 @@ export interface Stats {
   contacts: number;
   connections: number;
   withCurrentCompany: number;
+  /** Connections with a company from an imported export (part of `withCurrentCompany`). */
+  companiesFromExports: number;
+  /** Contacts with a company the user entered (part of `withCurrentCompany`). */
+  companiesByYou: number;
   selfUrlSet: boolean;
   imports: ImportSummary[];
 }
 
-const displayName = (first: string | null, last: string | null, url: string | null) =>
-  [first, last].filter((s) => s && s.trim() !== "").join(" ") || url || "(unnamed)";
+/** True when no imported export lists any company: LinkedIn's format since December 20, 2026. */
+export const isThin = (s: Stats): boolean => s.connections > 0 && s.companiesFromExports === 0;
 
 /** Levenshtein distance with an early exit once every cell in a row exceeds `max`. */
 export function levenshtein(a: string, b: string, max = Number.POSITIVE_INFINITY): number {
@@ -132,7 +141,7 @@ export function companyMatches(query: string, candidate: string): boolean {
 export function companyNorms(db: SqlDatabase): string[] {
   return db
     .all<{ n: string }>(
-      "SELECT DISTINCT company_norm AS n FROM employment_observations WHERE company_norm IS NOT NULL",
+      "SELECT DISTINCT company_norm AS n FROM employment WHERE company_norm IS NOT NULL",
     )
     .map((r) => r.n);
 }
@@ -177,11 +186,11 @@ export function peopleAt(db: SqlDatabase, norms: string[], includeFormer = true)
               o.company, o.company_norm, o.title, o.observed_on, o.import_id,
               cur.company_norm AS cur_norm,
               (SELECT MAX(occurred_at) FROM interactions i WHERE i.contact_id = c.id) AS last_interaction
-       FROM employment_observations o
+       FROM employment o
        JOIN contacts c ON c.id = o.contact_id
        LEFT JOIN current_employment cur ON cur.contact_id = c.id
        WHERE o.company_norm IN (SELECT value FROM json_each($norms))
-       ORDER BY o.observed_on DESC, o.import_id DESC, o.id DESC`,
+       ORDER BY o.manual DESC, o.observed_on DESC, o.import_id DESC, o.id DESC`,
     { norms: JSON.stringify(norms) },
   );
 
@@ -389,12 +398,17 @@ export function showById(
 
 function detail(db: SqlDatabase, c: ContactRow, now: Date = new Date()): ContactDetail {
   const history = db
-    .all<{ company: string | null; title: string | null; observed_on: string }>(
-      `SELECT company, title, observed_on FROM employment_observations
-         WHERE contact_id = $id ORDER BY observed_on DESC, import_id DESC, id DESC`,
+    .all<{ company: string | null; title: string | null; observed_on: string; manual: number }>(
+      `SELECT company, title, observed_on, manual FROM employment
+         WHERE contact_id = $id ORDER BY manual DESC, observed_on DESC, import_id DESC, id DESC`,
       { id: c.id },
     )
-    .map((h) => ({ company: h.company, title: h.title, observedOn: h.observed_on }));
+    .map((h) => ({
+      company: h.company,
+      title: h.title,
+      observedOn: h.observed_on,
+      byYou: h.manual === 1,
+    }));
   const current = db.get<{ company: string | null; title: string | null }>(SQL_CURRENT, {
     id: c.id,
   });
@@ -432,6 +446,7 @@ function detail(db: SqlDatabase, c: ContactRow, now: Date = new Date()): Contact
     strength: own?.strength ?? null,
     estimate: estimateStrength({ interactions: total, bothWays: directions > 1, last }, now),
     note: own?.note ?? null,
+    role: getRole(db, c.id),
   };
 }
 
@@ -463,6 +478,13 @@ export function stats(db: SqlDatabase): Stats {
     connections: n("SELECT COUNT(*) AS n FROM contacts WHERE is_connection = 1"),
     withCurrentCompany: n(
       "SELECT COUNT(*) AS n FROM current_employment WHERE company_norm IS NOT NULL AND company_norm <> ''",
+    ),
+    companiesFromExports: n(
+      `SELECT COUNT(DISTINCT contact_id) AS n FROM employment_observations
+         WHERE company_norm IS NOT NULL AND company_norm <> ''`,
+    ),
+    companiesByYou: n(
+      "SELECT COUNT(*) AS n FROM contact_roles WHERE company_norm IS NOT NULL AND company_norm <> ''",
     ),
     selfUrlSet: db.get("SELECT 1 FROM meta WHERE key = 'self_url'") !== null,
     imports,

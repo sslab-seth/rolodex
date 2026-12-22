@@ -6,6 +6,7 @@ import {
   checkBackupSize,
   createBackup,
   getNote,
+  getRole,
   importExport,
   listTargets,
   parseBackup,
@@ -13,6 +14,7 @@ import {
   restoreBackup,
   type SqlDatabase,
   setNote,
+  setRole,
   show,
 } from "../src/core/index";
 import { cleanup, FIXTURE_DATE, FIXTURE_DIR, freshDb } from "./helpers";
@@ -34,6 +36,8 @@ beforeEach(async () => {
   db = await imported();
   setNote(db, idOf(db, "Ada Example"), { strength: 5, note: "<b>tea</b>\nline 2 é" }, T2);
   setNote(db, idOf(db, "Ben Sample"), { strength: 2 }, T2);
+  setRole(db, idOf(db, "Ada Example"), { company: "Hooli", title: "CTO" }, T2);
+  setRole(db, idOf(db, "Gail Mock"), { title: "Société chef" }, T2);
   addTarget(db, "Acme, Inc.", T1);
   addTarget(db, "Nobody Corp", T1);
   text = JSON.stringify(createBackup(db, T2));
@@ -46,13 +50,17 @@ test("round trip into an empty database, before and after importing", async () =
   expect(early).toEqual({
     restored: 0,
     kept: 0,
-    notFound: ["linkedin.com/in/test-ada", "linkedin.com/in/test-ben"],
+    rolesRestored: 0,
+    rolesKept: 0,
+    notFound: ["linkedin.com/in/test-ada", "linkedin.com/in/test-ben", "linkedin.com/in/test-gail"],
     targetsAdded: 2,
   });
   importExport(fresh, await openExport(FIXTURE_DIR, { exportDate: FIXTURE_DATE }), T3);
   expect(restoreBackup(fresh, text, T3)).toEqual({
     restored: 2,
     kept: 0,
+    rolesRestored: 2,
+    rolesKept: 0,
     notFound: [],
     targetsAdded: 0,
   });
@@ -69,6 +77,55 @@ test("holds no names or emails of contacts, and no database ids", () => {
     "strength",
     "updatedAt",
   ]);
+  expect(text).not.toContain("Gail");
+  expect(Object.keys(JSON.parse(text).roles[0]).sort()).toEqual([
+    "company",
+    "profileKey",
+    "title",
+    "updatedAt",
+  ]);
+});
+
+test("roles round trip, newest wins, and a future date counts as now", async () => {
+  const ada = idOf(db, "Ada Example");
+  const gail = idOf(db, "Gail Mock");
+  setRole(db, ada, { company: "Newer Co" }, T3);
+  db.run("UPDATE contact_roles SET updated_at = $t, title = 'old' WHERE contact_id = $id", {
+    t: T1.toISOString(),
+    id: gail,
+  });
+  expect(restoreBackup(db, text, T3)).toMatchObject({ rolesRestored: 1, rolesKept: 1 });
+  expect(getRole(db, ada)?.company).toBe("Newer Co");
+  expect(getRole(db, gail)).toEqual({
+    company: null,
+    title: "Société chef",
+    updatedAt: T2.toISOString(),
+  });
+
+  const other = await imported();
+  restoreBackup(other, text.replaceAll(T2.toISOString(), "2999-01-01T00:00:00.000Z"), T2);
+  const there = idOf(other, "Ada Example");
+  expect(getRole(other, there)).toEqual({
+    company: "Hooli",
+    title: "CTO",
+    updatedAt: T2.toISOString(),
+  });
+  setRole(other, there, { title: "CEO" }, T3);
+  expect(restoreBackup(other, text, T3)).toMatchObject({ rolesRestored: 0, rolesKept: 2 });
+  expect(getRole(other, there)?.title).toBe("CEO");
+});
+
+test("version 1 files still restore", async () => {
+  const v1 = JSON.parse(text);
+  v1.version = 1;
+  v1.roles = "a version 1 file has no roles";
+  const other = await imported();
+  expect(restoreBackup(other, JSON.stringify(v1), T3)).toMatchObject({
+    restored: 2,
+    rolesRestored: 0,
+    targetsAdded: 2,
+  });
+  expect(createBackup(other, T3).roles).toEqual([]);
 });
 
 test("the newer note wins", () => {
@@ -128,7 +185,7 @@ describe("untrusted files", () => {
   });
 
   test("refuses a newer version by its own code", () => {
-    expect(code(edit((b) => Object.assign(b, { version: 2 })))).toBe("BACKUP_TOO_NEW");
+    expect(code(edit((b) => Object.assign(b, { version: 3 })))).toBe("BACKUP_TOO_NEW");
   });
 
   test("checks every field", () => {
@@ -149,6 +206,30 @@ describe("untrusted files", () => {
     for (const bad of [{ name: "" }, { name: 1 }, { name: "y".repeat(201) }, { createdAt: 0 }]) {
       expect(code(edit((b) => Object.assign(b.targets[0] as object, bad)))).toBe("BACKUP_ERROR");
     }
+  });
+
+  test("checks every role field", () => {
+    for (const bad of [
+      { company: null, title: null },
+      { company: null, title: "   " },
+      { company: ",,,", title: null },
+      { company: 5 },
+      { title: ["x"] },
+      { company: `SECRET${"x".repeat(201)}` },
+      { title: `SECRET${"x".repeat(201)}` },
+      { profileKey: "https://evil.example/SECRET" },
+      { profileKey: undefined },
+      { updatedAt: "yesterday" },
+      { updatedAt: null },
+    ]) {
+      expect(code(edit((b) => Object.assign((b.roles as object[])[0] as object, bad)))).toBe(
+        "BACKUP_ERROR",
+      );
+    }
+    for (const roles of [undefined, null, {}, "x"]) {
+      expect(code(edit((b) => Object.assign(b, { roles })))).toBe("BACKUP_ERROR");
+    }
+    expect(code(edit((b) => Object.assign(b, { roles: [5] })))).toBe("BACKUP_ERROR");
   });
 
   test("refuses oversized files before parsing", () => {

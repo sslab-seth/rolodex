@@ -8,6 +8,7 @@ import {
   lostTouch,
   migrate,
   RolodexError,
+  SCHEMA_VERSION,
   type SqlDatabase,
   show,
   stats,
@@ -157,7 +158,9 @@ describe.each([
     const db = await make();
     migrate(db);
     migrate(db);
-    expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(2);
+    expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(
+      SCHEMA_VERSION,
+    );
     db.exec("PRAGMA user_version = 99");
     let err: unknown;
     try {

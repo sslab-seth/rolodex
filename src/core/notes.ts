@@ -91,3 +91,16 @@ export function setNote(
     return getNote(db, contactId);
   });
 }
+
+/** Interaction facts for every contact with any, by contact id. */
+export function signalsByContact(db: SqlDatabase): Map<number, Signals> {
+  const signals = new Map<number, Signals>();
+  for (const r of db.all<{ id: number; n: number; dirs: number; last: string }>(
+    `SELECT contact_id AS id, COUNT(*) AS n, COUNT(DISTINCT direction) AS dirs,
+            MAX(occurred_at) AS last
+       FROM interactions GROUP BY contact_id`,
+  )) {
+    signals.set(r.id, { interactions: r.n, bothWays: r.dirs > 1, last: r.last });
+  }
+  return signals;
+}

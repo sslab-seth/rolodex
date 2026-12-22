@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import sqlite3InitModule, { type Sqlite3Static } from "@sqlite.org/sqlite-wasm";
 import { openBrowserDb } from "../src/core/browser";
-import { RolodexError } from "../src/core/index";
+import { RolodexError, SCHEMA_VERSION } from "../src/core/index";
 
 // Bun loads the node build of SQLite WASM, which has no opfs-sahpool VFS.
 const node = await sqlite3InitModule();
@@ -74,7 +74,9 @@ describe("openBrowserDb", () => {
 
   test("opened DB is migrated", async () => {
     const b = await openBrowserDb({ sqlite3: node });
-    expect(b.db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(2);
+    expect(b.db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(
+      SCHEMA_VERSION,
+    );
     expect(b.db.get<{ n: number }>("SELECT COUNT(*) AS n FROM contacts")?.n).toBe(0);
     await b.destroy();
   });

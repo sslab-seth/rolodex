@@ -1,7 +1,7 @@
 import { RolodexError } from "./errors";
 import type { SqlDatabase } from "./sql";
 
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
 
 export const MIGRATIONS: Record<number, string> = {
   1: `
@@ -79,6 +79,43 @@ export const MIGRATIONS: Record<number, string> = {
       name_norm TEXT NOT NULL UNIQUE,
       created_at TEXT NOT NULL
     );
+  `,
+  3: `
+    -- The user's own company and title for a contact. No import ever changes it.
+    CREATE TABLE contact_roles (
+      contact_id INTEGER PRIMARY KEY REFERENCES contacts(id),
+      company TEXT,
+      company_norm TEXT,
+      title TEXT,
+      updated_at TEXT NOT NULL,
+      CHECK (company IS NOT NULL OR title IS NOT NULL)
+    );
+    CREATE INDEX idx_roles_company ON contact_roles(company_norm);
+
+    -- Every job on record: imported observations, plus the hand-entered role (manual = 1).
+    CREATE VIEW employment AS
+      SELECT id, contact_id, company, company_norm, title, observed_on, import_id, 0 AS manual
+        FROM employment_observations
+      UNION ALL
+      SELECT NULL, contact_id, company, company_norm, title, substr(updated_at, 1, 10), NULL, 1
+        FROM contact_roles;
+
+    -- Current job: the hand-entered role if there is one, else the latest observation.
+    DROP VIEW current_employment;
+    CREATE VIEW current_employment AS
+      SELECT contact_id, company, company_norm, title,
+             substr(updated_at, 1, 10) AS observed_on, 1 AS manual
+        FROM contact_roles
+      UNION ALL
+      SELECT o.contact_id, o.company, o.company_norm, o.title, o.observed_on, 0
+        FROM employment_observations o
+        WHERE NOT EXISTS (SELECT 1 FROM contact_roles r WHERE r.contact_id = o.contact_id)
+          AND o.id = (
+            SELECT o2.id FROM employment_observations o2
+            WHERE o2.contact_id = o.contact_id
+            ORDER BY o2.observed_on DESC, o2.import_id DESC, o2.id DESC
+            LIMIT 1
+          );
   `,
 };
 

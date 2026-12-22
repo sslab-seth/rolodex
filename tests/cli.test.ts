@@ -3,6 +3,7 @@ import { existsSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import pkg from "../package.json" with { type: "json" };
 import { main } from "../src/cli/main";
+import { generateExport, toZip } from "../src/sample/generate";
 import { writeFolder } from "./fixtures/generate";
 import { cleanup, FIXTURE_DIR, fixtureFiles, tmpDir, withEdit } from "./helpers";
 import { startMcp } from "./mcp-process";
@@ -125,6 +126,7 @@ describe("cli", () => {
     expect(JSON.parse((await mine("backup", file, "--json")).out)).toEqual({
       file,
       people: 1,
+      roles: 0,
       targets: 1,
     });
     expect(statSync(file).mode & 0o777).toBe(0o600);
@@ -176,6 +178,121 @@ describe("cli", () => {
     expect(await main(["restore", bad], fresh.io)).toBe(1);
     expect(fresh.err()).not.toContain("SENTINEL");
     expect(existsSync(bad)).toBe(true);
+  });
+
+  test("role sets, shows (you), and clears", async () => {
+    const t = makeIo();
+    await main(IMPORT, t.io);
+    const mine = async (...argv: string[]) => {
+      const r = makeIo();
+      r.io.env = t.io.env;
+      const code = await main(argv, r.io);
+      return { code, out: r.out(), err: r.err() };
+    };
+    const plain = (await mine("show", "Ada")).out;
+    expect(await mine("role", "Ada", "Example", "--company", "Hooli", "--title", "CTO")).toEqual({
+      code: 0,
+      out: "Set Ada Example to CTO at Hooli.\n",
+      err: "",
+    });
+    const shown = (await mine("show", "Ada")).out;
+    expect(shown).toContain("  current:      CTO at Hooli (you)\n");
+    expect(shown).toMatch(/\d{4}-\d\d-\d\d \(you\) +Hooli +CTO/);
+    expect(shown).toMatch(/2026-12-15 +Acme, Inc\. +Staff Engineer/);
+    const hooli = JSON.parse((await mine("who-at", "Hooli", "--json")).out);
+    expect(hooli.map((p: { name: string }) => p.name)).toContain("Ada Example");
+
+    expect((await mine("role", "Ada", "--company", "")).out).toBe("Set Ada Example to CTO.\n");
+    expect(JSON.parse((await mine("role", "Ada", "--title", "Founder", "--json")).out)).toEqual({
+      id: expect.any(Number),
+      name: "Ada Example",
+      company: null,
+      title: "Founder",
+    });
+    expect((await mine("role", "Ada", "--clear")).out).toBe("Cleared the role for Ada Example.\n");
+    expect((await mine("show", "Ada")).out).toBe(plain);
+  });
+
+  test("fill lists people without a company, text and json", async () => {
+    const t = makeIo();
+    await main(IMPORT, t.io);
+    const text = makeIo();
+    text.io.env = t.io.env;
+    expect(await main(["fill"], text.io)).toBe(0);
+    expect(text.out()).toMatch(/Gail Mock +1 \(estimate\) +linkedin\.com\/in\/test-gail\n/);
+    expect(text.out()).toContain("0 filled in; 1 connection(s) still have no company.\n");
+    const json = makeIo();
+    json.io.env = t.io.env;
+    expect(await main(["fill", "--limit", "5", "--json"], json.io)).toBe(0);
+    const res = JSON.parse(json.out());
+    expect(res).toMatchObject({ total: 1, filled: 0, people: [{ name: "Gail Mock" }] });
+    expect(json.out()).not.toContain("@");
+
+    const again = makeIo();
+    again.io.env = t.io.env;
+    await main(["role", "Gail", "--company", "Vandelay"], again.io);
+    await main(["fill"], again.io);
+    expect(again.out()).toContain("No one to fill in.\n1 filled in; 0 connection(s)");
+  });
+
+  test("a thin export prints the guidance once, json stays clean", async () => {
+    const zip = join(tmpDir(), "Complete_LinkedInDataExport_12-21-2026.zip");
+    writeFileSync(
+      zip,
+      toZip(generateExport({ seed: 203, connections: 40, messages: 120, thin: true })),
+    );
+    const GUIDE = "None of your LinkedIn exports list companies";
+    const t = makeIo();
+    expect(await main(["import", zip], t.io)).toBe(0);
+    expect(t.out().split(GUIDE)).toHaveLength(2);
+    expect(t.out()).toContain("rolodex fill");
+
+    const j = makeIo();
+    expect(await main(["import", zip, "--json"], j.io)).toBe(0);
+    expect(j.out()).not.toContain(GUIDE);
+    expect(() => JSON.parse(j.out())).not.toThrow();
+
+    const run = async (...argv: string[]) => {
+      const r = makeIo();
+      r.io.env = t.io.env;
+      expect(await main(argv, r.io)).toBe(0);
+      return r.out();
+    };
+    expect(await run("who-at", "Acme")).toContain(GUIDE);
+    expect(await run("where")).toContain(GUIDE);
+    await run("target", "add", "Acme");
+    expect(await run("target", "list")).toContain(GUIDE);
+    expect(await run("lost-touch")).not.toContain(GUIDE);
+    expect(JSON.parse(await run("who-at", "Acme", "--json"))).toEqual([]);
+
+    const first = JSON.parse(await run("fill", "--limit", "1", "--json")).people[0];
+    await run("role", first.profileUrl, "--company", "Acme");
+    const found = await run("who-at", "Acme");
+    expect(found).toContain(first.name);
+    expect(found).not.toContain(GUIDE);
+    expect(await run("target", "list")).not.toContain(GUIDE);
+  });
+
+  test("role mistakes", async () => {
+    const t = makeIo();
+    await main(IMPORT, t.io);
+    for (const cmd of [
+      ["role", "Ada"],
+      ["role", "--company", "Acme"],
+      ["role", "Ada", "--company", "Acme", "--clear"],
+      ["role", "Ada", "--title", `SECRET${"x".repeat(201)}`],
+      ["role", "Ada", "--company", ",,,"],
+      ["role", "Ada", "--text", "x"],
+      ["fill", "x"],
+      ["fill", "--limit", "0"],
+      ["show", "Ada", "--company", "Acme"],
+    ]) {
+      expect(await main(cmd, t.io), cmd.join(" ").slice(0, 40)).toBe(2);
+    }
+    expect(await main(["role", "ex", "--company", "Acme"], t.io)).toBe(1); // two people match
+    expect(await main(["role", "nobody", "--company", "Acme"], t.io)).toBe(1);
+    expect(t.err()).toContain("2 people match");
+    expect(t.err()).not.toContain("SECRET");
   });
 
   test("import twice says already imported", async () => {
@@ -238,8 +355,8 @@ describe("cli", () => {
     expect(await main(IMPORT, t.io)).toBe(0);
     const cli = ["bun", join(import.meta.dir, "..", "src", "cli", "main.ts"), "mcp"];
     for (const [flags, tools] of [
-      [[], 6],
-      [["--allow-changes"], 10],
+      [[], 7],
+      [["--allow-changes"], 12],
     ] as const) {
       const p = startMcp([...cli, ...flags, "--db", t.dbPath], {});
       await p.initialize();

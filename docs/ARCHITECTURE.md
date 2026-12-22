@@ -36,7 +36,7 @@ flowchart TB
 | Spaces adapter | AT Protocol OAuth sign-in, Space creation and membership, pull-based sync, optional app-level encryption. Isolated so changes to the Spaces beta touch one module. |
 | Web app | Runs in the browser. The core runs client-side, with SQLite WASM stored in OPFS (the browser's private file storage), so the export is never uploaded. Served as static files by a Cloudflare Worker at rolodex.sethwatson.ai; the same build is the public demo with synthetic data. Plain TypeScript and DOM calls, no UI framework. |
 | CLI | Import, queries and scripting, with JSON output. |
-| MCP server | stdio. Six read-only tools; four change tools behind an explicit setting. Run by `rolodex mcp`, and packaged as a `.mcpb` extension for Claude Desktop. |
+| MCP server | stdio. Seven read-only tools; five change tools behind an explicit setting. Run by `rolodex mcp`, and packaged as a `.mcpb` extension for Claude Desktop. |
 
 ## Stack
 
@@ -64,8 +64,9 @@ flowchart TB
 | `src/core/import.ts` | Maps export rows to contacts, employment observations and interactions in one transaction. Drops free-text columns at parse time. |
 | `src/core/queries.ts` | `whoAt`, `lostTouch`, `where`, `show`, `stats`. |
 | `src/core/notes.ts` | A note and a strength (1-5) per contact, and the estimated strength (1-4) shown until the user sets one. |
+| `src/core/roles.ts` | The company and title the user enters for a contact (one per contact; it always wins as the current job, and no import changes it), and the fill-in list: connections with no company, strongest first. |
 | `src/core/targets.ts` | Target companies: whole-word matching (no typo matching, unlike `whoAt`) and ranked paths into each. |
-| `src/core/backup.ts` | Notes, strengths and targets as versioned JSON, keyed by `profile_key`. Checks every field of a file before merging it in one transaction. |
+| `src/core/backup.ts` | Notes, strengths, hand-entered roles and targets as versioned JSON (file version 2; version 1 files still restore), keyed by `profile_key`. Checks every field of a file before merging it in one transaction. |
 | `src/core/index.ts` | Portable API: no Bun or Node APIs (`tests/portable.test.ts` checks). Interfaces add the runtime pieces from `bun.ts` (CLI), `node.ts` (Claude Desktop extension) or `browser.ts` (web app). |
 | `src/core/bun.ts`, `src/core/bun/` | Bun entry point: the portable API, the `bun:sqlite` driver and the shared file code below. |
 | `src/core/node.ts`, `src/core/node/` | Node entry point with the `node:sqlite` driver (`sqlite.ts`), and the file code Bun shares: `openDbFile` (file 0600, folder 0700, WAL), `openExport(path)`, notes files and `defaultDbPath`. Nothing the CLI or web app loads may import `node/sqlite.ts`. |
@@ -91,11 +92,12 @@ flowchart TB
 - **Every list is capped** and says how many there are in total. Without caps, one large company gave a 118 kB answer.
 - **Errors are caught before the SDK sees them.** It sends the text of any thrown error to the client. Only `RolodexError` text gets through; other errors are generic, with details on stderr when `ROLODEX_DEBUG=1`.
 - **It never exits over a bad file.** A server that stops only shows as "disconnected". Setup problems are kept and returned with each answer, without file paths.
+- **Thin exports are explained in the answer.** When no imported export lists companies, `who_at`, `where_people_work` and `list_targets` add a problem saying so and pointing to `fill_in_list`, after any setup problems.
 - **A notes file is restored once** (its hash is kept in `meta` as `mcp_notes_sha`), or every start would bring back targets the user has removed. If it names people no export has yet, it is tried again after the next import.
 - **Two copies can start at once.** Both file drivers take the write lock when a transaction begins, migrations read the version again once they hold it, and the switch to WAL is retried, because SQLite's busy timeout doesn't cover it.
 - **One bundled file.** `node:sqlite` is loaded when the database opens, not imported, so a Node without it can still say "update Claude Desktop".
 
-## Schema (v2)
+## Schema (v3)
 
 | Table | Holds |
 | --- | --- |
@@ -105,8 +107,10 @@ flowchart TB
 | `employment_observations` | One row per (contact, company, title, import), dated by the export date. Blank rows record nothing, so thin exports cannot erase history. |
 | `interactions` | Message, invitation and endorsement metadata: kind, direction, time. A unique source key stops overlapping exports from double-counting. |
 | `contact_notes` | The user's strength (1-5) and note for a contact, with the date they changed. Imports never touch it. |
+| `contact_roles` | The company and title the user entered for a contact, with the date they changed. One per contact; company or title may be blank, not both. Imports never touch it. |
 | `targets` | Companies the user wants to work for, unique by normalized name. |
-| `current_employment` (view) | Each contact's observation with the latest export date. |
+| `employment` (view) | Every job on record: the imported observations, plus the hand-entered role (`manual = 1`). Used by who-at, company matching and job history. |
+| `current_employment` (view) | Each contact's current job: the hand-entered role if there is one, else the observation with the latest export date. |
 
 ## Ranking paths into a target
 
@@ -116,6 +120,7 @@ flowchart TB
 ## Key decisions
 
 - **Notes have their own backup.** An export can rebuild contacts but never notes, strengths or targets. Restoring merges: the newer note wins, and people who aren't in the database are reported, not stored. A note cleared after the backup was made comes back.
+- **A hand-entered role always wins.** Since December 20, 2026, exports list no company or title, so the user enters them. The role lives in its own table (not `employment_observations`, whose `import_id` is required), is in the notes backup, and is the current job whatever the export dates say. Job history still shows every imported job. "Thin" means no imported export lists a company; hand entries don't change that, so the guidance stays until a fuller export arrives.
 
 - **Offline by default, network opt-in.** Everything except the trusted circle and intros works with no account.
 - **No rolodex server.** Each client syncs the Spaces it can access directly from PDS hosts. Users sign in with any AT Protocol account.

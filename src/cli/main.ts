@@ -6,8 +6,10 @@ import {
   type ContactDetail,
   createBackup,
   defaultDbPath,
+  fillInList,
   findTarget,
   importExport,
+  isThin,
   listTargets,
   lostTouch,
   openDb,
@@ -18,6 +20,7 @@ import {
   restoreBackup,
   type SqlDatabase,
   setNote,
+  setRole,
   show,
   stats,
   UsageError,
@@ -50,6 +53,8 @@ Usage:
   rolodex stats
   rolodex note <name|profile-url> --text "..." | --clear
   rolodex strength <name|profile-url> <1-5|clear>
+  rolodex role <name|profile-url> [--company "..."] [--title "..."] | --clear
+  rolodex fill [--limit N]
   rolodex target add|remove <company...>
   rolodex target list
   rolodex backup <file.json>
@@ -63,8 +68,12 @@ Global options:
   -h, --help    Show this help
   -v, --version Show the version
 
-A backup holds your notes, strengths and targets, which no LinkedIn export can
-bring back. Anyone who has the file can read it.
+Since December 20, 2026, LinkedIn exports list no company or title. "rolodex fill"
+lists the people worth filling in first; "rolodex role" saves what you know, and no
+import ever changes it.
+
+A backup holds your notes, roles, strengths and targets, which no LinkedIn export
+can bring back. Anyone who has the file can read it.
 
 "rolodex mcp" lets an AI assistant ask about your network; its answers go to that
 assistant's provider. It is read-only unless you pass --allow-changes. For Claude Code:
@@ -84,6 +93,8 @@ const OPTIONS = {
   days: { type: "string" },
   limit: { type: "string" },
   text: { type: "string" },
+  company: { type: "string" },
+  title: { type: "string" },
   clear: { type: "boolean" },
   "allow-changes": { type: "boolean" },
 } as const;
@@ -98,6 +109,8 @@ const COMMAND_FLAGS: Record<string, string[]> = {
   stats: [],
   note: ["text", "clear"],
   strength: [],
+  role: ["company", "title", "clear"],
+  fill: ["limit"],
   target: [],
   backup: [],
   restore: [],
@@ -125,6 +138,18 @@ function onePerson(db: SqlDatabase, query: string): ContactDetail {
 
 const strengthText = (p: { strength: number | null; estimate: number }) =>
   p.strength === null ? `${p.estimate} (estimate)` : String(p.strength);
+
+/** Said in text output when no export lists companies, so empty answers make sense. */
+const THIN_GUIDANCE =
+  "\nNone of your LinkedIn exports list companies: LinkedIn removed them on December 20, 2026.\n" +
+  "lost-touch, strength and note work now. To see who to fill in first, run: rolodex fill\n" +
+  'Then save what you know with: rolodex role <name> --company "..." --title "..."\n';
+
+const guidance = (db: SqlDatabase) => (isThin(stats(db)) ? THIN_GUIDANCE : "");
+
+/** "Engineer at Acme", or whichever of the two is known. */
+const jobText = (j: { title: string | null; company: string | null }) =>
+  [j.title, j.company].filter(Boolean).join(" at ");
 
 /** Run the CLI. Returns the exit code: 0 ok, 1 rolodex error, 2 usage error. */
 export async function main(argv: string[], io: Io = defaultIo): Promise<number> {
@@ -169,18 +194,20 @@ export async function main(argv: string[], io: Io = defaultIo): Promise<number> 
         db = openDb(dbPath);
         const result = importExport(db, src);
         for (const w of result.warnings) io.stderr(`rolodex: warning: ${w}\n`);
+        const thin = json ? "" : guidance(db);
         out(
           { source: src.sourceName, exportDate: src.exportDate, kind: src.kind, ...result },
           () => {
             if (result.status === "duplicate")
-              return `${src.sourceName}: already imported, nothing changed\n`;
+              return `${src.sourceName}: already imported, nothing changed\n${thin}`;
             const c = result.counts;
             return (
               `Imported ${src.sourceName} (${src.kind} export, ${src.exportDate})\n` +
               `  contacts:     ${c.contacts} (${c.newContacts} new)\n` +
               `  job records:  ${c.observations}\n` +
               `  interactions: ${c.interactions}\n` +
-              `  skipped:      ${c.skippedRows} rows, ${c.skippedNoUrl} without a profile URL\n`
+              `  skipped:      ${c.skippedRows} rows, ${c.skippedNoUrl} without a profile URL\n` +
+              thin
             );
           },
         );
@@ -190,9 +217,10 @@ export async function main(argv: string[], io: Io = defaultIo): Promise<number> 
         if (args.length === 0) throw new UsageError("usage: rolodex who-at <company>");
         db = openDb(dbPath);
         const rows = whoAt(db, args.join(" "), { includeFormer: values["current-only"] !== true });
+        const thin = json || rows.length > 0 ? "" : guidance(db);
         out(rows, () =>
           rows.length === 0
-            ? "No one found.\n"
+            ? `No one found.\n${thin}`
             : printTable(rows as unknown as Record<string, unknown>[], [
                 { key: "name", header: "Name" },
                 { key: "title", header: "Title" },
@@ -227,6 +255,7 @@ export async function main(argv: string[], io: Io = defaultIo): Promise<number> 
         if (args.length > 0) throw new UsageError("where takes no arguments");
         db = openDb(dbPath);
         const res = where(db, { limit: positiveInt(values.limit, "limit") });
+        const thin = json || res.companies.length > 0 ? "" : guidance(db);
         out(
           res,
           () =>
@@ -234,7 +263,7 @@ export async function main(argv: string[], io: Io = defaultIo): Promise<number> 
               { key: "company", header: "Company" },
               { key: "count", header: "People" },
               { key: "topTitles", header: "Top titles" },
-            ])}\n${res.unknown} connection(s) with no known company.\n`,
+            ])}\n${res.unknown} connection(s) with no known company.\n${thin}`,
         );
         return 0;
       }
@@ -259,7 +288,7 @@ export async function main(argv: string[], io: Io = defaultIo): Promise<number> 
             `  profile:      ${res.profileUrl ?? "-"}`,
             `  email:        ${res.email ?? "-"}`,
             `  connected:    ${res.isConnection ? (res.connectedOn ?? "yes") : "no"}`,
-            `  current:      ${res.current ? [res.current.title, res.current.company].filter(Boolean).join(" at ") : "-"}`,
+            `  current:      ${res.current ? jobText(res.current) : "-"}${res.role ? " (you)" : ""}`,
             `  interactions: ${res.interactions.total}${
               res.interactions.total
                 ? ` (${Object.entries(res.interactions.byKind)
@@ -274,8 +303,11 @@ export async function main(argv: string[], io: Io = defaultIo): Promise<number> 
           }
           let text = `${lines.join("\n")}\n`;
           if (res.history.length > 0) {
-            text += `\nJob history (newest first):\n${printTable(
-              res.history as unknown as Record<string, unknown>[],
+            text += `\nJob history (yours first, then newest first):\n${printTable(
+              res.history.map((h) => ({
+                ...h,
+                observedOn: h.byYou ? `${h.observedOn} (you)` : h.observedOn,
+              })),
               [
                 { key: "observedOn", header: "Seen" },
                 { key: "company", header: "Company" },
@@ -352,16 +384,63 @@ export async function main(argv: string[], io: Io = defaultIo): Promise<number> 
         );
         return 0;
       }
+      case "role": {
+        const clear = values.clear === true;
+        const given = values.company !== undefined || values.title !== undefined;
+        if (args.length === 0 || clear === given) {
+          throw new UsageError(
+            'usage: rolodex role <name|profile-url> [--company "..."] [--title "..."] | --clear',
+          );
+        }
+        db = openDb(dbPath);
+        const who = onePerson(db, args.join(" "));
+        const saved = setRole(
+          db,
+          who.id,
+          clear ? { company: null, title: null } : { company: values.company, title: values.title },
+        );
+        const company = saved?.company ?? null;
+        const title = saved?.title ?? null;
+        out({ id: who.id, name: who.name, company, title }, () =>
+          saved
+            ? `Set ${who.name} to ${jobText({ title, company })}.\n`
+            : `Cleared the role for ${who.name}.\n`,
+        );
+        return 0;
+      }
+      case "fill": {
+        if (args.length > 0) throw new UsageError("fill takes no arguments");
+        db = openDb(dbPath);
+        const res = fillInList(db, { limit: positiveInt(values.limit, "limit") });
+        out(res, () => {
+          const summary = `${res.filled} filled in; ${res.total} connection(s) still have no company.\n`;
+          if (res.people.length === 0) return `No one to fill in.\n${summary}`;
+          return (
+            `${printTable(
+              res.people.map((p) => ({ ...p, strength: strengthText(p) })),
+              [
+                { key: "name", header: "Name" },
+                { key: "strength", header: "Strength" },
+                { key: "lastInteraction", header: "Last contact" },
+                { key: "profileUrl", header: "Profile" },
+              ],
+            )}\n${summary}` +
+            'Save what you know with: rolodex role <name> --company "..." --title "..."\n'
+          );
+        });
+        return 0;
+      }
       case "target": {
         const [action, ...rest] = args;
         const company = rest.join(" ");
         if (action === "list" && rest.length === 0) {
           db = openDb(dbPath);
           const rows = listTargets(db);
+          const thin = json || rows.some((t) => t.paths.length > 0) ? "" : guidance(db);
           out(rows, () => {
             if (rows.length === 0)
-              return "No targets yet. Add one with: rolodex target add <company>\n";
-            return printTable(
+              return `No targets yet. Add one with: rolodex target add <company>\n${thin}`;
+            return `${printTable(
               rows.map((t) => {
                 const best = t.paths[0];
                 return {
@@ -381,7 +460,7 @@ export async function main(argv: string[], io: Io = defaultIo): Promise<number> 
                 { key: "strength", header: "Strength" },
                 { key: "people", header: "People" },
               ],
-            );
+            )}${thin}`;
           });
           return 0;
         }
@@ -411,11 +490,12 @@ export async function main(argv: string[], io: Io = defaultIo): Promise<number> 
         const backup = createBackup(db);
         writeBackupFile(file, printJson(backup));
         const people = backup.notes.length;
+        const roles = backup.roles.length;
         const targets = backup.targets.length;
         out(
-          { file, people, targets },
+          { file, people, roles, targets },
           () =>
-            `Saved notes for ${people} people and ${targets} target(s) to ${file}.\n` +
+            `Saved notes for ${people} people, roles for ${roles} people and ${targets} target(s) to ${file}.\n` +
             "Anyone who has this file can read it.\n",
         );
         return 0;
@@ -430,6 +510,7 @@ export async function main(argv: string[], io: Io = defaultIo): Promise<number> 
           const lines = [
             "Restored:",
             `  people:        ${res.restored} (${res.kept} kept as they were, already as new)`,
+            `  roles:         ${res.rolesRestored} (${res.rolesKept} kept as they were, already as new)`,
             `  targets added: ${res.targetsAdded}`,
           ];
           if (res.notFound.length > 0) {

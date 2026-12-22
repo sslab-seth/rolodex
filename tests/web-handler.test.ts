@@ -175,6 +175,8 @@ describe("web handler", () => {
     expect(await ok<RestoreResult>({ type: "restore", file })).toEqual({
       restored: 1,
       kept: 0,
+      rolesRestored: 0,
+      rolesKept: 0,
       notFound: [],
       targetsAdded: 1,
     });

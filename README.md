@@ -61,20 +61,24 @@ rolodex target add Acme              # companies you want to work for
 rolodex target list                  # your best way into each
 rolodex strength "Ada Example" 4     # how well you know someone, 1 to 5
 rolodex note "Ada Example" --text "Met at a meetup"
-rolodex backup notes.json            # save your notes, strengths and targets
+rolodex fill                         # who to fill in first: connections with no company
+rolodex role "Ada Example" --company Acme --title "Staff Engineer"
+rolodex backup notes.json            # save your notes, roles, strengths and targets
 rolodex restore notes.json
 rolodex where --json                 # every command takes --json
 ```
 
 The export date comes from the file name; pass `--export-date YYYY-MM-DD` if you renamed the file. Importing the same export twice changes nothing, and a later export without company or position (LinkedIn's format from December 20, 2026) never erases what an earlier one recorded.
 
-Until you set a strength, rolodex shows an estimate from how often and how recently you were in touch. Notes, strengths and targets can't be recovered from LinkedIn, so back them up: importing an export again brings back your contacts, not your notes. The backup isn't encrypted.
+Exports since December 20, 2026 list no company or title, so who-at, where and target companies start out empty. `rolodex import` says so, and `rolodex fill` lists the people worth filling in first, strongest relationship first. A company and title you enter with `rolodex role` is never changed by an import.
+
+Until you set a strength, rolodex shows an estimate from how often and how recently you were in touch. Notes, roles, strengths and targets can't be recovered from LinkedIn, so back them up: importing an export again brings back your contacts, not your notes. The backup isn't encrypted.
 
 The database is one SQLite file that only you can read (mode 0600): `$ROLODEX_DB` if set, else `$XDG_DATA_HOME/rolodex/rolodex.db`, else `~/.local/share/rolodex/rolodex.db`. Use `--db <path>` to pick another file for one command. Rolodex makes no network calls.
 
 ### Use it with Claude
 
-Ask "who do I know at Acme?", "who have I lost touch with?" or "what's my best way into each of my target companies?" and Claude looks it up in your own rolodex.
+Ask "who do I know at Acme?", "who have I lost touch with?", "who should I fill in first?" or "what's my best way into each of my target companies?" and Claude looks it up in your own rolodex.
 
 **Claude Desktop** (macOS and Windows). The extension isn't published yet, so build it with `bun run mcpb:build`, then:
 
@@ -88,7 +92,7 @@ The extension has been tested in Claude Desktop on macOS, but not yet on Windows
 
 **Claude Code:** `claude mcp add rolodex -- rolodex mcp`. Other assistants can run `rolodex mcp` as a stdio server.
 
-**Changes are off by default.** Turn on **Let Claude make changes** in the extension's settings, or run `rolodex mcp --allow-changes`, to let Claude add notes, set strengths, and add or remove target companies. Notes added this way are in the database on your computer, not in the web app.
+**Changes are off by default.** Turn on **Let Claude make changes** in the extension's settings, or run `rolodex mcp --allow-changes`, to let Claude add notes, set strengths, save a person's company and title (`set_role`), and add or remove target companies. Notes added this way are in the database on your computer, not in the web app.
 
 **What is sent.** Rolodex itself makes no network calls, but whatever it answers becomes part of your chat and goes to the AI provider: names, employers, job titles, profile links, contact dates and strengths, plus your note about a person when that person is looked up. Email addresses from your export are never sent. See [docs/PRIVACY.md](docs/PRIVACY.md#using-rolodex-with-an-ai-assistant).
 

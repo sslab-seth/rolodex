@@ -34,6 +34,7 @@ export {
   countByName,
   type EmploymentEntry,
   type ImportSummary,
+  isThin,
   type LostTouchRow,
   lostTouch,
   type Stats,
@@ -46,6 +47,18 @@ export {
   where,
   whoAt,
 } from "./queries";
+export {
+  type ContactRole,
+  cleanCompany,
+  cleanTitle,
+  type FillInList,
+  type FillInRow,
+  fillInList,
+  getRole,
+  MAX_FILL_IN,
+  MAX_ROLE_CHARS,
+  setRole,
+} from "./roles";
 export { migrate, SCHEMA_VERSION } from "./schema";
 export type { SqlDatabase, SqlParams, SqlValue } from "./sql";
 export {
