@@ -1,20 +1,20 @@
 # Roadmap
 
-Rolodex is a free, open-source (MIT) tool that turns your LinkedIn data export into a private network database on your own device, so a job seeker can find warm introductions. It answers who you know at a company, who you've lost touch with, and your best way into each company you want to work for.
+Rolodex is a free tool that turns your LinkedIn data export into a private network database on your own device, so a job seeker can find warm introductions. It answers who you know at a company, who you've lost touch with, and your best way into each company you want to work for.
 
-On December 20, 2026, LinkedIn's export stopped including each connection's company, title and email address. Most new users will only ever have that thinner export, so the next phase of work is about rebuilding what it lost, without scraping.
+On December 20, 2026, LinkedIn's export stopped including each connection's company, title and email address. Most new users will only ever have that thinner export, so the work toward 1.0 starts with rebuilding what it lost, without scraping.
 
 ## At a glance
 
-Each phase works on its own. The first three need no account; the last two build on the AT Protocol's Spaces beta.
+Version 1.0 is the complete local tool: everything works on your own device, with no account. The source code opens at 1.0. Sharing on the AT Protocol comes in 2.0.
 
 1. **Live now:** website and web app
-2. **Next:** make a thin export useful
-3. **Then:** the job-search loop
-4. **Partner review**, once the loop ships
-5. **Experiment:** opt-in lookups
-6. **v0.3:** trusted circle
-7. **v0.4 (v1):** warm intros
+2. **Toward 1.0:** make a thin export useful
+3. **Toward 1.0:** add and manage people, and see where your data lives
+4. **Toward 1.0:** the job-search loop
+5. **1.0:** release, with the source code open and the Claude extension published
+6. **After 1.0:** partner review, the rest of the loop, and an opt-in lookups experiment
+7. **2.0:** trusted circle and warm intros
 
 ## Where it stands today
 
@@ -26,10 +26,10 @@ The website and the web app are live; notes, target companies and the Claude ext
 | Website at [rolodex.sethwatson.ai](https://rolodex.sethwatson.ai) | Explains what LinkedIn removed and how to download what's left | Live |
 | Command-line tool | The same import and queries, with JSON output for scripting | Built |
 | Notes, strength and target companies | A note and a 1 to 5 strength per contact, a list of target companies with your best paths into each, and a backup file | Built, in final testing |
-| Claude extension | Ask Claude about your network through a local server; read-only by default, with answers going to the AI provider | Built, in final testing; not yet published |
+| Claude extension | Ask Claude about your network through a local server; read-only by default, with answers going to the AI provider | Built, in final testing; published at 1.0 |
 | Company and title by hand | For a thin export: enter a person's company and title, in the web app, the command line and the Claude extension; a fill-in list puts the people who matter most first, and the dashboard says what already works | Built |
 
-## Next: make a thin export useful
+## Toward 1.0: make a thin export useful
 
 A post-December 20 export has each connection's name, profile link and connection date, but no company or title, so "who do I know at Acme?" starts out empty. These come first, in this order:
 
@@ -37,9 +37,17 @@ A post-December 20 export has each connection's name, profile link and connectio
 2. **Built: set company and title by hand.** A quick keyboard queue covers the 50 to 150 people who matter most, such as recent conversations, strong ties and people at target companies, not all 1,500. A later import never overwrites what you entered.
 3. **Fill in a target company by paste.** Run LinkedIn's own search for your connections at a company, copy the results, and rolodex matches the names and records the company. You do the copying; nothing is automated.
 4. **A "Missed the deadline?" path on the website**, for people who only have a thin export.
-5. **Suggest people you probably worked with**, from your own job history, for you to confirm. This needs a privacy decision first: it means reading your own positions file from the export, which rolodex doesn't open today.
 
-## Then: the job-search loop
+## Toward 1.0: add and manage people, and see where your data lives
+
+Today everyone in rolodex comes from a LinkedIn export. A job search also involves people who aren't LinkedIn connections, such as recruiters, people you meet at events and the people you're introduced to.
+
+1. **Add a person yourself**, with a name and, if you like, a company, title, LinkedIn profile link and how you know them. This works in the web app, the command line and the Claude extension.
+2. **Edit, merge and delete people.** Fix a name, or delete one person. If someone you added later appears in an export with the same profile link, rolodex combines the two and keeps everything you entered.
+3. **Everything about one person:** export or delete everything rolodex holds about a single contact.
+4. **See where your data lives.** The web app gets a "Your data" page that says what is stored, where, how to back it up and how to delete it. The command line prints the database file's location and can open its folder, and the Claude extension can answer "where is my data?"
+
+## Toward 1.0: the job-search loop
 
 Next comes one loop for the search itself: find the right person, reach out, and learn what works. Rolodex drafts messages; you send them.
 
@@ -47,14 +55,32 @@ Next comes one loop for the search itself: find the right person, reach out, and
 2. **Outreach with follow-ups.** Track each person from contacted to replied, meeting, referral and applied, with a reminder to follow up after 5 to 7 business days, and a short intro blurb a contact can forward.
 3. **Applications linked to people.** Link each application to the person who referred you, the recruiter and your conversations, and see which channel, whether referral, warm intro or cold application, actually leads to interviews.
 4. **A weekly reconnect list.** A short list of people you haven't talked to in months, each with a reason to get in touch.
-5. **Match a job post to your network.** Paste a job description and see the people at that company, likely hiring managers and former employees who can tell you what it's like.
-6. **Informational interviews.** A short brief before the meeting, notes afterwards, and a record of who introduced you to whom.
 
-Rolodex goes to partners for review once this loop and the thin-export work are done.
+## 1.0: release
 
-## An experiment: opt-in lookups
+1.0 is done when:
 
-After the loop, rolodex will try an optional add-on that looks up a contact's current company and title, to learn whether it is worth keeping. It is an experiment: the details get settled by building it and seeing how it works.
+- everything above works in the web app, the command line and the Claude extension
+- the Claude extension is published, with its supported systems stated plainly
+- a real job search is running through rolodex
+- a newcomer understands the product from the sample-data demo in five minutes
+- the source code is public under the MIT license
+
+**Open core.** The rolodex app, meaning the web app, the command line, the Claude extension and the core they share, is open source under MIT from 1.0, and it always works on its own. Optional add-ons and services, such as the lookups experiment below, are separate, are off unless you turn them on, and may not be open source.
+
+## After 1.0
+
+**Partner review.** Once 1.0 is out for anyone to use, partners review it, and their feedback decides what comes next.
+
+**The rest of the loop:**
+
+1. **Match a job post to your network.** Paste a job description and see the people at that company, likely hiring managers and former employees who can tell you what it's like.
+2. **Informational interviews.** A short brief before the meeting, notes afterwards, and a record of who introduced you to whom.
+3. **Suggest people you probably worked with**, from your own job history, for you to confirm. This needs a privacy decision first: it means reading your own positions file from the export, which rolodex doesn't open today.
+
+### An experiment: opt-in lookups
+
+Rolodex will try an optional add-on that looks up a contact's current company and title, to learn whether it is worth keeping. It is an experiment: the details get settled by building it and seeing how it works.
 
 The add-on must:
 
@@ -68,23 +94,23 @@ Rolodex itself keeps its promise to make no network calls, in the same way the C
 
 Still open: which search service, whether its terms allow keeping results, how accurate the results are, and how people feel about it.
 
-## After that: trusted circle and warm intros
+## 2.0: trusted circle and warm intros
 
-The last two releases add optional sharing on the [AT Protocol](https://atproto.com/) and its new [Spaces](https://atproto.com/blog/the-spaces-public-beta-is-now-live) feature, which is in public beta. Everything before them works with no account.
+Version 2 adds optional sharing on the [AT Protocol](https://atproto.com/) and its new [Spaces](https://atproto.com/blog/the-spaces-public-beta-is-now-live) feature, which is in public beta. Everything in 1.0 keeps working with no account.
 
 | Release | Ships | Done when |
 | --- | --- | --- |
-| v0.3 Trusted circle | Sign in with any AT Protocol account; a personal Space; tell a trusted circle you're looking, without your employer or the public seeing; the data formats published | A job seeker can share their status with a circle of real members |
-| v0.4 Warm intros (v1) | Ask a mutual contact for an introduction they can approve, decline or forward; optional encryption; invite links for contacts who aren't on the AT Protocol yet | Introductions run end to end |
+| 2.0 Trusted circle | Sign in with any AT Protocol account; a personal Space; tell a trusted circle you're looking, without your employer or the public seeing; the data formats published | A job seeker can share their status with a circle of real members |
+| 2.1 Warm intros | Ask a mutual contact for an introduction they can approve, decline or forward; optional encryption; invite links for contacts who aren't on the AT Protocol yet | Introductions run end to end |
 
 Being explored for this phase: two job seekers compare which companies they know people at, as counts only, and then ask each other for specific introductions, without either handing over a contact list.
 
 ## Ideas under consideration
 
-These are not scheduled; reviewer feedback will decide which move up.
+These are not scheduled; feedback after 1.0 will decide which move up.
 
 - **Your own contact files:** import phone contacts (vCard), Google Contacts or Outlook files, and calendar attendees, to fill in companies without sending anything anywhere.
-- **Per-person privacy controls:** mark someone do-not-contact, or delete or export everything about one person.
+- **Do not contact:** mark someone so rolodex never suggests them.
 - **Job-change radar:** notice who changed jobs, from your entries and from comparing exports over time.
 - **Keeping relationships healthy:** a record of help given and received, a references manager, thank-you notes to everyone who helped once you land a job, and support for contacts at a company with layoffs.
 - **Recruiter ledger:** which recruiter covers which companies, and who submitted you where, to avoid duplicate submissions.
@@ -101,9 +127,9 @@ These are not scheduled; reviewer feedback will decide which move up.
 
 ## Questions for reviewers
 
-Feedback is welcome; these are the questions that would help most.
+After 1.0, feedback is welcome; these are the questions that would help most.
 
-1. Which parts of the job-search loop would the people you work with use first?
+1. Which parts of the job-search loop do the people you work with use, and which do they skip?
 2. For someone with only a thin export, is entering companies for their most important contacts workable?
 3. Would you trust the opt-in lookup add-on, and what would you need it to disclose?
 4. Should rolodex read your own job history from the export to suggest former coworkers?
