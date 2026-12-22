@@ -2,6 +2,7 @@
 import type {
   ContactDetail,
   ContactMatch,
+  DataSummary,
   Draft,
   FillInList,
   ImportResult,
@@ -92,11 +93,25 @@ export interface Api {
   setSearchRole: { payload: { role: string }; data: string | null };
   /** One target's own role; blank goes back to the search-wide one. */
   setTargetRole: { payload: { targetId: number; role: string }; data: Target };
-  /** The notes file's text, with how many notes, roles, targets and hand-added people are in it. */
+  /**
+   * The notes file's text, with how many notes, roles, targets and hand-added people are in it.
+   * `empty` when it holds nothing the user entered; otherwise the last backup is recorded.
+   */
   backup: {
     payload: Record<never, never>;
-    data: { text: string; people: number; roles: number; targets: number; added: number };
+    data: {
+      text: string;
+      people: number;
+      roles: number;
+      targets: number;
+      added: number;
+      empty: boolean;
+    };
   };
+  /** What is stored, in counts, with the size and the last backup. */
+  dataSummary: { payload: Record<never, never>; data: DataSummary };
+  /** Let a deleted person back in by profile link; false when no deletion has that link. */
+  undelete: { payload: { profileUrl: string }; data: boolean };
   restore: { payload: { file: File }; data: RestoreResult };
   destroy: { payload: Record<never, never>; data: null };
   /** Add a person by hand. `PERSON_EXISTS` (with `contactId`) when their link is already in rolodex. */

@@ -123,6 +123,22 @@ export interface RestoreResult {
   pitchRestored: boolean;
 }
 
+/** True when a notes file holds nothing the user entered, so there is nothing to keep. */
+export function isEmptyBackup(b: NotesBackup): boolean {
+  return (
+    b.notes.length === 0 &&
+    b.roles.length === 0 &&
+    b.targets.length === 0 &&
+    b.people.length === 0 &&
+    b.names.length === 0 &&
+    b.deleted.length === 0 &&
+    b.notSame.length === 0 &&
+    b.outreach.length === 0 &&
+    b.searchRole === null &&
+    b.pitch === null
+  );
+}
+
 export function createBackup(db: SqlDatabase, now: Date = new Date()): NotesBackup {
   return {
     format: BACKUP_FORMAT,

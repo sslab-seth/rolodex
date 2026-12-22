@@ -14,6 +14,7 @@ export {
 export {
   checkBackupSize,
   createBackup,
+  isEmptyBackup,
   type NotesBackup,
   parseBackup,
   type RestoreResult,
@@ -143,3 +144,10 @@ export {
   targetMatches,
 } from "./targets";
 export { WasmSqlDatabase } from "./wasm";
+export {
+  type DataSummary,
+  dataSummary,
+  formatBytes,
+  getLastBackup,
+  recordBackup,
+} from "./yourdata";

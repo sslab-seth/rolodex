@@ -1,7 +1,7 @@
 import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, statSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import pkg from "../package.json" with { type: "json" };
 import { main } from "../src/cli/main";
 import { generateExport, toZip } from "../src/sample/generate";
@@ -699,8 +699,8 @@ describe("cli", () => {
     expect(await main(IMPORT, t.io)).toBe(0);
     const cli = ["bun", join(import.meta.dir, "..", "src", "cli", "main.ts"), "mcp"];
     for (const [flags, tools] of [
-      [[], 8],
-      [["--allow-changes"], 17],
+      [[], 9],
+      [["--allow-changes"], 18],
     ] as const) {
       const p = startMcp([...cli, ...flags, "--db", t.dbPath], {});
       await p.initialize();
@@ -712,6 +712,53 @@ describe("cli", () => {
     expect(await main(["mcp", "extra"], t.io)).toBe(2);
     expect(await main(["stats", "--allow-changes"], t.io)).toBe(2);
   }, 20_000);
+
+  test("data shows path, size, counts and last backup; --open uses the opener; failure prints the folder; backup records the last backup", async () => {
+    const t = makeIo();
+    const opened: string[] = [];
+    let opens = true;
+    const run = async (...argv: string[]) => {
+      const r = makeIo();
+      r.io.env = t.io.env;
+      const io = {
+        ...r.io,
+        openFolder: async (dir: string) => {
+          opened.push(dir);
+          return opens;
+        },
+      };
+      const code = await main(argv, io);
+      return { code, out: r.out(), err: r.err() };
+    };
+    expect((await run(...IMPORT)).code).toBe(0);
+    const first = await run("data");
+    expect(first.code).toBe(0);
+    expect(first.out).toContain(`  file:        ${t.dbPath} (`);
+    expect(first.out).toMatch(/people: +10 \(\d+ connections, 0 you added\)/);
+    expect(first.out).toContain("  imports:     1 (latest export 2026-12-15)");
+    expect(first.out).toContain("  last backup: never");
+    expect(first.out).toContain("rolodex backup <file.json>");
+    expect(opened).toEqual([]);
+
+    expect((await run("strength", "Ada", "Example", "4")).code).toBe(0);
+    expect((await run("backup", join(tmpDir(), "n.json"))).code).toBe(0);
+    const json = JSON.parse((await run("data", "--json", "--open")).out);
+    expect(json).toMatchObject({ path: t.dbPath, contacts: 10, strengths: 1, opened: true });
+    expect(json.bytesOnDisk).toBeGreaterThan(0);
+    expect(json.lastBackupAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+    expect(opened).toEqual([dirname(t.dbPath)]);
+
+    expect((await run("data", "--open")).out).toContain(`Opened ${dirname(t.dbPath)}.`);
+    opens = false;
+    const failed = await run("data", "--open");
+    expect(failed.code).toBe(0);
+    expect(failed.out).toContain(`Couldn't open the folder. It is ${dirname(t.dbPath)}.`);
+    expect(failed.out).not.toContain("last backup: never");
+
+    const extra = await run("data", "extra");
+    expect(extra.code).toBe(2);
+    expect(extra.err).toContain("data takes no arguments");
+  });
 });
 
 /** A person's id, through the CLI. */

@@ -36,7 +36,7 @@ flowchart TB
 | Spaces adapter | AT Protocol OAuth sign-in, Space creation and membership, pull-based sync, optional app-level encryption. Isolated so changes to the Spaces beta touch one module. |
 | Web app | Runs in the browser. The core runs client-side, with SQLite WASM stored in OPFS (the browser's private file storage), so the export is never uploaded. Served as static files by a Cloudflare Worker at rolodex.sethwatson.ai; the same build is the public demo with synthetic data. Plain TypeScript and DOM calls, no UI framework. |
 | CLI | Import, queries and scripting, with JSON output. |
-| MCP server | stdio. Eight read-only tools; nine change tools behind an explicit setting. Run by `rolodex mcp`, and packaged as a `.mcpb` extension for Claude Desktop. |
+| MCP server | stdio. Nine read-only tools; nine change tools behind an explicit setting. Run by `rolodex mcp`, and packaged as a `.mcpb` extension for Claude Desktop. |
 
 ## Stack
 
@@ -69,6 +69,7 @@ flowchart TB
 | `src/core/closeness.ts` | How close a job title is to the role the user is after: `same`, `related`, `different` or `unknown`, plus whether the title is a lead (manager, director, head, VP, chief). Word-based: accents dropped, a short synonym list ("SWE" is a software engineer, "PM" a product manager), seniority words ignored. No fuzzy matching, so every rank has a reason the user can check. |
 | `src/core/targets.ts` | Target companies: whole-word matching (no typo matching, unlike `whoAt`), the role the user is after (for the whole search, or one target), and who to ask at each: ranked paths with their reasons as data (`PathReason`), which each interface words. |
 | `src/core/outreach.ts` | Outreach (F-211): one record per person (stage, company, the day each stage was reached, a follow-up day) and a log of stage changes. "Contacted" sets a follow-up 5 business days later (Saturday and Sunday skipped, no holidays); later stages clear it unless one is given; "closed" always does. Days are `YYYY-MM-DD` and each interface passes the user's own `today` (`localDay`). The pitch (`meta.pitch`), and drafts built on demand from it, the role ranked for at that company and the company, never stored. |
+| `src/core/yourdata.ts` | What is stored (F-218): `dataSummary` counts every kind of data, with the database size (`page_count * page_size`) and the last backup; `recordBackup` keeps `meta.last_backup_at`; `formatBytes` words sizes in base 1000. Each interface adds where the data lives. |
 | `src/core/backup.ts` | Notes, strengths, hand-entered roles, targets and the roles wanted (for the search and per target), hand-added people, fixed names, deletions (hashes) and not-same pairs as versioned JSON (file version 5, which adds outreach and the pitch; versions 1 to 4 still restore), keyed by `profile_key`. A role wanted is restored only where there is none. Restoring applies deletions first. Checks every field of a file before merging it in one transaction. |
 | `src/core/index.ts` | Portable API: no Bun or Node APIs (`tests/portable.test.ts` checks). Interfaces add the runtime pieces from `bun.ts` (CLI), `node.ts` (Claude Desktop extension) or `browser.ts` (web app). |
 | `src/core/bun.ts`, `src/core/bun/` | Bun entry point: the portable API, the `bun:sqlite` driver and the shared file code below. |
@@ -86,6 +87,7 @@ flowchart TB
 - **Sample edits stay in memory.** Notes and targets can be changed in the sample, but files (exports and notes files) are refused there.
 - **Unsaved notes are guarded.** The note form marks itself with `data-unsaved`, and the page asks before leaving it. Background work never redraws over it.
 - **Storage can be locked.** One tab at a time can open it. The app retries briefly (a reloaded page holds the lock for a moment), then asks: try again, or continue without saving. A failed open must never delete the pool, so `openBrowserDb` sets `preserveOnInitFailure`.
+- **Your data page.** `#/data` holds backup, restore, delete and undelete; the dashboard keeps a one-line summary with the last backup and Download. It asks the browser whether it agreed to keep the data (`navigator.storage.persisted()`) and how much the site uses (`estimate()`), on the page, and leaves a line out when the browser won't say.
 - **Nothing leaves the page.** The Content Security Policy for `/app/*` allows connections to this site only, and the app makes no requests beyond its own files.
 
 ## MCP server
@@ -104,7 +106,7 @@ flowchart TB
 
 | Table | Holds |
 | --- | --- |
-| `meta` | Key/value settings, such as `self_url` (your own profile, never stored as a contact), `mcp_notes_sha`, `search_role` (the role the user is after for the whole search) and `pitch` (one or two sentences about the user, for drafts). |
+| `meta` | Key/value settings, such as `self_url` (your own profile, never stored as a contact), `mcp_notes_sha`, `search_role` (the role the user is after for the whole search) `pitch` (one or two sentences about the user, for drafts), `created_at` (when the database file was made; absent in the browser) and `last_backup_at` (when a notes file was last made, by the web app when it isn't empty or by `rolodex backup`; not in the notes file, and a restore doesn't change it). |
 | `imports` | One row per export: content hash (unique, so re-imports are no-ops), kind, export date, counts. |
 | `contacts` | One row per person, keyed by normalized profile URL (`noprofile:<hash>` when the export has none, `person:<16 hex>` for someone the user added by hand, whose link, if any, is in `profile_url`). Names and email only change when a new value is non-empty, and names never once the user fixed them (`name_by_you_at`). `added_at` is set only for hand-added people (`is_connection = 0`), and `how_known` says how the user knows them. |
 | `employment_observations` | One row per (contact, company, title, import), dated by the export date. Blank rows record nothing, so thin exports cannot erase history. |

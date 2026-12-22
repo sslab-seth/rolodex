@@ -9,6 +9,7 @@ import {
   fileSlug,
   followUpText,
   hashFor,
+  lastBackupText,
   parseRoute,
   pathStageText,
   profileHref,
@@ -351,5 +352,18 @@ describe("web routes and wording", () => {
     for (const bad of [null, "", "javascript:alert(1)", "evil.example/linkedin.com/in/x"]) {
       expect(profileHref(bad)).toBeNull();
     }
+  });
+
+  test("routes: #/data and #/sample/data", () => {
+    expect(parseRoute("#/data")).toEqual({ source: "mine", page: { name: "data" } });
+    expect(parseRoute("#/sample/data")).toEqual({ source: "sample", page: { name: "data" } });
+    expect(hashFor("mine", { name: "data" })).toBe("#/data");
+    expect(hashFor("sample", { name: "data" })).toBe("#/sample/data");
+    expect(parseRoute("#/data/x").page).toEqual({ name: "home" });
+  });
+
+  test("lastBackupText", () => {
+    expect(lastBackupText(null)).toBe("Last backup: never");
+    expect(lastBackupText("2026-12-20T15:30:00.000Z")).toBe("Last backup: Dec 20, 2026");
   });
 });

@@ -3,6 +3,7 @@ import sqlite3InitModule from "@sqlite.org/sqlite-wasm";
 import { type BrowserDb, openBrowserDb } from "../src/core/browser";
 import type {
   ContactDetail,
+  DataSummary,
   Draft,
   FillInList,
   ImportResult,
@@ -765,6 +766,64 @@ describe("web handler", () => {
     });
     expect((await ok<SearchResult>({ type: "search", text: "Ben Sa" })).people).toEqual([]);
     expect((await ok<SearchResult>({ type: "search", text: "Jo Rec" })).people).toHaveLength(1);
+  });
+
+  test("dataSummary and undelete round trip", async () => {
+    const { ok, code, importZip } = setup();
+    await ok({ type: "open" });
+    await ok(importZip(fixtureZip()));
+    const ben = (await ok<SearchResult>({ type: "search", text: "Ben Sample" })).people[0]
+      ?.id as number;
+    await ok({ type: "deletePerson", contactId: ben });
+    const before = await ok<DataSummary>({ type: "dataSummary" });
+    expect(before).toMatchObject({ contacts: 9, deletedPeople: 1, lastBackupAt: null });
+    expect(before.bytes).toBeGreaterThan(0);
+    const link = "https://www.linkedin.com/in/test-ben";
+    expect(await ok<boolean>({ type: "undelete", profileUrl: link })).toBe(true);
+    expect((await ok<DataSummary>({ type: "dataSummary" })).deletedPeople).toBe(0);
+    // A changed export: the same one again is skipped by its content hash.
+    const again = withEdit(
+      fixtureFiles(),
+      "Connections.csv",
+      "Staff Engineer",
+      "Principal Engineer",
+    );
+    await ok(importZip(zipFile(again, "Complete_LinkedInDataExport_12-16-2026.zip")));
+    expect((await ok<DataSummary>({ type: "dataSummary" })).contacts).toBe(10);
+    expect(await ok<boolean>({ type: "undelete", profileUrl: link })).toBe(false);
+    expect(await code({ type: "undelete", profileUrl: "<img src=x>" })).toBe("NOT_A_PROFILE_LINK");
+  });
+
+  test("backup reports empty and records the last backup only when not empty", async () => {
+    const { ok, importZip } = setup();
+    await ok({ type: "open" });
+    await ok(importZip(fixtureZip()));
+    expect(await ok<{ empty: boolean }>({ type: "backup" })).toMatchObject({ empty: true });
+    expect((await ok<DataSummary>({ type: "dataSummary" })).lastBackupAt).toBeNull();
+    await ok({ type: "setOutreach", contactId: 1, stage: "contacted", today: TODAY });
+    expect(await ok<{ empty: boolean }>({ type: "backup" })).toMatchObject({
+      empty: false,
+      people: 0,
+      roles: 0,
+      targets: 0,
+      added: 0,
+    });
+    expect((await ok<DataSummary>({ type: "dataSummary" })).lastBackupAt).toMatch(/^\d{4}-/);
+  });
+
+  test("sample allows dataSummary and undelete", async () => {
+    const { ok, code } = setup();
+    const s = await ok<DataSummary>({ type: "dataSummary" }, "sample");
+    expect(s.contacts).toBeGreaterThan(0);
+    expect(
+      await ok<boolean>(
+        { type: "undelete", profileUrl: "https://www.linkedin.com/in/nobody-here" },
+        "sample",
+      ),
+    ).toBe(false);
+    expect(await code({ type: "undelete", profileUrl: "nope" }, "sample")).toBe(
+      "NOT_A_PROFILE_LINK",
+    );
   });
 });
 

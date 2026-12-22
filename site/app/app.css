@@ -142,7 +142,8 @@ textarea {
 
 .role-form input,
 .fill-form input,
-.person-form input {
+.person-form input,
+.undelete-form input {
   display: block;
   width: 100%;
   max-width: 28rem;
@@ -333,11 +334,13 @@ td {
 
 /* People: add and edit forms, duplicates, merge dialog */
 
-.person-form .hint {
+.person-form .hint,
+.undelete-form .hint {
   margin-top: -0.5rem;
 }
 
-.person-form .button {
+.person-form .button,
+.undelete-form .button {
   margin-top: 0.5rem;
 }
 
@@ -503,4 +506,17 @@ select {
 .outreach h3 {
   font-size: 1.125rem;
   margin: 1.25rem 0 0.5rem;
+}
+
+/* Your data (F-218): many small counts, so a denser grid than the dashboard's. */
+.your-data .totals {
+  grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr));
+}
+
+.your-data .totals dd {
+  font-size: 1.375rem;
+}
+
+.your-data .totals + p {
+  margin-top: 1rem;
 }

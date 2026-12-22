@@ -90,7 +90,7 @@ test.each(["2025-06-18", "2025-11-25"])(
     });
     p.notify("notifications/initialized");
     const { tools } = (await p.request("tools/list")).result as { tools: { name: string }[] };
-    expect(tools).toHaveLength(8);
+    expect(tools).toHaveLength(9);
     const acme = await p.call("who_at", { company: "Acme" });
     expect(acme.total).toBe(2);
     const done = await p.end();

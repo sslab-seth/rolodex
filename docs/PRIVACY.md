@@ -20,7 +20,8 @@ Rolodex keeps each piece of data at the most private tier that still lets it wor
 
 - The export is opened and read in your browser. Only the five files rolodex needs are read, and none of it is uploaded.
 - Your network is stored in the browser's private storage for this site. It isn't encrypted, so anyone who can use your browser profile can open it.
-- **Delete my data** in the app removes it. So does clearing the site's data in the browser.
+- The **Your data** page shows what is stored, where, how much space the site uses, whether the browser agreed to keep it, and when you last downloaded your notes. It is where you download, restore and delete your data, and where you can let a deleted person back in. The date of your last download is kept in the same storage; it isn't in the notes file.
+- **Delete my data** on that page removes it. So does clearing the site's data in the browser.
 - Browsers can clear a site's storage on their own; Safari may after a week of use without a visit. Keep the export file: importing it again is safe. It doesn't bring back your notes, strengths, target companies or the people you added, so download those too.
 
 ## Your notes
@@ -32,6 +33,7 @@ Rolodex keeps each piece of data at the most private tier that still lets it wor
 - **Deleting one person** (`rolodex delete`, or **Delete** on their page in the web app, which asks first) removes everything rolodex holds about them. So that no later import brings them back, rolodex keeps a one-way hash of their LinkedIn profile address, not the address or their name. Hashes of public profile addresses can be matched by someone who guesses the address, so treat the list as "not stored in readable form", not as impossible to recover. `rolodex undelete <profile-url>` removes it.
 - **Download everything about one person** (`rolodex export-person`, or the button on their page in the web app) writes a JSON file with all rolodex holds about them, including the email address from your export. It is for you, and it isn't encrypted; the command line creates it with mode 0600, and the browser saves it wherever it saves downloads.
 - A notes file (**Download my notes**, or `rolodex backup`) holds your notes, strengths, the companies and titles you entered, your target companies and the role you're after (for your search and for each company), the people you added and how you know them, outreach stages and dates, your pitch, names you fixed, the hashes of people you deleted, and pairs you said are different people. It identifies people by LinkedIn profile address, or by a hash when they have none; it adds no names or email addresses beyond what you typed. It isn't encrypted, so anyone who has it can read it. The command line creates it with mode 0600.
+- `rolodex data` prints where the database file is, its size, what it holds and when you last ran `rolodex backup`; `--open` opens its folder. To delete everything, remove that file and its `-wal` and `-shm` files.
 - Deleting your data deletes your notes for good, unless you kept a notes file.
 - Restoring treats the file as untrusted: its size and every field are checked, and a damaged file changes nothing.
 - Company names and searches are part of the page address after the `#`, so they appear in your local browser history. Browsers don't send that part to the server.
@@ -40,7 +42,7 @@ Rolodex keeps each piece of data at the most private tier that still lets it wor
 
 The Claude Desktop extension and `rolodex mcp` let an assistant look things up in your database. Nothing is connected until you set it up. Rolodex runs on your machine and makes no network calls, but **each answer becomes part of your chat, so it goes to the AI provider** (Anthropic, for Claude). The provider's own terms and privacy settings apply to it.
 
-- **Sent when the assistant asks:** names, employers and job titles (including the ones you entered by hand), profile links, job history, the dates and number of times you were in touch, strengths, target companies, the role you're after, outreach stages and dates (never your pitch or a draft) and import dates. Most answers are lists of people, each with a limit.
+- **Sent when the assistant asks:** names, employers and job titles (including the ones you entered by hand), profile links, job history, the dates and number of times you were in touch, strengths, target companies, the role you're after, outreach stages and dates (never your pitch or a draft) and import dates. `your_data` sends counts, the database size and the last backup date, never the file's location. Most answers are lists of people, each with a limit.
 - **Sent only when that one person is looked up:** your note about them, exactly as you wrote it.
 - **Never sent:** the email addresses in your export (only whether one is on file), the names and locations of your files, and the text of your messages, which rolodex doesn't have.
 - **Read-only by default.** The database itself refuses changes until you allow them. Even then, the assistant can only add to a note, set a strength, set or clear a person's company and title, add and remove target companies, set the role you're after, add a person, fix a person's name, profile link or how you know them, or record an outreach stage. It can't delete or merge people, or delete notes: you do those in rolodex itself.

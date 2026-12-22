@@ -8,6 +8,7 @@ import {
   checkBackupSize,
   clearOutreach,
   createBackup,
+  dataSummary,
   deletePerson,
   dismissMerge,
   draftMessage,
@@ -18,6 +19,7 @@ import {
   getPitch,
   getSearchRole,
   importExport,
+  isEmptyBackup,
   listOutreach,
   listTargets,
   localDay,
@@ -30,6 +32,7 @@ import {
   PersonExistsError,
   personRecord,
   RolodexError,
+  recordBackup,
   removeTarget,
   restoreBackup,
   type SqlDatabase,
@@ -43,6 +46,7 @@ import {
   showById,
   stats,
   UsageError,
+  undeletePerson,
   where,
   whoAt,
 } from "../core/index";
@@ -223,12 +227,15 @@ export function createHandler(deps: HandlerDeps): (req: Request) => Promise<Repl
         return setTargetRole(db, req.targetId, req.role);
       case "backup": {
         const backup = createBackup(db);
+        const empty = isEmptyBackup(backup);
+        if (!empty) recordBackup(db);
         return {
           text: `${JSON.stringify(backup, null, 2)}\n`,
           people: backup.notes.length,
           roles: backup.roles.length,
           targets: backup.targets.length,
           added: backup.people.length,
+          empty,
         };
       }
       case "restore":
@@ -263,6 +270,10 @@ export function createHandler(deps: HandlerDeps): (req: Request) => Promise<Repl
         return showById(db, req.contactId);
       case "deletePerson":
         return deletePerson(db, req.contactId);
+      case "undelete":
+        return undeletePerson(db, req.profileUrl);
+      case "dataSummary":
+        return dataSummary(db);
       case "mergeSuggestions":
         return mergeSuggestions(db, { contactId: req.contactId });
       case "mergePeople":

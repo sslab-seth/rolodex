@@ -16,6 +16,7 @@ import {
   getRole,
   getSearchRole,
   importExport,
+  isEmptyBackup,
   listTargets,
   mergeSuggestions,
   parseBackup,
@@ -602,5 +603,23 @@ describe("version 5: outreach and the pitch (F-211)", () => {
         expect((e as Error).message).not.toContain("SECRET");
       }
     }
+  });
+});
+
+describe("isEmptyBackup", () => {
+  test("true for a fresh database; false with only outreach, only a deletion, only a search role, or only a pitch", async () => {
+    expect(isEmptyBackup(createBackup(freshDb().db))).toBe(true);
+    const withOne = async (change: (db: SqlDatabase) => void) => {
+      const db = await imported();
+      expect(isEmptyBackup(createBackup(db))).toBe(true);
+      change(db);
+      return isEmptyBackup(createBackup(db));
+    };
+    expect(
+      await withOne((db) => setOutreach(db, idOf(db, "Ada Example"), { stage: "contacted" }, T1)),
+    ).toBe(false);
+    expect(await withOne((db) => deletePerson(db, idOf(db, "Ben Sample"), T1))).toBe(false);
+    expect(await withOne((db) => setSearchRole(db, "Engineer"))).toBe(false);
+    expect(await withOne((db) => setPitch(db, "I build things."))).toBe(false);
   });
 });

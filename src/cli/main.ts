@@ -1,4 +1,7 @@
 #!/usr/bin/env bun
+import { spawn } from "node:child_process";
+import { statSync } from "node:fs";
+import { dirname } from "node:path";
 import { parseArgs } from "node:util";
 import pkg from "../../package.json" with { type: "json" };
 import {
@@ -7,6 +10,7 @@ import {
   type ContactDetail,
   clearOutreach,
   createBackup,
+  dataSummary,
   defaultDbPath,
   deletePerson,
   dismissMerge,
@@ -14,6 +18,7 @@ import {
   editPerson,
   fillInList,
   findTarget,
+  formatBytes,
   getOutreach,
   getPitch,
   getSearchRole,
@@ -35,6 +40,7 @@ import {
   previewMerge,
   RolodexError,
   readBackupFile,
+  recordBackup,
   removeTarget,
   restoreBackup,
   type SqlDatabase,
@@ -60,13 +66,43 @@ export interface Io {
   stdout: (s: string) => void;
   stderr: (s: string) => void;
   env: Record<string, string | undefined>;
+  /** Opens a folder in the system's file manager; resolves false if that failed. */
+  openFolder?: (dir: string) => Promise<boolean>;
 }
 
 const defaultIo: Io = {
   stdout: (s) => process.stdout.write(s),
   stderr: (s) => process.stderr.write(s),
   env: process.env,
+  openFolder,
 };
+
+/** Open a folder with the platform's file manager. Never throws: false when it couldn't start. */
+function openFolder(dir: string): Promise<boolean> {
+  const cmd =
+    process.platform === "darwin" ? "open" : process.platform === "win32" ? "explorer" : "xdg-open";
+  return new Promise((resolve) => {
+    try {
+      const child = spawn(cmd, [dir], { detached: true, stdio: "ignore" });
+      child.once("spawn", () => {
+        child.unref();
+        resolve(true);
+      });
+      child.once("error", () => resolve(false));
+    } catch {
+      resolve(false);
+    }
+  });
+}
+
+/** A file's size, or 0 when it doesn't exist. */
+function fileSize(path: string): number {
+  try {
+    return statSync(path).size;
+  } catch {
+    return 0;
+  }
+}
 
 const HELP = `rolodex ${pkg.version}: your LinkedIn network, offline
 
@@ -83,6 +119,7 @@ Usage:
   rolodex merge [<id> <id> [--yes | --not-same]]
   rolodex export-person <who> [file.json]
   rolodex stats
+  rolodex data [--open]
   rolodex note <name|profile-url> --text "..." | --clear
   rolodex strength <name|profile-url> <1-5|clear>
   rolodex role <name|profile-url> [--company "..."] [--title "..."] | --clear
@@ -130,6 +167,9 @@ later, and "rolodex outreach --due" lists who to follow up with today. "rolodex 
 writes a short message from your pitch ("rolodex pitch"). Rolodex records stages and
 dates, never messages, and sends nothing: you send the message yourself.
 
+"rolodex data" shows what rolodex stores about your network, where the file is, its
+size and when you last backed it up; --open opens its folder.
+
 A backup holds your notes, roles, strengths, targets, the roles you're after, outreach, your pitch and the people you added, which no LinkedIn export
 can bring back. Anyone who has the file can read it.
 
@@ -167,6 +207,7 @@ const OPTIONS = {
   "follow-up": { type: "string" },
   "no-follow-up": { type: "boolean" },
   due: { type: "boolean" },
+  open: { type: "boolean" },
 } as const;
 
 /** Which command-specific flags each command accepts. */
@@ -177,6 +218,7 @@ const COMMAND_FLAGS: Record<string, string[]> = {
   where: ["limit"],
   show: [],
   stats: [],
+  data: ["open"],
   note: ["text", "clear"],
   strength: [],
   role: ["company", "title", "clear"],
@@ -522,6 +564,41 @@ export async function main(argv: string[], io: Io = defaultIo): Promise<number> 
         });
         return 0;
       }
+      case "data": {
+        if (args.length > 0) throw new UsageError("data takes no arguments");
+        db = openDb(dbPath);
+        const s = dataSummary(db);
+        db.close();
+        db = undefined;
+        // After closing, so the size is what stays on disk; a missing -wal counts as 0.
+        const bytesOnDisk = fileSize(dbPath) + fileSize(`${dbPath}-wal`);
+        const folder = dirname(dbPath);
+        let opened: boolean | undefined;
+        if (values.open) opened = (await io.openFolder?.(folder)) ?? false;
+        out(
+          { path: dbPath, bytesOnDisk, ...s, ...(opened === undefined ? {} : { opened }) },
+          () => {
+            const lines = [
+              "Your rolodex data",
+              `  file:        ${dbPath} (${formatBytes(bytesOnDisk)})`,
+              `  people:      ${s.contacts} (${s.connections} connections, ${s.addedByYou} you added)`,
+              `  notes:       ${s.notes} notes and ${s.strengths} strengths`,
+              `  companies:   ${s.roles} you entered`,
+              `  targets:     ${s.targets}`,
+              `  outreach:    ${s.outreach} people`,
+              `  deletions:   ${s.deletedPeople} remembered`,
+              `  imports:     ${s.imports}${s.latestExport ? ` (latest export ${s.latestExport})` : ""}`,
+              `  last backup: ${s.lastBackupAt ? localDay(new Date(s.lastBackupAt)) : "never"}`,
+              "Back up your notes with: rolodex backup <file.json>. Anyone who has the file can read it.",
+              "To delete everything, remove this file and its -wal and -shm files. Rolodex keeps no other copy.",
+            ];
+            if (opened === true) lines.push(`Opened ${folder}.`);
+            if (opened === false) lines.push(`Couldn't open the folder. It is ${folder}.`);
+            return `${lines.join("\n")}\n`;
+          },
+        );
+        return 0;
+      }
       case "stats": {
         if (args.length > 0) throw new UsageError("stats takes no arguments");
         db = openDb(dbPath);
@@ -753,6 +830,7 @@ export async function main(argv: string[], io: Io = defaultIo): Promise<number> 
         db = openDb(dbPath);
         const backup = createBackup(db);
         writeBackupFile(file, printJson(backup));
+        recordBackup(db);
         const people = backup.notes.length;
         const roles = backup.roles.length;
         const targets = backup.targets.length;

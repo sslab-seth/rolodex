@@ -2,6 +2,7 @@
 // reaches the page as a text node or a checked attribute, never as HTML.
 import type {
   ContactDetail,
+  DataSummary,
   Draft,
   FillInList,
   FillInRow,
@@ -24,6 +25,7 @@ import { MAX_PITCH_CHARS, OUTREACH_STAGES } from "../core/outreach";
 import { MAX_HOW_KNOWN_CHARS, MAX_NAME_CHARS, type MergeSuggestion } from "../core/people";
 import { isThin } from "../core/queries";
 import { MAX_ROLE_CHARS } from "../core/roles";
+import { formatBytes } from "../core/yourdata";
 import { AppError } from "./client";
 import type { SearchResult, Source } from "./protocol";
 
@@ -34,6 +36,7 @@ export type Page =
   | { name: "targets" }
   | { name: "fill" }
   | { name: "outreach" }
+  | { name: "data" }
   | { name: "company"; company: string }
   | { name: "contact"; contactId: number }
   | { name: "search"; text: string }
@@ -45,7 +48,7 @@ export interface Route {
 }
 
 /**
- * `#/`, `#/targets`, `#/fill`, `#/outreach`,`#/company/<name>`, `#/contact/<id>`, `#/search/<text>`,
+ * `#/`, `#/targets`, `#/fill`, `#/outreach`, `#/data`, `#/company/<name>`, `#/contact/<id>`, `#/search/<text>`,
  * `#/add` and `#/add/<name>` (the name prefilled), each also under `#/sample/`. The source
  * is in the address because contact ids differ between the two databases: Back and reload
  * must not open the wrong person.
@@ -56,7 +59,7 @@ export function parseRoute(hash: string): Route {
   if (source === "sample") parts.shift();
   const home: Route = { source, page: { name: "home" } };
   const [name, raw] = parts;
-  if ((name === "targets" || name === "fill" || name === "outreach") && !raw)
+  if ((name === "targets" || name === "fill" || name === "outreach" || name === "data") && !raw)
     return { source, page: { name } };
   if (name === "add" && !raw && parts.length <= 2) return { source, page: { name, text: "" } };
   if (parts.length !== 2 || !raw) return home;
@@ -87,6 +90,8 @@ export function hashFor(source: Source, page: Page): string {
       return `${base}fill`;
     case "outreach":
       return `${base}outreach`;
+    case "data":
+      return `${base}data`;
     case "company":
       return `${base}company/${encodeURIComponent(page.company)}`;
     case "contact":
@@ -803,14 +808,14 @@ export interface DashboardData {
   duplicates: HTMLElement | null;
   /** Follow-ups due today or earlier. */
   followUps: number;
+  /** What is stored, for the "Your data" panel. */
+  summary: DataSummary;
 }
 
 export interface MineActions {
   importer: HTMLElement;
   saved: boolean;
   onDownload(): void;
-  onRestore(file: File): void;
-  onDelete(): void;
 }
 
 export function dashboardView(
@@ -902,29 +907,7 @@ export function dashboardView(
       ),
     ),
     mine && section("Add another export", mine.importer),
-    mine &&
-      section(
-        "Your data",
-        el(
-          "p",
-          {},
-          mine.saved
-            ? "Your network is stored in this browser only. Keep your export file too: browsers can clear a site's data, and Safari may do so if you don't visit for a week. Importing it again is safe, but it won't bring back your notes, strengths, the companies you filled in, the people you added or targets."
-            : "Nothing is being saved. Keep your export file, so you can import it again, and download your notes before you close this tab.",
-        ),
-        el(
-          "p",
-          {},
-          "Download your notes, strengths, the companies you filled in, the people you added and targets to keep a copy. The file isn't encrypted: anyone who has it can read it.",
-        ),
-        el(
-          "div",
-          { class: "actions" },
-          button("Download my notes", mine.onDownload),
-          restorePicker(mine.onRestore),
-          button("Delete my data", mine.onDelete, "button danger"),
-        ),
-      ),
+    yourDataPanel(source, data.summary, mine),
   );
 }
 
@@ -946,6 +929,223 @@ function restorePicker(onRestore: (file: File) => void): HTMLElement {
     {},
     button("Restore notes", () => input.click(), "button secondary"),
     input,
+  );
+}
+
+// --- Your data (F-218) ---
+
+/** "Last backup: Dec 20, 2026", or "Last backup: never". */
+export const lastBackupText = (at: string | null): string =>
+  `Last backup: ${at === null ? "never" : formatDate(at)}`;
+
+const dataLink = (source: Source, text: string) =>
+  el("a", { href: hashFor(source, { name: "data" }) }, text);
+
+/** The dashboard's one line about the data, a link to the Your data page, and Download. */
+function yourDataPanel(
+  source: Source,
+  s: DataSummary,
+  mine: { saved: boolean; onDownload(): void } | null,
+): HTMLElement {
+  const where =
+    source === "sample"
+      ? "sample data, in this tab's memory"
+      : mine?.saved
+        ? "saved in this browser"
+        : "not saved";
+  return el(
+    "section",
+    { class: "panel data-panel" },
+    el("h2", {}, "Your data"),
+    el(
+      "p",
+      {},
+      `${plural(s.contacts, "person", "people")}, ${where}.`,
+      source === "mine" ? ` ${lastBackupText(s.lastBackupAt)}.` : null,
+    ),
+    el("p", {}, dataLink(source, "See and manage your data")),
+    mine && el("div", { class: "actions" }, button("Download my notes", mine.onDownload)),
+  );
+}
+
+/** What the browser says about its storage; null fields when it wouldn't say. */
+export interface BrowserStorage {
+  /** True when the data is saved (OPFS), false when only in memory. */
+  saved: boolean;
+  /** Whether the browser agreed to keep the data; null when unknown. */
+  persisted: boolean | null;
+  /** Bytes the whole site uses in this browser; null when unknown. */
+  usage: number | null;
+}
+
+/** The file actions on the Your data page; the sample has none. */
+export interface DataActions {
+  onDownload(): void;
+  onRestore(file: File): void;
+  onDelete(): void;
+}
+
+/** Resolves true when let back in, false when no deletion had that link, null on an error. */
+export type Undelete = (link: string) => Promise<boolean | null>;
+
+const BACKUP_TEXT =
+  "Download your notes, strengths, the companies you filled in, the people you added, targets and outreach to keep a copy. The file isn't encrypted: anyone who has it can read it.";
+
+/** The "Let a deleted person back in" form. Its field is untrusted text and is never echoed. */
+function undeleteForm(source: Source, undelete: Undelete) {
+  const [label, input] = textField("undelete-link", "LinkedIn profile link", 300, "undelete-hint");
+  input.setAttribute("inputmode", "url");
+  const submit = el("button", { type: "submit", class: "button" }, "Let them back in");
+  const form = el(
+    "form",
+    { class: "undelete-form" },
+    label,
+    input,
+    el(
+      "p",
+      { id: "undelete-hint", class: "hint" },
+      source === "sample"
+        ? `Like linkedin.com/in/their-name. ${sampleHint}`
+        : "Like linkedin.com/in/their-name.",
+    ),
+    submit,
+  );
+  trackForm(
+    form,
+    submit,
+    () => ({ link: input.value }),
+    async (v) => {
+      const done = await undelete(v.link);
+      if (done === null) return null;
+      return done ? { link: "" } : v;
+    },
+    (v) => {
+      input.value = v.link;
+    },
+  );
+  return form;
+}
+
+/** The "Your data" page: what is stored, where, backup, undelete and delete. */
+export function dataView(
+  source: Source,
+  s: DataSummary,
+  browser: BrowserStorage | null,
+  on: DataActions | null,
+  undelete: Undelete,
+): HTMLElement {
+  const item = (label: string, value: string) =>
+    el("div", {}, el("dt", {}, label), el("dd", {}, value));
+  const n = (v: number) => number.format(v);
+  const extras = [
+    s.pitchSet ? "your pitch" : null,
+    s.searchRoleSet ? "the role you're after" : null,
+  ].filter((x): x is string => x !== null);
+
+  const where: Child[] = [];
+  if (source === "sample") {
+    where.push(
+      el("p", {}, "Sample data lives in this tab's memory and is gone when you close it."),
+    );
+  } else if (browser?.saved) {
+    where.push(
+      el(
+        "p",
+        {},
+        "In this browser's private storage for this site, on this device only. It isn't encrypted.",
+      ),
+    );
+    if (browser.persisted === true) where.push(el("p", {}, "Your browser has agreed to keep it."));
+    if (browser.persisted === false) {
+      where.push(
+        el(
+          "p",
+          {},
+          "Your browser may clear it if you don't visit for a while (Safari: about a week). Keep your export and a notes file.",
+        ),
+      );
+    }
+    if (browser.usage !== null) {
+      where.push(
+        el("p", {}, `This site uses about ${formatBytes(browser.usage)} in your browser.`),
+      );
+    }
+  } else {
+    where.push(el("p", {}, "Nothing is being saved. It is gone when you close this tab."));
+  }
+
+  const saved = browser?.saved === true;
+  return el(
+    "div",
+    { class: "your-data" },
+    heading("Your data"),
+    backLink(source),
+    section(
+      "What rolodex stores",
+      el(
+        "dl",
+        { class: "totals" },
+        item("People", n(s.contacts)),
+        item("Connections", n(s.connections)),
+        item("People you added", n(s.addedByYou)),
+        item("Notes", n(s.notes)),
+        item("Strengths you set", n(s.strengths)),
+        item("Companies you entered", n(s.roles)),
+        item("Target companies", n(s.targets)),
+        item("Outreach", n(s.outreach)),
+        item("Deletions remembered", n(s.deletedPeople)),
+        item("Imports", n(s.imports)),
+      ),
+      s.latestExport ? el("p", {}, `Latest export: ${formatDate(s.latestExport)}.`) : null,
+      extras.length > 0
+        ? el(
+            "p",
+            {},
+            `${extras.join(" and ").replace(/^./, (c) => c.toUpperCase())} ${extras.length > 1 ? "are" : "is"} saved too.`,
+          )
+        : null,
+    ),
+    section("Where it is", ...where),
+    on &&
+      section(
+        "Back up",
+        el("p", {}, `${lastBackupText(s.lastBackupAt)}.`),
+        el(
+          "p",
+          {},
+          saved
+            ? "Keep your export file too: browsers can clear a site's data. Importing it again is safe, but it won't bring back your notes, strengths, the companies you filled in, the people you added or targets."
+            : "Keep your export file, so you can import it again, and download your notes before you close this tab.",
+        ),
+        el("p", {}, BACKUP_TEXT),
+        el(
+          "div",
+          { class: "actions" },
+          button("Download my notes", on.onDownload),
+          restorePicker(on.onRestore),
+        ),
+      ),
+    section(
+      "Let a deleted person back in",
+      el(
+        "p",
+        {},
+        `Rolodex remembers ${plural(s.deletedPeople, "deletion")} as one-way hashes, so it can't list who they were. Paste a deleted person's LinkedIn profile link to let the next import bring them back.`,
+      ),
+      undeleteForm(source, undelete),
+    ),
+    on &&
+      section(
+        "Delete everything",
+        el(
+          "p",
+          {},
+          saved
+            ? "This removes every contact, import, note and target from this browser. Your export file isn't touched."
+            : "This removes what you imported in this tab.",
+        ),
+        el("div", { class: "actions" }, button("Delete my data", on.onDelete, "button danger")),
+      ),
   );
 }
 
@@ -1047,7 +1247,7 @@ export function noteForm(
       { id: "note-hint", class: "hint" },
       source === "sample"
         ? "Try it out. Changes to sample data are gone when you close or reload this tab."
-        : "Stays on this device and isn't encrypted. LinkedIn can't bring it back, so download a copy from your network page now and then.",
+        : "Stays on this device and isn't encrypted. LinkedIn can't bring it back, so download a copy from Your data now and then.",
     ),
     save,
   );

@@ -51,6 +51,7 @@ const READ_TOOLS = [
   "show_contact",
   "where_people_work",
   "who_at",
+  "your_data",
 ];
 const CHANGE_TOOLS = [
   "add_note",
@@ -107,17 +108,17 @@ const ids = (rows: { id: number }[]) => rows.map((r) => r.id);
 const onlyId = (db: SqlDatabase, name: string) => (show(db, name) as { id: number }).id;
 
 describe("tool list", () => {
-  test("eight read-only tools by default, seventeen when changes are allowed", async () => {
+  test("nine read-only tools by default, eighteen when changes are allowed", async () => {
     const db = await fixtureDb();
     const read = (await (await connect({ db })).listTools()).tools;
-    expect(read).toHaveLength(8);
+    expect(read).toHaveLength(9);
     expect(read.map((t) => t.name).sort()).toEqual(READ_TOOLS);
     for (const t of read) {
       expect(t.annotations).toMatchObject({ readOnlyHint: true, openWorldHint: false });
     }
 
     const all = (await (await connect({ db, allowChanges: true })).listTools()).tools;
-    expect(all).toHaveLength(17);
+    expect(all).toHaveLength(18);
     expect(all.map((t) => t.name).sort()).toEqual([...READ_TOOLS, ...CHANGE_TOOLS].sort());
     for (const t of all.filter((t) => CHANGE_TOOLS.includes(t.name))) {
       expect(t.annotations).toMatchObject({
@@ -275,6 +276,7 @@ describe("read tools", () => {
       await call(client, "remove_target", { company: "Globex" }),
       await call(client, "outreach_list"),
       await call(client, "set_outreach_stage", { id: ada, stage: "contacted" }),
+      await call(client, "your_data"),
     ];
     const one = await call(client, "show_contact", { id: ada });
     for (const r of [...lists, one]) {
@@ -283,6 +285,31 @@ describe("read tools", () => {
     }
     for (const r of lists) expect(r.text).not.toContain("SENTINEL-NOTE");
     expect(one.text).toContain("SENTINEL-NOTE");
+  });
+
+  test("your_data returns counts and size, never a path or file name", async () => {
+    const { db, path } = bunDb();
+    importExport(db, await openExport(FIXTURE_DIR, { exportDate: FIXTURE_DATE }));
+    setNote(db, onlyId(db, "Ada"), { note: "hi", strength: 4 });
+    addTarget(db, "Acme");
+    const client = await connect({ db });
+    const res = await call(client, "your_data");
+    expect(res.error).toBe(false);
+    for (const leak of [path, tmpDir().split("/").slice(0, -1).join("/"), ".db", "rolodex-test-"]) {
+      expect(res.text).not.toContain(leak);
+    }
+    const a = JSON.parse(res.text);
+    expect(a).toMatchObject({
+      contacts: stats(db).contacts,
+      notes: 1,
+      strengths: 1,
+      targets: 1,
+      latestExport: FIXTURE_DATE,
+      lastBackupAt: null,
+      changesAllowed: false,
+    });
+    expect(a.databaseBytes).toBeGreaterThan(0);
+    expect(a.howToDelete).toContain("rolodex data");
   });
 
   test("lists are capped and report the full count", async () => {

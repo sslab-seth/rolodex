@@ -60,6 +60,10 @@
       "description": "Who you've asked for help, where each stands, and who to follow up with today"
     },
     {
+      "name": "your_data",
+      "description": "What rolodex stores about your network, how big it is, and when you last backed it up"
+    },
+    {
       "name": "add_note",
       "description": "Add a line to your note about a person (only if you allow changes)"
     },

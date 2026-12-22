@@ -7,6 +7,7 @@ import {
   addTarget,
   type ContactDetail,
   countByName,
+  dataSummary,
   editPerson,
   fillInList,
   findTarget,
@@ -78,6 +79,8 @@ const instructions = (allowChanges: boolean) =>
     "Lists are capped. When 'shown' is less than 'total', say so.",
     "Email addresses are never returned, only whether one is on file.",
     "If an answer has 'problems', tell the user about them.",
+    "your_data says what rolodex stores and how to back it up or delete it; it never gives the " +
+      "file's location.",
     "To merge or delete people, the user does it in rolodex itself: the web app, or " +
       "rolodex merge and rolodex delete.",
     "list_targets ranks people by strength, then by how close their title is to the role the user " +
@@ -485,6 +488,45 @@ export function createServer(ctx: ServerContext): McpServer {
         byStage: { ...res.byStage },
         shown: people.length,
         people,
+      };
+    },
+  );
+
+  tool(
+    "your_data",
+    "What rolodex stores",
+    "What rolodex stores about the user's network, how big it is, when they last backed it up, " +
+      "and how to back it up or delete it. Never gives the file's location.",
+    {},
+    READ,
+    (db) => {
+      const s = dataSummary(db);
+      // Field by field, and never a path: it would carry the account name.
+      return {
+        whereStored: "In one database file on the user's own computer. Rolodex has no server copy.",
+        contacts: s.contacts,
+        connections: s.connections,
+        addedByYou: s.addedByYou,
+        notes: s.notes,
+        strengths: s.strengths,
+        companiesByYou: s.roles,
+        targets: s.targets,
+        outreach: s.outreach,
+        deletionsRemembered: s.deletedPeople,
+        notSamePairs: s.notSame,
+        imports: s.imports,
+        latestExport: s.latestExport,
+        searchRoleSet: s.searchRoleSet,
+        pitchSet: s.pitchSet,
+        databaseBytes: s.bytes,
+        lastBackupAt: s.lastBackupAt,
+        changesAllowed: ctx.allowChanges,
+        howToBackUp:
+          "In the rolodex web app, Your data > Download my notes, or run: rolodex backup <file.json>. " +
+          "The file isn't encrypted.",
+        howToDelete:
+          "Run rolodex data to see the file, then delete it. Removing the extension doesn't delete it.",
+        howToSeeIt: "Run rolodex data, which shows the file's location.",
       };
     },
   );

@@ -29,7 +29,7 @@ LinkedIn began as a promise that your network was yours. Today it's the platform
 
 | Interface | Use |
 | --- | --- |
-| Web app | Runs in your browser at [rolodex.sethwatson.ai/app/](https://rolodex.sethwatson.ai/app/); the export is read on your device, never uploaded. Dashboard, target companies with who to ask at each and why (ranked for the role you're after, for the whole search or one company), company views, contact detail and your own notes, with sample data to try. With a thin export, fill in each person's company and title by hand, one at a time, most important first. Add people who aren't connections, fix names, merge likely duplicates after reviewing them, and delete or download everything about one person. Outreach: record where each ask stands (contacted, replied, meeting, referral, applied, closed), see who to follow up with today, and draft a message from your pitch to copy into your own. Intro inbox planned |
+| Web app | Runs in your browser at [rolodex.sethwatson.ai/app/](https://rolodex.sethwatson.ai/app/); the export is read on your device, never uploaded. Dashboard, target companies with who to ask at each and why (ranked for the role you're after, for the whole search or one company), company views, contact detail and your own notes, with sample data to try. With a thin export, fill in each person's company and title by hand, one at a time, most important first. Add people who aren't connections, fix names, merge likely duplicates after reviewing them, and delete or download everything about one person. Outreach: record where each ask stands (contacted, replied, meeting, referral, applied, closed), see who to follow up with today, and draft a message from your pitch to copy into your own. A Your data page: what is stored, backup, restore, delete, and letting a deleted person back in. Intro inbox planned |
 | Command line | Import, queries and scripting, with JSON output |
 | Claude and other AI assistants | Ask about your network in chat, through a local MCP server. Read-only by default. [Answers go to the AI provider](#use-it-with-claude) |
 
@@ -57,6 +57,8 @@ rolodex lost-touch --days 180        # people you once talked to, ranked by time
 rolodex where --limit 25             # where your connections work now
 rolodex show "Ada"                   # one contact: job history and interaction counts
 rolodex stats                        # totals and import history
+rolodex data                         # what rolodex stores, where, and the last backup
+rolodex data --open                  # open the folder
 rolodex target add Acme              # companies you want to work for
 rolodex search-role "Product Manager"   # the job you're after: ranks who to ask
 rolodex target add Hooli --role "Staff Engineer"   # a different role at one company
@@ -110,9 +112,9 @@ The extension has been tested in Claude Desktop on macOS, but not yet on Windows
 
 **Claude Code:** `claude mcp add rolodex -- rolodex mcp`. Other assistants can run `rolodex mcp` as a stdio server.
 
-**Changes are off by default.** Turn on **Let Claude make changes** in the extension's settings, or run `rolodex mcp --allow-changes`, to let Claude add notes, set strengths, save a person's company and title (`set_role`), add or remove target companies, set the role you're after (`set_search_role`, or `add_target` with a role), add a person (`add_person`), fix a person's details (`edit_person`) and record outreach stages (`set_outreach_stage`). Claude can't merge or delete people: you do that in rolodex itself. Notes added this way are in the database on your computer, not in the web app.
+**Changes are off by default.** Turn on **Let Claude make changes** in the extension's settings, or run `rolodex mcp --allow-changes`, to let Claude add notes, set strengths, save a person's company and title (`set_role`), add or remove target companies, set the role you're after (`set_search_role`, or `add_target` with a role), add a person (`add_person`), fix a person's details (`edit_person`) and record outreach stages (`set_outreach_stage`). Claude can't merge or delete people: you do that in rolodex itself. Notes added this way are in the database on your computer, not in the web app. `your_data`, which is always on, says what is stored and how to back it up or delete it, with counts and sizes but never the file's location.
 
-**What is sent.** Rolodex itself makes no network calls, but whatever it answers becomes part of your chat and goes to the AI provider: names, employers, job titles, profile links, contact dates and strengths, plus your note about a person when that person is looked up. Email addresses from your export are never sent. See [docs/PRIVACY.md](docs/PRIVACY.md#using-rolodex-with-an-ai-assistant).
+**What is sent.** Rolodex itself makes no network calls, but whatever it answers becomes part of your chat and goes to the AI provider: names, employers, job titles, profile links, contact dates and strengths, plus your note about a person when that person is looked up. `your_data` sends counts, the database size and the last backup date, never the file's location. Email addresses from your export are never sent. See [docs/PRIVACY.md](docs/PRIVACY.md#using-rolodex-with-an-ai-assistant).
 
 ## Development
 

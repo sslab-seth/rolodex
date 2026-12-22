@@ -37,6 +37,7 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 - Outreach with follow-ups: record where asking each person for help stands (contacted, replied, meeting, referral, applied or closed) with `rolodex reach`, on each contact's page in the web app, or with `set_outreach_stage` in the Claude extension. "Contacted" sets a follow-up 5 business days later, which you can move or clear. `rolodex outreach --due`, the web app's Outreach page and dashboard, and `outreach_list` show who to follow up with today; target companies show each person's stage. Rolodex stores stages and dates, never messages.
 - Your pitch (`rolodex pitch`, or the Outreach page) and drafts (`rolodex draft`, or **Draft a message** on a contact's page): a short message and a blurb the contact can forward, built from your pitch, the role you're after at that company and the company. Drafts are made when you ask and never stored; rolodex never sends anything. The sample data has a pitch and three people at different stages.
+- Your data: a **Your data** page in the web app (`#/data`) shows what rolodex stores, where, the space the site uses, whether the browser agreed to keep it and when you last downloaded your notes, and lets a deleted person back in by profile link. `rolodex data` prints the database file's location and size, what it holds and the last backup, and `--open` opens its folder. The Claude extension's read tool `your_data` answers the same, without the file's location.
 
 ### Changed
 
@@ -63,9 +64,11 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 - The one-person file (`rolodex export-person`) is now version 2 and includes outreach.
 - `show --json` and the web app's contact data also return `outreach`; `target list --json` returns `outreach` on each path; `backup --json` also returns `outreach`, and `restore --json` returns `outreachRestored`, `outreachKept` and `pitchRestored`. The Claude extension's `show_contact` and `list_targets` return outreach stages and dates.
 - Errors about outreach have their own codes: `BAD_STAGE`, `BAD_DATE`, `PITCH_TOO_LONG` and `NO_OUTREACH`.
+- Restore notes and Delete my data moved from the dashboard to the Your data page; the dashboard keeps a summary with the last backup and Download my notes. The web app's `backup` reply also returns `empty`. Rolodex records when you last made a notes file (`rolodex backup`, or a download that isn't empty).
 
 ### Fixed
 
+- Download my notes said there was nothing to download for someone with only outreach, deletions, a search role or a pitch.
 - Two copies of rolodex can now open a new database at the same time; one of them used to fail.
 - Opening browser storage while another tab holds it can no longer delete the saved data.
 - Searching by name now finds names with accented capitals: "ñandú" finds "Ñandú". SQLite only lowercased A to Z.

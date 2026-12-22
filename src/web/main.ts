@@ -6,6 +6,7 @@ import { readDrop, readPick } from "./files";
 import type { Api, ImportInput, Source } from "./protocol";
 import {
   addPersonView,
+  type BrowserStorage,
   backupCounts,
   blockedView,
   button,
@@ -14,6 +15,7 @@ import {
   contactRoleLine,
   contactView,
   dashboardView,
+  dataView,
   dateView,
   deleteDialog,
   deletePersonDialog,
@@ -242,17 +244,37 @@ async function pageView(source: Source, page: Page): Promise<HTMLElement> {
       ]);
       return searchView(source, page.text, found, isThin(stats));
     }
+    case "data": {
+      const [summary, browser] = await Promise.all([
+        client.request("dataSummary", source, {}),
+        source === "mine" ? browserStorage() : Promise.resolve(null),
+      ]);
+      return dataView(
+        source,
+        summary,
+        browser,
+        source === "mine"
+          ? {
+              onDownload: () => void downloadAndShow(),
+              onRestore: (file) => void restoreNotes(file),
+              onDelete: confirmDelete,
+            }
+          : null,
+        (link) => undeleteLink(source, link),
+      );
+    }
     case "fill":
       return fillPage(source, await client.request("fillInList", source, { limit: FILL_BATCH }));
     case "home": {
       const day = today();
-      const [stats, where, lostTouch, targets, suggestions, outreach] = await Promise.all([
+      const [stats, where, lostTouch, targets, suggestions, outreach, summary] = await Promise.all([
         client.request("stats", source, {}),
         client.request("where", source, { limit: 25 }),
         client.request("lostTouch", source, { limit: 10 }),
         client.request("targets", source, { today: day }),
         client.request("mergeSuggestions", source, {}),
         client.request("outreach", source, { today: day, dueOnly: true }),
+        client.request("dataSummary", source, {}),
       ]);
       if (source === "mine" && stats.imports.length === 0) return startView(importer());
       const thin = isThin(stats);
@@ -267,14 +289,13 @@ async function pageView(source: Source, page: Page): Promise<HTMLElement> {
           fill,
           duplicates: duplicatesSection(source, suggestions, (s) => void reviewMerge(source, s)),
           followUps: outreach.due,
+          summary,
         },
         source === "mine"
           ? {
               importer: importer(),
               saved: storage === "opfs",
-              onDownload: () => void downloadNotes().then((line) => notify([line])),
-              onRestore: (file) => void restoreNotes(file),
-              onDelete: confirmDelete,
+              onDownload: () => void downloadAndShow(),
             }
           : null,
       );
@@ -650,19 +671,75 @@ async function addCompany(source: Source, company: string, control: HTMLElement)
   }
 }
 
-/** Start the download. Resolves to a line saying what happened; never rejects. */
-async function downloadNotes(): Promise<string> {
+/** Start the download. Resolves to a line saying what happened, and whether a file was made. */
+async function download(): Promise<{ line: string; saved: boolean }> {
   try {
     await ensureSameData("mine");
-    const { text, people, roles, targets, added } = await client.request("backup", "mine", {});
-    if (people + roles + targets + added === 0) {
-      return "You have no notes, strengths, companies, targets or people you added to download yet.";
+    const { text, people, roles, targets, added, empty } = await client.request(
+      "backup",
+      "mine",
+      {},
+    );
+    if (empty) {
+      return {
+        line: "You have nothing to download yet: no notes, companies, targets, outreach or people you added.",
+        saved: false,
+      };
     }
     saveFile(text, `rolodex-notes-${today()}.json`);
-    return `Downloading ${backupCounts(people, roles, targets, added)}. Check the file is there before you delete anything.`;
+    return {
+      line: `Downloading ${backupCounts(people, roles, targets, added)}. Check the file is there before you delete anything.`,
+      saved: true,
+    };
   } catch (e) {
     if (isCode(e, "WORKER_FAILED") || isCode(e, "NOT_OPEN")) workerLost();
-    return `The download didn't work. ${errorText(e)}`;
+    return { line: `The download didn't work. ${errorText(e)}`, saved: false };
+  }
+}
+
+/** For the delete dialog: the line only. Never rejects. */
+const downloadNotes = async (): Promise<string> => (await download()).line;
+
+/** From a page's Download button: say what happened, and redraw so the last backup shows. */
+async function downloadAndShow(): Promise<void> {
+  const { line, saved } = await download();
+  const route = parseRoute(location.hash);
+  if (saved && route.source === "mine") goAndSay("mine", route.page, [line]);
+  else notify([line]);
+}
+
+/** What the browser says about its storage. Missing APIs and refusals are unknown (null). */
+async function browserStorage(): Promise<BrowserStorage> {
+  const ask = <T>(f: () => Promise<T> | undefined): Promise<T | null> =>
+    Promise.resolve()
+      .then(f)
+      .then((v) => v ?? null)
+      .catch(() => null);
+  const [persisted, estimate] = await Promise.all([
+    ask(() => navigator.storage?.persisted?.()),
+    ask(() => navigator.storage?.estimate?.()),
+  ]);
+  return {
+    saved: storage === "opfs",
+    persisted: typeof persisted === "boolean" ? persisted : null,
+    usage: typeof estimate?.usage === "number" ? estimate.usage : null,
+  };
+}
+
+/** Let a deleted person back in. The link is never shown back: it is untrusted text. */
+async function undeleteLink(source: Source, link: string): Promise<boolean | null> {
+  try {
+    await ensureSameData(source);
+    const done = await client.request("undelete", source, { profileUrl: link });
+    notify([
+      done
+        ? "Done. The next import that lists them brings them back."
+        : "No deleted person has that profile link. Nothing was changed.",
+    ]);
+    return done;
+  } catch (e) {
+    fail(e);
+    return null;
   }
 }
 
@@ -686,16 +763,23 @@ async function restoreNotes(file: File): Promise<void> {
 
 /** Lines to show once the next hashchange has drawn its page (it clears the status). */
 let carried: string[] | null = null;
+let carriedKind: "info" | "error" = "info";
 
 /** Go to a page and say something there. */
-function goAndSay(source: Source, page: Page, lines: string[]): void {
+function goAndSay(
+  source: Source,
+  page: Page,
+  lines: string[],
+  kind: "info" | "error" = "info",
+): void {
   const hash = hashFor(source, page);
   if (location.hash !== hash) {
     carried = lines;
+    carriedKind = kind;
     location.hash = hash;
     return;
   }
-  notify(lines);
+  notify(lines, kind);
   // Same address: redraw in place, unless that would lose something typed.
   if (!unsavedForm() || window.confirm(LEAVE)) void render();
 }
@@ -990,8 +1074,8 @@ async function deleteData(): Promise<void> {
   }
   restart();
   busy = false;
-  go("mine", { name: "home" });
-  notify(...message);
+  // From the Your data page the address changes, which clears the status: carry the message.
+  goAndSay("mine", { name: "home" }, ...message);
 }
 
 // --- Events ---
@@ -1008,7 +1092,7 @@ window.addEventListener("hashchange", () => {
     if (!window.confirm(LEAVE)) {
       // The address has already changed. Put it back; this fires no hashchange.
       history.pushState(null, "", shownHash || "#/");
-      if (carried) notify(carried);
+      if (carried) notify(carried, carriedKind);
       carried = null;
       return;
     }
@@ -1016,8 +1100,9 @@ window.addEventListener("hashchange", () => {
     for (const f of view.querySelectorAll("[data-unsaved]")) f.removeAttribute("data-unsaved");
   }
   shownHash = location.hash;
-  if (!busy) notify(carried ?? []);
+  if (!busy) notify(carried ?? [], carriedKind);
   carried = null;
+  carriedKind = "info";
   void render();
 });
 
