@@ -14,6 +14,7 @@ import {
   openExportBytes,
   type SqlDatabase,
   setNote,
+  setSearchRole,
   show,
   stats,
   where,
@@ -54,6 +55,7 @@ const CHANGE_TOOLS = [
   "edit_person",
   "remove_target",
   "set_role",
+  "set_search_role",
   "set_strength",
 ];
 
@@ -100,7 +102,7 @@ const ids = (rows: { id: number }[]) => rows.map((r) => r.id);
 const onlyId = (db: SqlDatabase, name: string) => (show(db, name) as { id: number }).id;
 
 describe("tool list", () => {
-  test("seven read-only tools by default, fourteen when changes are allowed", async () => {
+  test("seven read-only tools by default, fifteen when changes are allowed", async () => {
     const db = await fixtureDb();
     const read = (await (await connect({ db })).listTools()).tools;
     expect(read).toHaveLength(7);
@@ -110,7 +112,7 @@ describe("tool list", () => {
     }
 
     const all = (await (await connect({ db, allowChanges: true })).listTools()).tools;
-    expect(all).toHaveLength(14);
+    expect(all).toHaveLength(15);
     expect(all.map((t) => t.name).sort()).toEqual([...READ_TOOLS, ...CHANGE_TOOLS].sort());
     for (const t of all.filter((t) => CHANGE_TOOLS.includes(t.name))) {
       expect(t.annotations).toMatchObject({
@@ -126,6 +128,84 @@ describe("tool list", () => {
     const outcome = await call(client, "add_target", { company: "Hooli" }).catch(() => "refused");
     if (outcome !== "refused") expect((outcome as { error: boolean }).error).toBe(true);
     expect(listTargets(db)).toEqual([]);
+  });
+});
+
+describe("who to ask (F-210)", () => {
+  test("list_targets returns role, closeness and allowlisted reasons", async () => {
+    const db = await fixtureDb();
+    addTarget(db, "Acme");
+    setNote(db, onlyId(db, "Ada"), { strength: 4, note: "SENTINEL-NOTE" });
+    const client = await connect({ db });
+    const none = (await ask(client, "list_targets")).targets[0];
+    expect(none.rankedFor).toBeNull();
+    expect(none.noTitle).toBeUndefined();
+    expect(none.paths[0].closeness).toBeNull();
+
+    setSearchRole(db, "Product Manager");
+    const raw = await call(client, "list_targets");
+    expect(raw.text).not.toContain("SENTINEL-NOTE");
+    expect(raw.text).not.toContain("@");
+    const acme = JSON.parse(raw.text).targets[0];
+    expect(acme).toMatchObject({
+      company: "Acme",
+      rankedFor: { title: "Product Manager", source: "search" },
+      noTitle: 0,
+    });
+    // Ada: 4 (yours), another role. Ben: estimated 2, plus 1 for the same role.
+    expect(acme.paths.map((p: { name: string }) => p.name)).toEqual(["Ada Example", "Ben Sample"]);
+    expect(acme.paths[0].closeness).toBe("different");
+    expect(acme.paths[1]).toMatchObject({
+      closeness: "same",
+      reasons: [
+        { kind: "strength", value: 2, source: "estimate" },
+        { kind: "role", closeness: "same" },
+        { kind: "lead" },
+        { kind: "contact", last: "2025-01-15" },
+      ],
+    });
+    for (const p of acme.paths) {
+      for (const r of p.reasons) {
+        const allowed = ["kind", "value", "source", "closeness", "last"];
+        expect(Object.keys(r).every((k) => allowed.includes(k))).toBe(true);
+      }
+    }
+  });
+
+  test("set_search_role and add_target with role (changes allowed only)", async () => {
+    const db = await fixtureDb();
+    const read = await connect({ db });
+    const refused = await call(read, "set_search_role", { role: "PM" }).catch(() => "refused");
+    if (refused !== "refused") expect((refused as { error: boolean }).error).toBe(true);
+
+    const client = await connect({ db, allowChanges: true });
+    expect(await ask(client, "set_search_role", { role: " Product  Manager " })).toMatchObject({
+      role: "Product Manager",
+      cleared: false,
+    });
+    expect(
+      await ask(client, "add_target", { company: "Acme", role: "Staff Engineer" }),
+    ).toMatchObject({
+      added: true,
+      role: "Staff Engineer",
+    });
+    expect((await ask(client, "list_targets")).targets[0].rankedFor).toEqual({
+      title: "Staff Engineer",
+      source: "target",
+    });
+    expect(await ask(client, "add_target", { company: "acme", role: "" })).toMatchObject({
+      added: false,
+      role: null,
+    });
+    expect((await ask(client, "list_targets")).targets[0].rankedFor.source).toBe("search");
+    expect(await ask(client, "set_search_role", { role: "" })).toMatchObject({
+      role: null,
+      cleared: true,
+    });
+    expect((await ask(client, "list_targets")).targets[0].rankedFor).toBeNull();
+    const bad = await call(client, "set_search_role", { role: "&&" });
+    expect(bad.error).toBe(true);
+    expect(bad.text).not.toContain("&&");
   });
 });
 

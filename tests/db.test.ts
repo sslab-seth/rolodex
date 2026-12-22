@@ -11,17 +11,22 @@ afterEach(cleanup);
 
 const mode = (p: string) => statSync(p).mode & 0o777;
 
-/** Rows read before an upgrade, as they read after it: version 5 adds three empty contact columns. */
-const withV5Columns = (tables: string[], before: unknown[][]) =>
+/**
+ * Rows read before an upgrade, as they read after it: version 5 adds three empty contact
+ * columns (from a file older than 5), and version 6 an empty target role.
+ */
+const withNewColumns = (tables: string[], before: unknown[][], from = 1) =>
   before.map((rows, i) =>
-    tables[i] === "contacts"
+    tables[i] === "contacts" && from < 5
       ? rows.map((r) => ({
           ...(r as object),
           added_at: null,
           how_known: null,
           name_by_you_at: null,
         }))
-      : rows,
+      : tables[i] === "targets"
+        ? rows.map((r) => ({ ...(r as object), role: null }))
+        : rows,
   );
 
 describe("openDb", () => {
@@ -53,7 +58,7 @@ describe("openDb", () => {
 
   test("migrates to the current version", () => {
     const { db } = freshDb();
-    expect(SCHEMA_VERSION).toBe(5);
+    expect(SCHEMA_VERSION).toBe(6);
     expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(
       SCHEMA_VERSION,
     );
@@ -105,7 +110,7 @@ describe("openDb", () => {
       SCHEMA_VERSION,
     );
     expect(tables.map((t) => db.all(`SELECT * FROM ${t} ORDER BY rowid`))).toEqual(
-      withV5Columns(tables, before),
+      withNewColumns(tables, before),
     );
     expect(db.all("SELECT * FROM contact_notes")).toEqual([]);
     expect(db.all("SELECT * FROM targets")).toEqual([]);
@@ -135,7 +140,7 @@ describe("openDb", () => {
       SCHEMA_VERSION,
     );
     expect(tables.map((t) => db.all(`SELECT * FROM ${t} ORDER BY rowid`))).toEqual(
-      withV5Columns(tables, before),
+      withNewColumns(tables, before),
     );
     expect(db.all("SELECT * FROM contact_roles")).toEqual([]);
     expect(
@@ -203,12 +208,35 @@ describe("openDb", () => {
     raw.close();
 
     const db = openDb(path);
-    expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(5);
+    expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(6);
     expect(tables.map((t) => db.all(`SELECT * FROM ${t} ORDER BY rowid`))).toEqual(
-      withV5Columns(tables, before),
+      withNewColumns(tables, before),
     );
     expect(db.all("SELECT * FROM deleted_people")).toEqual([]);
     expect(db.all("SELECT * FROM merge_dismissed")).toEqual([]);
+    db.close();
+  });
+
+  test("upgrades a version 5 file: targets gain an empty role", () => {
+    const path = join(tmpDir(), "v5.db");
+    const raw = new Database(path);
+    for (const v of [1, 2, 3, 4, 5]) raw.exec(MIGRATIONS[v] as string);
+    raw.exec("PRAGMA user_version = 5");
+    raw.exec(`
+      INSERT INTO contacts (id, profile_key, first_name, is_connection, added_at) VALUES
+        (1, 'person:0123456789abcdef', 'A', 0, '2026-12-20T00:00:00.000Z');
+      INSERT INTO targets VALUES (1, 'Acme', 'acme', '2026-12-16T00:00:00.000Z');
+    `);
+    const tables = ["contacts", "targets"];
+    const before = tables.map((t) => raw.query(`SELECT * FROM ${t} ORDER BY rowid`).all());
+    raw.close();
+
+    const db = openDb(path);
+    expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(6);
+    expect(tables.map((t) => db.all(`SELECT * FROM ${t} ORDER BY rowid`))).toEqual(
+      withNewColumns(tables, before, 5),
+    );
+    expect(db.get("SELECT role FROM targets")).toEqual({ role: null });
     db.close();
   });
 

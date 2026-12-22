@@ -10,6 +10,7 @@ Start with `README.md` and `docs/ARCHITECTURE.md`. Run `bun run check` before co
 - Every table with a `contact_id` is listed in `CONTACT_TABLES` (`src/core/people.ts`). Delete and merge go through that list, so a new table must be added there.
 - MCP answers are built field by field (`src/mcp/server.ts`). A field added to the core never reaches the assistant on its own, and email addresses are never sent.
 - The web app words errors by `code` only (`errorText`, `src/web/views.ts`). An error the page must explain needs its own code; never match on a message.
+- `printTable` (`src/cli/format.ts`) cuts cells at 40 characters. Put long text (reasons, notes) on lines under the table, not in a column.
 - In the web app, `hashchange` clears the status line. To navigate and then show a message, use `goAndSay()` (`src/web/main.ts`), not `go()` followed by `notify()`.
 
 ## Tests
@@ -17,4 +18,5 @@ Start with `README.md` and `docs/ARCHITECTURE.md`. Run `bun run check` before co
 - `freshDb()` (`tests/helpers.ts`) gives bun:sqlite, or SQLite WASM under `ROLODEX_TEST_ADAPTER=wasm`. A core test file that uses it belongs in the `test:wasm` script in `package.json`.
 - Imports skip an export whose content hash they have seen. To import "again" in a core test, pass `{ ...src, sha256: "something-new" }` to `importExport`. In a CLI test, change a fixture row with `withEdit` and `writeFolder`.
 - A new column on `contacts` breaks the "upgrades a version N file" tests in `tests/db.test.ts`, which compare `SELECT *`. Extend `withV5Columns` there.
+- A thin export after a full one keeps every earlier company and title (dated history). To get a person with no title at a company, add them by hand with a company and no title.
 - Tests use synthetic data only.

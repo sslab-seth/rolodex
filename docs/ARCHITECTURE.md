@@ -36,7 +36,7 @@ flowchart TB
 | Spaces adapter | AT Protocol OAuth sign-in, Space creation and membership, pull-based sync, optional app-level encryption. Isolated so changes to the Spaces beta touch one module. |
 | Web app | Runs in the browser. The core runs client-side, with SQLite WASM stored in OPFS (the browser's private file storage), so the export is never uploaded. Served as static files by a Cloudflare Worker at rolodex.sethwatson.ai; the same build is the public demo with synthetic data. Plain TypeScript and DOM calls, no UI framework. |
 | CLI | Import, queries and scripting, with JSON output. |
-| MCP server | stdio. Seven read-only tools; five change tools behind an explicit setting. Run by `rolodex mcp`, and packaged as a `.mcpb` extension for Claude Desktop. |
+| MCP server | stdio. Seven read-only tools; eight change tools behind an explicit setting. Run by `rolodex mcp`, and packaged as a `.mcpb` extension for Claude Desktop. |
 
 ## Stack
 
@@ -66,8 +66,9 @@ flowchart TB
 | `src/core/notes.ts` | A note and a strength (1-5) per contact, and the estimated strength (1-4) shown until the user sets one. |
 | `src/core/roles.ts` | The company and title the user enters for a contact (one per contact; it wins as the current job, except that a title-only role keeps the imported company, and no import changes it), and the fill-in list: connections with no company, strongest first. |
 | `src/core/people.ts` | People the user adds by hand, name fixes, delete and undelete (deletions remembered as one-way hashes), merge suggestions (worked out on demand, never stored), merge, "not the same person", and the one-person record. `CONTACT_TABLES` lists every table with a `contact_id`; delete and merge go through it. |
-| `src/core/targets.ts` | Target companies: whole-word matching (no typo matching, unlike `whoAt`) and ranked paths into each. |
-| `src/core/backup.ts` | Notes, strengths, hand-entered roles, targets, hand-added people, fixed names, deletions (hashes) and not-same pairs as versioned JSON (file version 3; versions 1 and 2 still restore), keyed by `profile_key`. Restoring applies deletions first. Checks every field of a file before merging it in one transaction. |
+| `src/core/closeness.ts` | How close a job title is to the role the user is after: `same`, `related`, `different` or `unknown`, plus whether the title is a lead (manager, director, head, VP, chief). Word-based: accents dropped, a short synonym list ("SWE" is a software engineer, "PM" a product manager), seniority words ignored. No fuzzy matching, so every rank has a reason the user can check. |
+| `src/core/targets.ts` | Target companies: whole-word matching (no typo matching, unlike `whoAt`), the role the user is after (for the whole search, or one target), and who to ask at each: ranked paths with their reasons as data (`PathReason`), which each interface words. |
+| `src/core/backup.ts` | Notes, strengths, hand-entered roles, targets and the roles wanted (for the search and per target), hand-added people, fixed names, deletions (hashes) and not-same pairs as versioned JSON (file version 4; versions 1 to 3 still restore), keyed by `profile_key`. A role wanted is restored only where there is none. Restoring applies deletions first. Checks every field of a file before merging it in one transaction. |
 | `src/core/index.ts` | Portable API: no Bun or Node APIs (`tests/portable.test.ts` checks). Interfaces add the runtime pieces from `bun.ts` (CLI), `node.ts` (Claude Desktop extension) or `browser.ts` (web app). |
 | `src/core/bun.ts`, `src/core/bun/` | Bun entry point: the portable API, the `bun:sqlite` driver and the shared file code below. |
 | `src/core/node.ts`, `src/core/node/` | Node entry point with the `node:sqlite` driver (`sqlite.ts`), and the file code Bun shares: `openDbFile` (file 0600, folder 0700, WAL), `openExport(path)`, notes files and `defaultDbPath`. Nothing the CLI or web app loads may import `node/sqlite.ts`. |
@@ -98,18 +99,18 @@ flowchart TB
 - **Two copies can start at once.** Both file drivers take the write lock when a transaction begins, migrations read the version again once they hold it, and the switch to WAL is retried, because SQLite's busy timeout doesn't cover it.
 - **One bundled file.** `node:sqlite` is loaded when the database opens, not imported, so a Node without it can still say "update Claude Desktop".
 
-## Schema (v5)
+## Schema (v6)
 
 | Table | Holds |
 | --- | --- |
-| `meta` | Key/value settings, such as `self_url` (your own profile, never stored as a contact) and `mcp_notes_sha`. |
+| `meta` | Key/value settings, such as `self_url` (your own profile, never stored as a contact), `mcp_notes_sha` and `search_role` (the role the user is after for the whole search). |
 | `imports` | One row per export: content hash (unique, so re-imports are no-ops), kind, export date, counts. |
 | `contacts` | One row per person, keyed by normalized profile URL (`noprofile:<hash>` when the export has none, `person:<16 hex>` for someone the user added by hand, whose link, if any, is in `profile_url`). Names and email only change when a new value is non-empty, and names never once the user fixed them (`name_by_you_at`). `added_at` is set only for hand-added people (`is_connection = 0`), and `how_known` says how the user knows them. |
 | `employment_observations` | One row per (contact, company, title, import), dated by the export date. Blank rows record nothing, so thin exports cannot erase history. |
 | `interactions` | Message, invitation and endorsement metadata: kind, direction, time. A unique source key stops overlapping exports from double-counting. |
 | `contact_notes` | The user's strength (1-5) and note for a contact, with the date they changed. Imports never touch it. |
 | `contact_roles` | The company and title the user entered for a contact, with the date they changed. One per contact; company or title may be blank, not both. Imports never touch it. |
-| `targets` | Companies the user wants to work for, unique by normalized name. |
+| `targets` | Companies the user wants to work for, unique by normalized name, with `role`: the role the user is after there, or null for the search-wide one. |
 | `deleted_people` | SHA-256 of a deleted person's LinkedIn key and link (never the key itself). Imports skip a row whose key or link hash is listed; `rolodex undelete <link>` removes one. |
 | `merge_dismissed` | Pairs the user said are not the same person, by `profile_key` (ids change when data is imported again). |
 | `employment` (view) | Every job on record: the imported observations, plus the hand-entered role (`manual = 1`). Used by who-at, company matching and job history. |
@@ -117,8 +118,12 @@ flowchart TB
 
 ## Ranking paths into a target
 
-1. Strength: the user's own, or the estimate (1 with no interactions; otherwise 2, plus 1 for contact both ways, plus 1 for contact in the last 12 months). A former employee counts one lower.
-2. Ties go to current employees, then the most interactions, then the latest contact.
+Each target is ranked for its own role, else the search-wide role, else none (`rankedFor` says which).
+
+1. Score: strength (the user's own, or the estimate: 1 with no interactions; otherwise 2, plus 1 for contact both ways, plus 1 for contact in the last 12 months). A former employee counts one lower. With a role set, the same role counts one higher: for a referral the relationship matters most, so the role lifts a person by one step and otherwise breaks ties.
+2. Ties go to the closer role (same, related, different, then no title on record), then the more recent contact (the last 12 months, the last 3 years, then earlier or never), then current employees, the most interactions, the latest contact, name and id.
+
+Each path carries its reasons (strength, former, role, no title, lead, recent or last contact, added by you), never a note or an email address. People with no title on record are counted (`noTitle`) and pointed to the fill-in list, never dropped.
 
 ## Key decisions
 

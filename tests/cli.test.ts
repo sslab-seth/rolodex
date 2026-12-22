@@ -153,6 +153,75 @@ describe("cli", () => {
     expect((await mine("show", "Ada")).out).toBe(plain);
   });
 
+  test("search-role sets, shows and clears; target role overrides; target list shows Why", async () => {
+    const t = makeIo();
+    await main(IMPORT, t.io);
+    const run = async (...argv: string[]) => {
+      const r = makeIo();
+      r.io.env = t.io.env;
+      const code = await main(argv, r.io);
+      return { code, out: r.out(), err: r.err() };
+    };
+    expect((await run("search-role")).out).toContain("No role set");
+    expect((await run("target", "add", "Acme")).out).toBe("Added Acme.\n");
+    const before = (await run("target", "list")).out;
+    expect(before).toContain("Why Ada Example: ");
+    expect(before).toContain("rolodex search-role");
+    expect(before).not.toContain("Ranked for");
+
+    expect((await run("search-role", "Product", "Manager")).out).toBe(
+      "Set the role you're after: Product Manager\n",
+    );
+    expect(JSON.parse((await run("search-role", "--json")).out)).toEqual({
+      role: "Product Manager",
+    });
+    const ranked = (await run("target", "list")).out;
+    expect(ranked).toContain("  Ranked for: Product Manager (your search)\n");
+    // Ada: estimated 4, another role. Ben: estimated 2, plus 1 for the same role. Ada stays first.
+    expect(ranked).toContain("  Why Ada Example: estimated 4 of 5; in touch in the last year\n");
+    const list = JSON.parse((await run("target", "list", "--json")).out);
+    expect(list[0].rankedFor).toEqual({ title: "Product Manager", source: "search" });
+    expect(list[0].paths.map((p: { closeness: string }) => p.closeness)).toEqual([
+      "different",
+      "same",
+    ]);
+    expect(list[0].paths[1].reasons).toEqual([
+      { kind: "strength", value: 2, yours: false },
+      { kind: "role", closeness: "same" },
+      { kind: "lead" },
+      { kind: "contact", last: "2025-01-15T12:00:00Z" },
+    ]);
+
+    expect((await run("target", "role", "acme", "--role", "Staff Engineer")).out).toBe(
+      "Acme: ranked for Staff Engineer.\n",
+    );
+    expect((await run("target", "list")).out).toContain(
+      "Ranked for: Staff Engineer (this company)",
+    );
+    expect((await run("target", "role", "acme")).out).toBe("Acme: ranked for Staff Engineer.\n");
+    expect((await run("target", "role", "acme", "--clear")).out).toBe(
+      "Acme: ranked for Product Manager (your search).\n",
+    );
+    expect((await run("target", "add", "Globex", "--role", "Recruiter")).out).toBe(
+      "Added Globex. Ranked for Recruiter.\n",
+    );
+    expect((await run("search-role", "--clear")).out).toContain("Cleared the role");
+    expect(JSON.parse((await run("search-role", "--json")).out)).toEqual({ role: null });
+
+    for (const [cmd, code] of [
+      [["search-role", "&&"], 2],
+      [["search-role", "x", "--clear"], 2],
+      [["target", "role", "Hooli", "--role", "PM"], 1],
+      [["target", "role", "acme", "--role", "PM", "--clear"], 2],
+      [["target", "list", "--role", "PM"], 2],
+      [["target", "remove", "acme", "--clear"], 2],
+    ] as [string[], number][]) {
+      const r = await run(...cmd);
+      expect({ cmd, code: r.code }).toEqual({ cmd, code });
+      expect(r.err).toStartWith("rolodex: ");
+    }
+  });
+
   test("note and target mistakes", async () => {
     const t = makeIo();
     await main(IMPORT, t.io);
@@ -533,7 +602,7 @@ describe("cli", () => {
     const cli = ["bun", join(import.meta.dir, "..", "src", "cli", "main.ts"), "mcp"];
     for (const [flags, tools] of [
       [[], 7],
-      [["--allow-changes"], 14],
+      [["--allow-changes"], 15],
     ] as const) {
       const p = startMcp([...cli, ...flags, "--db", t.dbPath], {});
       await p.initialize();

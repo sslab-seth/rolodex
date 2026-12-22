@@ -6,6 +6,7 @@ import type {
   FillInRow,
   ImportResult,
   LostTouchRow,
+  PathReason,
   RestoreResult,
   Stats,
   Target,
@@ -120,6 +121,9 @@ const ERROR_TEXT: Record<string, string> = {
     "That notes file was made by a newer version of rolodex. Reload the page to update, then try again.",
   WORKER_FAILED: "Rolodex stopped unexpectedly. Try again, or reload the page.",
   NOT_OPEN: "Rolodex stopped unexpectedly. Try again, or reload the page.",
+  ROLE_EMPTY: "Type a job title, such as Product Manager. Leave it blank to clear it.",
+  ROLE_TOO_LONG: `A role can have up to ${MAX_ROLE_CHARS} characters.`,
+  TARGET_NOT_FOUND: "That company isn't on your target list any more. Reload the page.",
 };
 
 /** Plain wording for an error, by code. Never the underlying message, which may be CLI phrasing. */
@@ -178,6 +182,12 @@ export function restoreSummary(r: RestoreResult): string[] {
       `Kept what you already had for ${plural(r.kept + r.rolesKept, "note or company", "notes or companies")}, because it's the same or newer.`,
     );
   }
+  if (r.searchRoleRestored) lines.push("Restored the role you're after.");
+  if (r.rolesForTargets > 0) {
+    lines.push(
+      `Restored the role you're after at ${plural(r.rolesForTargets, "target company", "target companies")}.`,
+    );
+  }
   if (r.peopleAdded > 0) {
     lines.push(`Added ${plural(r.peopleAdded, "person", "people")} you had added by hand.`);
   }
@@ -199,6 +209,47 @@ export function restoreSummary(r: RestoreResult): string[] {
 
 const strengthText = (p: { strength: number | null; estimate: number }) =>
   p.strength === null ? `${p.estimate} of 5 (estimate)` : `${p.strength} of 5 (yours)`;
+
+const monthFormat = new Intl.DateTimeFormat("en-US", {
+  month: "short",
+  year: "numeric",
+  timeZone: "UTC",
+});
+
+/** One reason a person is a good path into a target (F-210). `role` is the role ranked for. */
+export function reasonText(r: PathReason, role: string): string {
+  switch (r.kind) {
+    case "strength":
+      if (!r.yours) return `estimated ${r.value} of 5`;
+      return r.value >= 4
+        ? `you know them well (${r.value} of 5, yours)`
+        : `strength ${r.value} of 5 (yours)`;
+    case "former":
+      return "used to work there";
+    case "role":
+      return r.closeness === "same"
+        ? `same role as the ${role} you're after`
+        : `related to the ${role} you're after`;
+    case "no-title":
+      return "no title on record: fill it in";
+    case "lead":
+      return "senior: may be hiring";
+    case "recent":
+      return "in touch in the last year";
+    case "contact": {
+      const ms = Date.parse(r.last);
+      return Number.isNaN(ms) ? "in touch before" : `last in touch ${monthFormat.format(ms)}`;
+    }
+    case "no-contact":
+      return "no messages on record";
+    case "added-by-you":
+      return "you added them";
+  }
+}
+
+/** A path's reasons, joined with a middle dot. */
+const whyText = (p: TargetPath, role: string) =>
+  p.reasons.map((r) => reasonText(r, role)).join(" · ");
 
 /** A link to a stored profile, or null unless it is a LinkedIn profile address. */
 export function profileHref(profileUrl: string | null): string | null {
@@ -430,6 +481,9 @@ function searchForm(source: Source, value: string): HTMLElement {
 export interface TargetActions {
   add(company: string): void;
   remove(target: Target): void;
+  /** Resolve to the role as saved (null: cleared), or undefined if saving failed. */
+  setSearchRole(role: string): Promise<string | null | undefined>;
+  setTargetRole(target: Target, role: string): Promise<string | null | undefined>;
 }
 
 const ESTIMATE_HINT =
@@ -456,13 +510,69 @@ function addTargetForm(on: TargetActions): HTMLFormElement {
   return form;
 }
 
-const pathCells = (source: Source, p: TargetPath): Child[] => [
+const pathCells = (source: Source, p: TargetPath, t: TargetRow): Child[] => [
   contactLink(source, p),
   p.title ?? "Unknown",
   // The matched name, because "Target" also finds "Target Media".
   `${p.company ?? "Unknown"}${p.status === "former" ? " (used to work there)" : ""}`,
   strengthText(p),
+  el("span", { class: "why" }, whyText(p, t.rankedFor?.title ?? "")),
 ];
+
+const ROLE_HINT =
+  "Rolodex ranks people at each company by how close their role is to this. Leave it blank to rank by how well you know them.";
+
+/**
+ * A one-field role form: marks itself unsaved while it differs from what was saved, and
+ * saves on submit. `save` resolves to the role as saved, or undefined when saving failed.
+ */
+function roleWantedForm(
+  id: string,
+  label: string,
+  hint: string,
+  value: string | null,
+  save: (role: string) => Promise<string | null | undefined>,
+): HTMLFormElement {
+  const input = el("input", {
+    id,
+    autocomplete: "off",
+    maxlength: String(MAX_ROLE_CHARS),
+    "aria-describedby": `${id}-hint`,
+  });
+  input.value = value ?? "";
+  const submit = el("button", { type: "submit", class: "button" }, "Save");
+  const form = el(
+    "form",
+    { class: "role-wanted" },
+    el("label", { for: id }, label),
+    el("div", { class: "search-row" }, input, submit),
+    el("p", { id: `${id}-hint`, class: "hint" }, hint),
+  );
+  trackForm(
+    form,
+    submit,
+    () => input.value.trim(),
+    async (v) => {
+      const saved = await save(v);
+      return saved === undefined ? null : (saved ?? "");
+    },
+    (v) => {
+      input.value = v;
+    },
+  );
+  return form;
+}
+
+/** "Ranked for: Product Manager (your search)", or nothing when no role is set. */
+const rankedForLine = (t: TargetRow): HTMLElement | null =>
+  t.rankedFor &&
+  el(
+    "p",
+    { class: "ranked-for" },
+    "Ranked for: ",
+    el("strong", {}, t.rankedFor.title),
+    t.rankedFor.source === "search" ? " (your search)" : " (this company)",
+  );
 
 /** With a thin export, an empty path is usually a missing company: say where to add it. */
 const noPathCell = (source: Source, thin: boolean): Child =>
@@ -484,16 +594,24 @@ export function targetsSection(
       ? el("p", { class: "hint" }, "Add one to see your best way in.")
       : table(
           "Your target companies",
-          ["Target", "Best path", "Title", "Company", "Strength", "People"],
+          ["Target", "Best path", "Title", "Company", "Strength", "Why", "People"],
           targets.map((t) => {
             const [best] = t.paths;
             return [
               t.name,
-              ...(best ? pathCells(source, best) : [noPathCell(source, thin), "", "", ""]),
+              ...(best ? pathCells(source, best, t) : [noPathCell(source, thin), "", "", "", ""]),
               number.format(t.paths.length),
             ];
           }),
         ),
+    targets.length > 0 && targets.every((t) => t.rankedFor === null)
+      ? el(
+          "p",
+          {},
+          targetsLink(source, "Add the role you're after"),
+          " to see who is closest to it.",
+        )
+      : null,
     targets.length === 0
       ? null
       : el("p", {}, targetsLink(source, "See every path, or edit the list")),
@@ -503,10 +621,11 @@ export function targetsSection(
   return node;
 }
 
-/** Every target with every path, strongest first. */
+/** Every target with every path, best first, and the role each is ranked for. */
 export function targetsView(
   source: Source,
   targets: TargetRow[],
+  searchRole: string | null,
   on: TargetActions,
   thin = false,
 ): HTMLElement {
@@ -515,6 +634,9 @@ export function targetsView(
     { class: "targets" },
     backLink(source),
     heading("Your target companies"),
+    roleWantedForm("search-role", "Role you're after", ROLE_HINT, searchRole, (role) =>
+      on.setSearchRole(role),
+    ),
     addTargetForm(on),
     el("p", { class: "hint" }, ESTIMATE_HINT),
     ...targets.map((t) => {
@@ -522,6 +644,15 @@ export function targetsView(
       remove.setAttribute("aria-label", `Remove ${t.name} from your targets`);
       return section(
         t.name,
+        rankedForLine(t),
+        t.noTitle > 0
+          ? el(
+              "p",
+              { class: "no-title" },
+              `${plural(t.noTitle, "person here has", "people here have")} no title on record. `,
+              fillLink(source, "Fill in companies"),
+            )
+          : null,
         t.paths.length === 0
           ? el(
               "p",
@@ -533,13 +664,22 @@ export function targetsView(
             )
           : table(
               `Paths into ${t.name}`,
-              ["Name", "Title", "Company", "Strength", "Interactions", "Last contact"],
+              ["Name", "Title", "Company", "Strength", "Why", "Interactions", "Last contact"],
               t.paths.map((p) => [
-                ...pathCells(source, p),
+                ...pathCells(source, p, t),
                 number.format(p.interactions),
                 p.lastInteraction ? formatDate(p.lastInteraction) : "None recorded",
               ]),
             ),
+        roleWantedForm(
+          `target-role-${t.id}`,
+          "Use a different role here",
+          searchRole === null
+            ? "Leave it blank to rank by how well you know them."
+            : `Leave it blank to use the role for your search, ${searchRole}.`,
+          t.role,
+          (role) => on.setTargetRole(t, role),
+        ),
         el("div", { class: "actions" }, remove),
       );
     }),

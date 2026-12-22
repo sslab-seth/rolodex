@@ -9,8 +9,10 @@ import {
   deletePerson,
   dismissMerge,
   editPerson,
+  findTarget,
   getNote,
   getRole,
+  getSearchRole,
   importExport,
   listTargets,
   mergeSuggestions,
@@ -20,6 +22,8 @@ import {
   type SqlDatabase,
   setNote,
   setRole,
+  setSearchRole,
+  setTargetRole,
   show,
 } from "../src/core/index";
 import { cleanup, FIXTURE_DATE, FIXTURE_DIR, freshDb } from "./helpers";
@@ -59,6 +63,8 @@ test("round trip into an empty database, before and after importing", async () =
     rolesKept: 0,
     notFound: ["linkedin.com/in/test-ada", "linkedin.com/in/test-ben", "linkedin.com/in/test-gail"],
     targetsAdded: 2,
+    rolesForTargets: 0,
+    searchRoleRestored: false,
     peopleAdded: 0,
     peopleDeleted: 0,
     namesRestored: 0,
@@ -71,6 +77,8 @@ test("round trip into an empty database, before and after importing", async () =
     rolesKept: 0,
     notFound: [],
     targetsAdded: 0,
+    rolesForTargets: 0,
+    searchRoleRestored: false,
     peopleAdded: 0,
     peopleDeleted: 0,
     namesRestored: 0,
@@ -199,7 +207,7 @@ describe("untrusted files", () => {
   });
 
   test("refuses a newer version by its own code", () => {
-    expect(code(edit((b) => Object.assign(b, { version: 4 })))).toBe("BACKUP_TOO_NEW");
+    expect(code(edit((b) => Object.assign(b, { version: 5 })))).toBe("BACKUP_TOO_NEW");
   });
 
   test("checks every field", () => {
@@ -279,7 +287,7 @@ describe("version 3: people, names, deletions", () => {
     editPerson(db, idOf(db, "Hal Stub"), { first: "Harold" }, T2);
     deletePerson(db, idOf(db, "Eve Demo"), T2);
     const file = createBackup(db, T3);
-    expect(file.version).toBe(3);
+    expect(file.version).toBe(4);
     expect(file.people).toHaveLength(2);
     expect(file.names).toEqual([
       {
@@ -383,5 +391,88 @@ describe("version 3: people, names, deletions", () => {
     const res = importExport(other, { ...src, sha256: "again" }, T3);
     expect(res.counts.skippedDeleted).toBeGreaterThan(0);
     expect(show(other, "Ben")).toEqual([]);
+  });
+});
+
+describe("version 4: the roles wanted (F-210)", () => {
+  const withRoles = () => {
+    setSearchRole(db, "Product Manager");
+    setTargetRole(db, findTarget(db, "Acme")?.id as number, "Staff Engineer");
+    return JSON.stringify(createBackup(db, T2));
+  };
+
+  test("v4 round trip keeps search role and target roles", async () => {
+    const file = withRoles();
+    const parsed = JSON.parse(file);
+    expect(parsed.version).toBe(4);
+    expect(parsed.searchRole).toBe("Product Manager");
+    expect(parsed.targets).toEqual([
+      { name: "Acme, Inc.", createdAt: T1.toISOString(), role: "Staff Engineer" },
+      { name: "Nobody Corp", createdAt: T1.toISOString(), role: null },
+    ]);
+    const other = await imported();
+    expect(restoreBackup(other, file, T3)).toMatchObject({
+      targetsAdded: 2,
+      rolesForTargets: 1,
+      searchRoleRestored: true,
+    });
+    expect(getSearchRole(other)).toBe("Product Manager");
+    expect(findTarget(other, "Acme")?.role).toBe("Staff Engineer");
+    expect(JSON.stringify(createBackup(other, T2))).toBe(file);
+  });
+
+  test("v3 file restores with roles null", async () => {
+    const v3 = JSON.parse(withRoles());
+    v3.version = 3;
+    // A version 3 file has neither field; anything there is ignored.
+    v3.searchRole = 42;
+    v3.targets[0].role = { not: "read" };
+    const other = await imported();
+    expect(restoreBackup(other, JSON.stringify(v3), T3)).toMatchObject({
+      targetsAdded: 2,
+      rolesForTargets: 0,
+      searchRoleRestored: false,
+    });
+    expect(getSearchRole(other)).toBeNull();
+    expect(findTarget(other, "Acme")?.role).toBeNull();
+  });
+
+  test("restore keeps the role already set", async () => {
+    const file = withRoles();
+    const other = await imported();
+    setSearchRole(other, "Designer");
+    addTarget(other, "Acme", T1, { role: "Recruiter" });
+    expect(restoreBackup(other, file, T3)).toMatchObject({
+      targetsAdded: 1,
+      rolesForTargets: 0,
+      searchRoleRestored: false,
+    });
+    expect(getSearchRole(other)).toBe("Designer");
+    expect(findTarget(other, "Acme")?.role).toBe("Recruiter");
+  });
+
+  test("a bad role in a file is BACKUP_ERROR without quoting it", () => {
+    const good = JSON.parse(withRoles());
+    const bad = [
+      (b: typeof good) => (b.searchRole = "&&"),
+      (b: typeof good) => (b.searchRole = `SECRET${"x".repeat(300)}`),
+      (b: typeof good) => (b.searchRole = 5),
+      (b: typeof good) => (b.targets[0].role = `SECRET${"x".repeat(300)}`),
+      (b: typeof good) => (b.targets[0].role = 7),
+      (b: typeof good) => delete b.targets[0].role,
+    ];
+    for (const change of bad) {
+      const b = structuredClone(good);
+      change(b);
+      try {
+        parseBackup(JSON.stringify(b));
+        throw new Error("accepted");
+      } catch (e) {
+        expect(e).toBeInstanceOf(RolodexError);
+        expect((e as RolodexError).code).toBe("BACKUP_ERROR");
+        expect((e as Error).message).not.toContain("SECRET");
+      }
+    }
+    expect(parseBackup(JSON.stringify(good)).searchRole).toBe("Product Manager");
   });
 });

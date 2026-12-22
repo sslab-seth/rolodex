@@ -12,6 +12,7 @@ import {
   editPerson,
   fillInList,
   findTarget,
+  getSearchRole,
   importExport,
   listTargets,
   lostTouch,
@@ -28,6 +29,8 @@ import {
   type SqlDatabase,
   setNote,
   setRole,
+  setSearchRole,
+  setTargetRole,
   show,
   showById,
   stats,
@@ -56,6 +59,8 @@ export interface HandlerDeps {
 const SAMPLE = { seed: 203, connections: 180, messages: 700 };
 const SAMPLE_NAME = "Complete_LinkedInDataExport_12-15-2026.zip";
 const SAMPLE_TARGETS = ["Acme", "Hooli", "Wayne Enterprises"];
+/** So the demo shows who to ask and why (F-210). */
+const SAMPLE_ROLE = "Product Manager";
 
 /** Only rolodex's own messages are safe to show; anything else could quote user data. */
 function toReplyError(e: unknown): ReplyError {
@@ -122,6 +127,7 @@ export function createHandler(deps: HandlerDeps): (req: Request) => Promise<Repl
     const zip = toZip(generateExport(SAMPLE));
     importExport(opened.db, await openExportBytes(zip, SAMPLE_NAME));
     for (const name of SAMPLE_TARGETS) addTarget(opened.db, name);
+    setSearchRole(opened.db, SAMPLE_ROLE);
     sample = opened;
     return opened;
   }
@@ -172,6 +178,13 @@ export function createHandler(deps: HandlerDeps): (req: Request) => Promise<Repl
         return addTarget(db, req.company);
       case "removeTarget":
         return removeTarget(db, req.targetId);
+      // Sample data allows these too, in memory.
+      case "searchRole":
+        return getSearchRole(db);
+      case "setSearchRole":
+        return setSearchRole(db, req.role);
+      case "setTargetRole":
+        return setTargetRole(db, req.targetId, req.role);
       case "backup": {
         const backup = createBackup(db);
         return {

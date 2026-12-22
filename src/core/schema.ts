@@ -1,7 +1,7 @@
 import { RolodexError } from "./errors";
 import type { SqlDatabase } from "./sql";
 
-export const SCHEMA_VERSION = 5;
+export const SCHEMA_VERSION = 6;
 
 export const MIGRATIONS: Record<number, string> = {
   1: `
@@ -161,6 +161,11 @@ export const MIGRATIONS: Record<number, string> = {
       dismissed_at TEXT NOT NULL,
       PRIMARY KEY (person_key, other_key)
     );
+  `,
+  6: `
+    -- The role the user is after at one target company (F-210). Null: the search-wide role,
+    -- kept in meta as search_role, applies.
+    ALTER TABLE targets ADD COLUMN role TEXT;
   `,
 };
 

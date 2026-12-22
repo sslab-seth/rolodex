@@ -1,15 +1,16 @@
-// Notes, strengths, hand-entered roles, targets, people added by hand, fixed names and
-// deletions as a JSON file: the part of the database that a LinkedIn export can't bring back.
+// Notes, strengths, hand-entered roles, targets and the roles wanted there, people added by
+// hand, fixed names and deletions as a JSON file: the part of the database that a LinkedIn export can't bring back.
+import { cleanRole } from "./closeness";
 import { RolodexError } from "./errors";
 import { normalizeProfileUrl } from "./normalize";
 import { cleanNote, getNote, isStrength, putNote } from "./notes";
 import { cleanHowKnown, cleanName, removeDeleted } from "./people";
 import { cleanCompany, cleanTitle, getRole, putRole } from "./roles";
 import type { SqlDatabase } from "./sql";
-import { addTarget, cleanTarget } from "./targets";
+import { addTarget, cleanTarget, getSearchRole, setSearchRole } from "./targets";
 
 export const BACKUP_FORMAT = "rolodex-notes";
-export const BACKUP_VERSION = 3;
+export const BACKUP_VERSION = 4;
 export const MAX_BACKUP_BYTES = 50 * 1024 * 1024;
 
 interface BackupNote {
@@ -53,7 +54,10 @@ export interface NotesBackup {
   notes: BackupNote[];
   /** Added in version 2; read as empty from a version 1 file. */
   roles: BackupRole[];
-  targets: { name: string; createdAt: string }[];
+  /** `role` (version 4) is the role wanted at that company; null from an older file. */
+  targets: { name: string; createdAt: string; role: string | null }[];
+  /** The role wanted for the whole search. Version 4; null from an older file. */
+  searchRole: string | null;
   /** Version 3 adds these four; read as empty from an older file. */
   people: BackupPerson[];
   names: BackupName[];
@@ -75,6 +79,10 @@ export interface RestoreResult {
   /** Profile keys in the file that no imported export has, once each. Nothing is stored for them. */
   notFound: string[];
   targetsAdded: number;
+  /** Targets whose role was written (they had none here). */
+  rolesForTargets: number;
+  /** The search-wide role was written (there was none here). */
+  searchRoleRestored: boolean;
   /** Hand-added people written (none was here with that key). */
   peopleAdded: number;
   /** People here removed because the file lists them as deleted. */
@@ -96,9 +104,10 @@ export function createBackup(db: SqlDatabase, now: Date = new Date()): NotesBack
       `SELECT c.profile_key AS profileKey, r.company, r.title, r.updated_at AS updatedAt
          FROM contact_roles r JOIN contacts c ON c.id = r.contact_id ORDER BY c.profile_key`,
     ),
-    targets: db.all<{ name: string; createdAt: string }>(
-      "SELECT name, created_at AS createdAt FROM targets ORDER BY name_norm",
+    targets: db.all<{ name: string; createdAt: string; role: string | null }>(
+      "SELECT name, created_at AS createdAt, role FROM targets ORDER BY name_norm",
     ),
+    searchRole: getSearchRole(db),
     people: db.all<BackupPerson>(
       `SELECT profile_key AS profileKey, first_name AS firstName, last_name AS lastName,
               profile_url AS profileUrl, how_known AS howKnown, added_at AS addedAt
@@ -177,6 +186,7 @@ export function parseBackup(text: string): NotesBackup {
   const rawRoles = raw.version === 1 ? [] : raw.roles;
   if (!Array.isArray(rawRoles)) throw damaged("missing a list");
   const v3 = raw.version >= 3;
+  const v4 = raw.version >= 4;
   const rawPeople = v3 ? raw.people : [];
   const rawNames = v3 ? raw.names : [];
   const rawDeleted = v3 ? raw.deleted : [];
@@ -214,9 +224,19 @@ export function parseBackup(text: string): NotesBackup {
     const what = `target ${i + 1}`;
     if (!isObject(t)) throw damaged(what);
     const { name, createdAt } = t;
+    const role = v4 ? t.role : null;
     if (typeof name !== "string" || !isTimestamp(createdAt)) throw damaged(what);
-    return { name: checked(what, () => cleanTarget(name)).name, createdAt };
+    if (!textOrNull(role)) throw damaged(what);
+    return {
+      name: checked(what, () => cleanTarget(name)).name,
+      createdAt,
+      role: role === null ? null : checked(what, () => cleanRole(role)),
+    };
   });
+  const rawSearchRole = v4 ? raw.searchRole : null;
+  if (!textOrNull(rawSearchRole)) throw damaged("search role");
+  const searchRole =
+    rawSearchRole === null ? null : checked("search role", () => cleanRole(rawSearchRole));
   const people = (rawPeople as unknown[]).map((p, i): BackupPerson => {
     const what = `person ${i + 1}`;
     if (!isObject(p)) throw damaged(what);
@@ -272,6 +292,7 @@ export function parseBackup(text: string): NotesBackup {
     notes,
     roles,
     targets,
+    searchRole,
     people,
     names,
     deleted: [...new Set(deleted)].sort(),
@@ -283,6 +304,7 @@ export function parseBackup(text: string): NotesBackup {
  * Merge a notes file in one transaction. Deletions first (so a deleted person stays deleted),
  * then hand-added people, fixed names, not-same pairs, notes, roles and targets. The newer
  * note, role or name wins; no target or hand-added person here is removed or overwritten.
+ * A role wanted (for a target, or the whole search) is written only where there is none.
  */
 export function restoreBackup(
   db: SqlDatabase,
@@ -301,6 +323,8 @@ export function restoreBackup(
       rolesKept: 0,
       notFound: [],
       targetsAdded: 0,
+      rolesForTargets: 0,
+      searchRoleRestored: false,
       peopleAdded: 0,
       peopleDeleted: 0,
       namesRestored: 0,
@@ -387,7 +411,16 @@ export function restoreBackup(
       result.rolesRestored++;
     }
     for (const t of backup.targets) {
-      if (addTarget(db, t.name, new Date(t.createdAt)).added) result.targetsAdded++;
+      const { target, added } = addTarget(db, t.name, new Date(t.createdAt));
+      if (added) result.targetsAdded++;
+      if (t.role !== null && target.role === null) {
+        db.run("UPDATE targets SET role = $role WHERE id = $id", { role: t.role, id: target.id });
+        result.rolesForTargets++;
+      }
+    }
+    if (backup.searchRole !== null && getSearchRole(db) === null) {
+      setSearchRole(db, backup.searchRole); // one statement, no transaction of its own
+      result.searchRoleRestored = true;
     }
     result.notFound = [...missing];
     return result;

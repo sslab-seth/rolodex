@@ -20,15 +20,18 @@ import {
   MAX_NOTE_CHARS,
   MAX_ROLE_CHARS,
   MAX_TARGET_CHARS,
+  type PathReason,
   PersonExistsError,
   RolodexError,
   removeTarget,
   type SqlDatabase,
   setNote,
   setRole,
+  setSearchRole,
   show,
   showById,
   stats,
+  type TargetRow,
   UsageError,
   type WhoAtRow,
   where,
@@ -72,10 +75,15 @@ const instructions = (allowChanges: boolean) =>
     "If an answer has 'problems', tell the user about them.",
     "To merge or delete people, the user does it in rolodex itself: the web app, or " +
       "rolodex merge and rolodex delete.",
+    "list_targets ranks people by strength, then by how close their title is to the role the user " +
+      "is after (rankedFor: the whole search's, or one company's own), then by how recently they " +
+      "were in touch. Explain the order with each person's reasons. A person with reason " +
+      "'no-title' has no title on record, so their role couldn't be compared.",
     "When the user's exports list no companies, offer fill_in_list: it ranks the people worth " +
       "adding a company and title for first.",
     allowChanges
-      ? "Add notes, strengths, roles (set_role), targets or people (add_person, edit_person) " +
+      ? "Add notes, strengths, roles (set_role), targets, the role the user is after " +
+        "(set_search_role, or add_target with a role) or people (add_person, edit_person) " +
         "only when the user asks for it."
       : "This connection is read-only. The user can turn on 'Let Claude make changes' in the " +
         "extension's settings, or start the command-line server with --allow-changes.",
@@ -114,6 +122,30 @@ const strengthOf = (p: { strength: number | null; estimate: number }) =>
   p.strength === null
     ? { value: p.estimate, source: "estimate" }
     : { value: p.strength, source: "set by user" };
+
+/** A path's reasons, by allowlisted kind and field. Unknown kinds are dropped. */
+function reason(r: PathReason): Record<string, unknown> | null {
+  switch (r.kind) {
+    case "strength":
+      return { kind: r.kind, value: r.value, source: r.yours ? "set by user" : "estimate" };
+    case "role":
+      return { kind: r.kind, closeness: r.closeness };
+    case "recent":
+    case "contact":
+      return { kind: r.kind, last: r.last.slice(0, 10) };
+    case "former":
+    case "no-title":
+    case "lead":
+    case "no-contact":
+    case "added-by-you":
+      return { kind: r.kind };
+    default:
+      return null;
+  }
+}
+
+const rankedFor = (t: TargetRow) =>
+  t.rankedFor && { title: t.rankedFor.title, source: t.rankedFor.source };
 
 const contact = (c: ContactDetail) => ({
   id: c.id,
@@ -307,7 +339,9 @@ export function createServer(ctx: ServerContext): McpServer {
   tool(
     "list_targets",
     "Ways into target companies",
-    "Companies the user wants to work for, and the people who are the best way into each, strongest first.",
+    "Companies the user wants to work for, and who to ask at each: best path first, ranked by " +
+      "strength, how close their title is to the role the user is after, and how recently they " +
+      "were in touch, with the reasons for each.",
     {
       company: companyName.optional().describe("Only this target company"),
       paths: z
@@ -333,8 +367,18 @@ export function createServer(ctx: ServerContext): McpServer {
           ...person(p),
           strength: strengthOf(p),
           interactions: p.interactions,
+          closeness: p.closeness,
+          reasons: p.reasons.map(reason).filter((r) => r !== null),
         }));
-        return { company: t.name, total: t.paths.length, shown: paths.length, paths };
+        const role = rankedFor(t);
+        return {
+          company: t.name,
+          rankedFor: role,
+          ...(role ? { noTitle: t.noTitle } : {}),
+          total: t.paths.length,
+          shown: paths.length,
+          paths,
+        };
       });
       return { total: rows.length, shown: targets.length, targets, ...thinProblem(db) };
     },
@@ -541,12 +585,39 @@ export function createServer(ctx: ServerContext): McpServer {
   tool(
     "add_target",
     "Add a target company",
-    "Add a company to the list of companies the user wants to work for.",
-    { company: companyName.describe("Company name") },
+    "Add a company to the list of companies the user wants to work for. With a role, people " +
+      "there are ranked for that job instead of the whole search's; on a company already on " +
+      "the list, it sets that role. An empty role goes back to the whole search's.",
+    {
+      company: companyName.describe("Company name"),
+      role: z
+        .string()
+        .max(MAX_ROLE_CHARS)
+        .optional()
+        .describe("The job the user wants at this company, if it differs from the whole search's"),
+    },
     { ...CHANGE, idempotentHint: true },
     (db, a) => {
-      const { target, added } = addTarget(db, a.company);
-      return { company: target.name, added, alreadyOnList: !added };
+      const { target, added } = addTarget(db, a.company, new Date(), { role: a.role });
+      return { company: target.name, added, alreadyOnList: !added, role: target.role };
+    },
+  );
+
+  tool(
+    "set_search_role",
+    "Set the role the user is after",
+    "Set the job the user is looking for, such as 'Product Manager'. list_targets then ranks the " +
+      "people at each target company by how close their title is to it. An empty role clears it.",
+    {
+      role: z
+        .string()
+        .max(MAX_ROLE_CHARS)
+        .describe("The job title the user wants, or empty to clear"),
+    },
+    { ...CHANGE, idempotentHint: true },
+    (db, a) => {
+      const role = setSearchRole(db, a.role);
+      return { role, cleared: role === null };
     },
   );
 

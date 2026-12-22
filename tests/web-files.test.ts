@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { openExportBytes, openExportFiles } from "../src/core/index";
+import { openExportBytes, openExportFiles, type PathReason } from "../src/core/index";
 import { toZip } from "../src/sample/generate";
 import { AppError } from "../src/web/client";
 import { readDrop, readPick } from "../src/web/files";
@@ -10,6 +10,7 @@ import {
   hashFor,
   parseRoute,
   profileHref,
+  reasonText,
   restoreSummary,
   splitName,
 } from "../src/web/views";
@@ -210,6 +211,35 @@ describe("web routes and wording", () => {
     }
   });
 
+  test("reasonText words every reason kind", () => {
+    const role = "Product Manager";
+    const cases: [PathReason, string][] = [
+      [{ kind: "strength", value: 4, yours: true }, "you know them well (4 of 5, yours)"],
+      [{ kind: "strength", value: 2, yours: true }, "strength 2 of 5 (yours)"],
+      [{ kind: "strength", value: 2, yours: false }, "estimated 2 of 5"],
+      [{ kind: "former" }, "used to work there"],
+      [{ kind: "role", closeness: "same" }, "same role as the Product Manager you're after"],
+      [{ kind: "role", closeness: "related" }, "related to the Product Manager you're after"],
+      [{ kind: "no-title" }, "no title on record: fill it in"],
+      [{ kind: "lead" }, "senior: may be hiring"],
+      [{ kind: "recent", last: "2026-11-01T10:00:00Z" }, "in touch in the last year"],
+      [{ kind: "contact", last: "2025-01-15T12:00:00Z" }, "last in touch Jan 2025"],
+      [{ kind: "no-contact" }, "no messages on record"],
+      [{ kind: "added-by-you" }, "you added them"],
+    ];
+    for (const [r, text] of cases) expect(reasonText(r, role)).toBe(text);
+  });
+
+  test("errorText covers ROLE_EMPTY, ROLE_TOO_LONG, TARGET_NOT_FOUND", () => {
+    const generic = errorText(new AppError("SOMETHING_NEW", "x"));
+    for (const code of ["ROLE_EMPTY", "ROLE_TOO_LONG", "TARGET_NOT_FOUND"]) {
+      const text = errorText(new AppError(code, "secret message"));
+      expect(text, code).not.toBe(generic);
+      expect(text).not.toContain("secret");
+    }
+    expect(errorText(new AppError("ROLE_TOO_LONG", "x"))).toContain("200");
+  });
+
   test("people wording: counts, restore lines, name splitting and file names", () => {
     expect(backupCounts(1, 0, 2)).toBe("notes on 1 person, companies for 0 people and 2 targets");
     expect(backupCounts(1, 0, 2, 3)).toBe(
@@ -222,6 +252,8 @@ describe("web routes and wording", () => {
       rolesKept: 0,
       notFound: [],
       targetsAdded: 0,
+      rolesForTargets: 0,
+      searchRoleRestored: false,
       peopleAdded: 2,
       peopleDeleted: 1,
       namesRestored: 1,

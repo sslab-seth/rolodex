@@ -20,6 +20,13 @@ export {
   restoreBackup,
 } from "./backup";
 export {
+  type Closeness,
+  cleanRole,
+  closeness,
+  hasTitleWords,
+  roleWords,
+} from "./closeness";
+export {
   ArchiveError,
   CsvError,
   ImportError,
@@ -98,9 +105,13 @@ export type { SqlDatabase, SqlParams, SqlValue } from "./sql";
 export {
   addTarget,
   findTarget,
+  getSearchRole,
   listTargets,
   MAX_TARGET_CHARS,
+  type PathReason,
   removeTarget,
+  setSearchRole,
+  setTargetRole,
   type Target,
   type TargetPath,
   type TargetRow,

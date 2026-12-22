@@ -197,6 +197,8 @@ describe("web handler", () => {
       rolesKept: 0,
       notFound: [],
       targetsAdded: 1,
+      rolesForTargets: 0,
+      searchRoleRestored: false,
       peopleAdded: 0,
       peopleDeleted: 0,
       namesRestored: 0,
@@ -228,6 +230,41 @@ describe("web handler", () => {
     expect(await code({ type: "restore", file: new File(["{}"], "x.json") }, "sample")).toBe(
       "SAMPLE_READ_ONLY",
     );
+  });
+
+  test("searchRole, setSearchRole and setTargetRole round trip; sample stays separate", async () => {
+    const { ok, code, importZip } = setup();
+    await ok({ type: "open" });
+    await ok(importZip(fixtureZip()));
+    expect(await ok<string | null>({ type: "searchRole" })).toBeNull();
+    expect(await ok<string | null>({ type: "searchRole" }, "sample")).toBe("Product Manager");
+    const sample = await ok<TargetRow[]>({ type: "targets" }, "sample");
+    expect(sample.every((t) => t.rankedFor?.source === "search")).toBe(true);
+    expect(sample.some((t) => t.paths.some((p) => p.closeness === "same"))).toBe(true);
+
+    expect(await ok<string | null>({ type: "setSearchRole", role: " Staff  Engineer " })).toBe(
+      "Staff Engineer",
+    );
+    const { target } = await ok<{ target: Target }>({ type: "addTarget", company: "Acme" });
+    expect(
+      await ok<Target>({ type: "setTargetRole", targetId: target.id, role: "Product Manager" }),
+    ).toMatchObject({ name: "Acme", role: "Product Manager" });
+    const [acme] = await ok<TargetRow[]>({ type: "targets" });
+    expect(acme?.rankedFor).toEqual({ title: "Product Manager", source: "target" });
+    expect(acme?.paths[0]?.reasons[0]).toMatchObject({ kind: "strength" });
+    expect(
+      (await ok<Target>({ type: "setTargetRole", targetId: target.id, role: "" })).role,
+    ).toBeNull();
+    expect(await code({ type: "setTargetRole", targetId: 999, role: "PM" })).toBe(
+      "TARGET_NOT_FOUND",
+    );
+    expect(await code({ type: "setSearchRole", role: "&&" })).toBe("ROLE_EMPTY");
+    expect(await code({ type: "setSearchRole", role: "x".repeat(201) })).toBe("ROLE_TOO_LONG");
+
+    await ok({ type: "setSearchRole", role: "Designer" }, "sample");
+    expect(await ok<string | null>({ type: "searchRole" })).toBe("Staff Engineer");
+    expect(await ok<string | null>({ type: "setSearchRole", role: "" })).toBeNull();
+    expect(await ok<string | null>({ type: "searchRole" }, "sample")).toBe("Designer");
   });
 
   test("sample works when storage is blocked", async () => {

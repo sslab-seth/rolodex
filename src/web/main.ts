@@ -200,12 +200,13 @@ async function pageView(source: Source, page: Page): Promise<HTMLElement> {
     case "add":
       return addPersonView(source, page.text, (v) => savePerson(source, v));
     case "targets": {
-      const [targets, stats] = await Promise.all([
+      const [targets, stats, searchRole] = await Promise.all([
         client.request("targets", source, {}),
         client.request("stats", source, {}),
+        client.request("searchRole", source, {}),
       ]);
       const thin = isThin(stats);
-      return targetsView(source, targets, targetActions(source, page, thin), thin);
+      return targetsView(source, targets, searchRole, targetActions(source, page, thin), thin);
     }
     case "search": {
       const [found, stats] = await Promise.all([
@@ -403,37 +404,78 @@ function fillPage(source: Source, first: FillInList): HTMLElement {
   return draw();
 }
 
-/** Change the target list, then redraw only its part of the page and keep the focus there. */
+/**
+ * Change the target list or a role, then redraw only its part of the page and put the focus
+ * back on the field used (`focusId`). Resolves to what `run` gave, or undefined if it failed.
+ */
 function targetActions(source: Source, page: Page, thin = false): TargetActions {
-  const change = async (run: () => Promise<string>) => {
+  async function change<T>(
+    run: () => Promise<{ line: string; value: T }>,
+    focusId = "add-target",
+  ): Promise<T | undefined> {
     const shown = turn;
     try {
       await ensureSameData(source);
-      const line = await run();
-      const targets = await client.request("targets", source, {});
-      if (shown !== turn) return; // the user has gone to another view
-      const draw = page.name === "targets" ? targetsView : targetsSection;
+      const { line, value } = await run();
+      const [targets, searchRole] = await Promise.all([
+        client.request("targets", source, {}),
+        client.request("searchRole", source, {}),
+      ]);
+      if (shown !== turn) return value; // the user has gone to another view
+      const actions = targetActions(source, page, thin);
       view
         .querySelector(".targets")
-        ?.replaceWith(draw(source, targets, targetActions(source, page, thin), thin));
+        ?.replaceWith(
+          page.name === "targets"
+            ? targetsView(source, targets, searchRole, actions, thin)
+            : targetsSection(source, targets, actions, thin),
+        );
       notify([line]);
-      document.getElementById("add-target")?.focus();
+      document.getElementById(focusId)?.focus();
+      return value;
     } catch (e) {
       fail(e);
+      return undefined;
     }
-  };
+  }
   return {
+    setSearchRole: (role) =>
+      change(async () => {
+        const saved = await client.request("setSearchRole", source, { role });
+        return {
+          line: saved
+            ? `Saved the role you're after: ${saved}.`
+            : "Cleared the role you're after. People are ranked by how well you know them.",
+          value: saved,
+        };
+      }, "search-role"),
+    setTargetRole: (target, role) =>
+      change(async () => {
+        const saved = await client.request("setTargetRole", source, {
+          targetId: target.id,
+          role,
+        });
+        return {
+          line: saved.role
+            ? `${saved.name} is ranked for ${saved.role}.`
+            : `${saved.name} uses the role for your search again.`,
+          value: saved.role,
+        };
+      }, `target-role-${target.id}`),
     add: (company) =>
       void change(async () => {
         const { target, added } = await client.request("addTarget", source, { company });
-        return added
-          ? `Added ${target.name} to your targets.`
-          : `${target.name} is already on your target list.`;
+        return {
+          line: added
+            ? `Added ${target.name} to your targets.`
+            : `${target.name} is already on your target list.`,
+          value: null,
+        };
       }),
     remove: (target) =>
       void change(async () => {
         await client.request("removeTarget", source, { targetId: target.id });
-        return `Removed ${target.name} from your targets.`;
+        return { line: `Removed ${target.name} from your targets.`, value: null };
       }),
   };
 }

@@ -45,7 +45,7 @@
     },
     {
       "name": "list_targets",
-      "description": "Companies you want to work for, and your best way into each"
+      "description": "Companies you want to work for, and who to ask at each, with reasons"
     },
     {
       "name": "network_stats",
@@ -77,7 +77,11 @@
     },
     {
       "name": "add_target",
-      "description": "Add a target company (only if you allow changes)"
+      "description": "Add a target company, optionally with the role you want there (only if you allow changes)"
+    },
+    {
+      "name": "set_search_role",
+      "description": "Set the role you're after, to rank who to ask (only if you allow changes)"
     },
     {
       "name": "remove_target",
@@ -100,7 +104,7 @@
     "allow_changes": {
       "type": "boolean",
       "title": "Let Claude make changes",
-      "description": "Let Claude add notes, set strengths, save a person's company and title, add or remove target companies, and add people or fix their details. Off means Claude can only read.",
+      "description": "Let Claude add notes, set strengths, save a person's company and title, add or remove target companies, set the role you're after, and add people or fix their details. Off means Claude can only read.",
       "default": false,
       "required": false
     }

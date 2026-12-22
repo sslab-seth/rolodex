@@ -12,6 +12,7 @@ import {
   editPerson,
   fillInList,
   findTarget,
+  getSearchRole,
   importExport,
   isDeletedLink,
   isThin,
@@ -21,6 +22,7 @@ import {
   mergeSuggestions,
   openDb,
   openExport,
+  type PathReason,
   PersonExistsError,
   personRecord,
   previewMerge,
@@ -31,9 +33,12 @@ import {
   type SqlDatabase,
   setNote,
   setRole,
+  setSearchRole,
+  setTargetRole,
   show,
   showById,
   stats,
+  type TargetRow,
   UsageError,
   undeletePerson,
   where,
@@ -73,7 +78,10 @@ Usage:
   rolodex strength <name|profile-url> <1-5|clear>
   rolodex role <name|profile-url> [--company "..."] [--title "..."] | --clear
   rolodex fill [--limit N]
-  rolodex target add|remove <company...>
+  rolodex search-role ["<role>" | --clear]
+  rolodex target add <company...> [--role "..."]
+  rolodex target role <company...> [--role "..." | --clear]
+  rolodex target remove <company...>
   rolodex target list
   rolodex backup <file.json>
   rolodex restore <file.json>
@@ -98,7 +106,11 @@ removes a person; rolodex remembers a one-way hash of their link so no later imp
 brings them back ("rolodex undelete <profile-url>" lifts it; someone with no profile
 link can't be undeleted that way: add them again by hand).
 
-A backup holds your notes, roles, strengths, targets and the people you added, which no LinkedIn export
+"rolodex search-role" says which job you're after, so "rolodex target list" ranks the
+people at each company by how close their title is to it, and says why. "rolodex target
+role" sets a different one for one company; --clear goes back to the search-wide role.
+
+A backup holds your notes, roles, strengths, targets, the roles you're after and the people you added, which no LinkedIn export
 can bring back. Anyone who has the file can read it.
 
 "rolodex mcp" lets an AI assistant ask about your network; its answers go to that
@@ -129,6 +141,7 @@ const OPTIONS = {
   last: { type: "string" },
   yes: { type: "boolean" },
   "not-same": { type: "boolean" },
+  role: { type: "string" },
 } as const;
 
 /** Which command-specific flags each command accepts. */
@@ -143,7 +156,8 @@ const COMMAND_FLAGS: Record<string, string[]> = {
   strength: [],
   role: ["company", "title", "clear"],
   fill: ["limit"],
-  target: [],
+  target: ["role", "clear"],
+  "search-role": ["clear"],
   backup: [],
   restore: [],
   mcp: ["allow-changes"],
@@ -182,6 +196,65 @@ function onePerson(db: SqlDatabase, query: string): ContactDetail {
 
 const strengthText = (p: { strength: number | null; estimate: number }) =>
   p.strength === null ? `${p.estimate} (estimate)` : String(p.strength);
+
+const MONTH = new Intl.DateTimeFormat("en-US", {
+  month: "short",
+  year: "numeric",
+  timeZone: "UTC",
+});
+
+/** One reason a person is a good path into a target, in plain words. Never quotes a note. */
+export function reasonText(r: PathReason, role: string): string {
+  switch (r.kind) {
+    case "strength":
+      if (!r.yours) return `estimated ${r.value} of 5`;
+      return r.value >= 4
+        ? `you know them well (${r.value} of 5, yours)`
+        : `strength ${r.value} of 5 (yours)`;
+    case "former":
+      return "used to work there";
+    case "role":
+      return r.closeness === "same"
+        ? `same role as the ${role} you're after`
+        : `related to the ${role} you're after`;
+    case "no-title":
+      return "no title on record: fill it in";
+    case "lead":
+      return "senior: may be hiring";
+    case "recent":
+      return "in touch in the last year";
+    case "contact":
+      return `last in touch ${MONTH.format(Date.parse(r.last))}`;
+    case "no-contact":
+      return "no messages on record";
+    case "added-by-you":
+      return "you added them";
+  }
+}
+
+/** Below the target table: the role each is ranked for, and why the best path is first. */
+function whyLines(rows: TargetRow[]): string {
+  const lines: string[] = [];
+  for (const t of rows) {
+    const best = t.paths[0];
+    if (!best && !t.rankedFor) continue;
+    lines.push(`${t.name}:`);
+    if (t.rankedFor) {
+      lines.push(
+        `  Ranked for: ${t.rankedFor.title} (${t.rankedFor.source === "search" ? "your search" : "this company"})`,
+      );
+    }
+    if (best) {
+      const role = t.rankedFor?.title ?? "";
+      lines.push(`  Why ${best.name}: ${best.reasons.map((r) => reasonText(r, role)).join("; ")}`);
+    }
+    if (t.noTitle > 0) {
+      const who = t.noTitle === 1 ? "person here has" : "people here have";
+      lines.push(`  ${t.noTitle} ${who} no title on record. Fill them in: rolodex fill`);
+    }
+  }
+  return lines.length > 0 ? `\n${lines.join("\n")}\n` : "";
+}
 
 /** Said in text output when no export lists companies, so empty answers make sense. */
 const THIN_GUIDANCE =
@@ -493,9 +566,56 @@ export async function main(argv: string[], io: Io = defaultIo): Promise<number> 
         });
         return 0;
       }
+      case "search-role": {
+        const clear = values.clear === true;
+        if (clear && args.length > 0) {
+          throw new UsageError('usage: rolodex search-role ["<role>" | --clear]');
+        }
+        db = openDb(dbPath);
+        const role =
+          clear || args.length > 0
+            ? setSearchRole(db, clear ? "" : args.join(" "))
+            : getSearchRole(db);
+        out({ role }, () => {
+          if (role === null) {
+            return clear
+              ? "Cleared the role you're after. Targets are ranked by how well you know people.\n"
+              : 'No role set. Set one with: rolodex search-role "Product Manager"\n';
+          }
+          return `${args.length > 0 ? "Set the" : "The"} role you're after: ${role}\n`;
+        });
+        return 0;
+      }
       case "target": {
         const [action, ...rest] = args;
         const company = rest.join(" ");
+        if (values.role !== undefined && action !== "add" && action !== "role") {
+          throw new UsageError("--role applies to target add and target role");
+        }
+        if (values.clear === true && action !== "role") {
+          throw new UsageError("--clear applies to target role");
+        }
+        if (action === "role") {
+          const clear = values.clear === true;
+          if (rest.length === 0 || (clear && values.role !== undefined)) {
+            throw new UsageError('usage: rolodex target role <company> [--role "..." | --clear]');
+          }
+          db = openDb(dbPath);
+          const found = findTarget(db, company);
+          if (!found) throw new RolodexError("that company is not a target", "TARGET_NOT_FOUND");
+          const changing = clear || values.role !== undefined;
+          const target = changing
+            ? setTargetRole(db, found.id, clear ? "" : (values.role as string))
+            : found;
+          const search = getSearchRole(db);
+          out({ target, searchRole: search }, () => {
+            if (target.role !== null) return `${target.name}: ranked for ${target.role}.\n`;
+            return search === null
+              ? `${target.name}: no role set here or for your search.\n`
+              : `${target.name}: ranked for ${search} (your search).\n`;
+          });
+          return 0;
+        }
         if (action === "list" && rest.length === 0) {
           db = openDb(dbPath);
           const rows = listTargets(db);
@@ -503,6 +623,9 @@ export async function main(argv: string[], io: Io = defaultIo): Promise<number> 
           out(rows, () => {
             if (rows.length === 0)
               return `No targets yet. Add one with: rolodex target add <company>\n${thin}`;
+            const noRole = rows.every((t) => t.rankedFor === null)
+              ? '\nTo rank by the job you want too, run: rolodex search-role "<role>"\n'
+              : "";
             return `${printTable(
               rows.map((t) => {
                 const best = t.paths[0];
@@ -523,20 +646,28 @@ export async function main(argv: string[], io: Io = defaultIo): Promise<number> 
                 { key: "strength", header: "Strength" },
                 { key: "people", header: "People" },
               ],
-            )}${thin}`;
+            )}${whyLines(rows)}${noRole}${thin}`;
           });
           return 0;
         }
         if ((action !== "add" && action !== "remove") || rest.length === 0) {
           throw new UsageError(
-            "usage: rolodex target add|remove <company>, or rolodex target list",
+            'usage: rolodex target add|remove <company> [--role "..."], target role <company>, or target list',
           );
         }
         db = openDb(dbPath);
         if (action === "add") {
-          const res = addTarget(db, company);
+          const res = addTarget(db, company, new Date(), { role: values.role });
+          const ranked =
+            values.role === undefined
+              ? ""
+              : res.target.role === null
+                ? " It uses the role for your search."
+                : ` Ranked for ${res.target.role}.`;
           out(res, () =>
-            res.added ? `Added ${res.target.name}.\n` : `${res.target.name} is already a target.\n`,
+            res.added
+              ? `Added ${res.target.name}.${ranked}\n`
+              : `${res.target.name} is already a target.${ranked}\n`,
           );
           return 0;
         }

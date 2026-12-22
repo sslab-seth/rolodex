@@ -61,6 +61,12 @@ export interface Api {
   findTarget: { payload: { company: string }; data: Target | null };
   addTarget: { payload: { company: string }; data: { target: Target; added: boolean } };
   removeTarget: { payload: { targetId: number }; data: boolean };
+  /** The role the user is after for the whole search, or null. */
+  searchRole: { payload: Record<never, never>; data: string | null };
+  /** Replies with the role as saved; blank clears it. */
+  setSearchRole: { payload: { role: string }; data: string | null };
+  /** One target's own role; blank goes back to the search-wide one. */
+  setTargetRole: { payload: { targetId: number; role: string }; data: Target };
   /** The notes file's text, with how many notes, roles, targets and hand-added people are in it. */
   backup: {
     payload: Record<never, never>;

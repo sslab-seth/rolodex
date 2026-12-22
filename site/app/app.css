@@ -160,6 +160,33 @@ textarea {
   margin-top: 1rem;
 }
 
+/* Who to ask: the role wanted, and why each person is a good path (F-210) */
+
+.targets form.role-wanted {
+  margin-bottom: 1rem;
+}
+
+.role-wanted .search-row input {
+  max-width: 28rem;
+}
+
+.role-wanted .hint {
+  margin: 0.5rem 0 0;
+}
+
+.ranked-for,
+.no-title {
+  margin: 0 0 0.75rem;
+}
+
+.why {
+  display: block;
+  min-width: 14rem;
+  color: var(--ink-soft);
+  font-size: 0.9375rem;
+  overflow-wrap: anywhere;
+}
+
 #note-hint {
   margin-top: 0.5rem;
 }
