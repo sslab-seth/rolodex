@@ -13,19 +13,24 @@ import {
   getNote,
   isDeletedLink,
   isThin,
+  listOutreach,
   listTargets,
+  localDay,
   lostTouch,
   MAX_HOW_KNOWN_CHARS,
   MAX_NAME_CHARS,
   MAX_NOTE_CHARS,
   MAX_ROLE_CHARS,
   MAX_TARGET_CHARS,
+  OUTREACH_STAGES,
+  type Outreach,
   type PathReason,
   PersonExistsError,
   RolodexError,
   removeTarget,
   type SqlDatabase,
   setNote,
+  setOutreach,
   setRole,
   setSearchRole,
   show,
@@ -81,10 +86,13 @@ const instructions = (allowChanges: boolean) =>
       "'no-title' has no title on record, so their role couldn't be compared.",
     "When the user's exports list no companies, offer fill_in_list: it ranks the people worth " +
       "adding a company and title for first.",
+    "Rolodex tracks the stages and dates of the user's outreach (contacted, replied, meeting, " +
+      "referral, applied, closed), never message text. outreach_list shows who to follow up with " +
+      "today (due). You may offer to draft a message, but the user sends it: rolodex never does.",
     allowChanges
       ? "Add notes, strengths, roles (set_role), targets, the role the user is after " +
-        "(set_search_role, or add_target with a role) or people (add_person, edit_person) " +
-        "only when the user asks for it."
+        "(set_search_role, or add_target with a role), people (add_person, edit_person) or " +
+        "outreach stages (set_outreach_stage) only when the user asks for it."
       : "This connection is read-only. The user can turn on 'Let Claude make changes' in the " +
         "extension's settings, or start the command-line server with --allow-changes.",
   ].join("\n");
@@ -104,6 +112,10 @@ const nameText = z.string().max(MAX_NAME_CHARS);
 const howText = z.string().max(MAX_HOW_KNOWN_CHARS);
 const linkText = z.string().trim().max(300);
 const contactId = z.number().int().positive().describe("The person's id from another answer");
+const dayText = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/)
+  .describe("A day, YYYY-MM-DD");
 const limit = (fallback: number, max: number) =>
   z.number().int().min(1).max(max).default(fallback).describe(`How many to return, up to ${max}`);
 
@@ -147,6 +159,15 @@ function reason(r: PathReason): Record<string, unknown> | null {
 const rankedFor = (t: TargetRow) =>
   t.rankedFor && { title: t.rankedFor.title, source: t.rankedFor.source };
 
+/** Outreach stages and dates, field by field. */
+const outreachOf = (o: Outreach) => ({
+  stage: o.stage,
+  company: o.company,
+  stageOn: o.stageOn,
+  followUpOn: o.followUpOn,
+  events: o.events.map((e) => ({ stage: e.stage, on: e.on })),
+});
+
 const contact = (c: ContactDetail) => ({
   id: c.id,
   name: c.name,
@@ -169,6 +190,7 @@ const contact = (c: ContactDetail) => ({
   note: c.note,
   addedByYou: c.addedByYou,
   howKnown: c.howKnown,
+  outreach: c.outreach && outreachOf(c.outreach),
 });
 
 function contactById(db: SqlDatabase, id: number): ContactDetail {
@@ -354,7 +376,7 @@ export function createServer(ctx: ServerContext): McpServer {
     },
     READ,
     (db, a) => {
-      let rows = listTargets(db);
+      let rows = listTargets(db, { today: localDay(new Date()) });
       if (a.company !== undefined) {
         const wanted = findTarget(db, a.company);
         if (!wanted) {
@@ -369,6 +391,11 @@ export function createServer(ctx: ServerContext): McpServer {
           interactions: p.interactions,
           closeness: p.closeness,
           reasons: p.reasons.map(reason).filter((r) => r !== null),
+          outreach: p.outreach && {
+            stage: p.outreach.stage,
+            followUpOn: p.outreach.followUpOn,
+            due: p.outreach.due,
+          },
         }));
         const role = rankedFor(t);
         return {
@@ -426,6 +453,39 @@ export function createServer(ctx: ServerContext): McpServer {
         lastInteraction: p.lastInteraction,
       }));
       return { total: res.total, filled: res.filled, shown: people.length, people };
+    },
+  );
+
+  tool(
+    "outreach_list",
+    "Outreach and follow-ups",
+    "Everyone the user has asked for help, with the stage (contacted, replied, meeting, referral, " +
+      "applied, closed) and its date. Follow-ups that are due today or earlier come first.",
+    {
+      due_only: z.boolean().default(false).describe("Only people to follow up with today"),
+      limit: limit(20, 50),
+    },
+    READ,
+    (db, a) => {
+      const today = localDay(new Date());
+      const res = listOutreach(db, { today, dueOnly: a.due_only, limit: a.limit });
+      const people = res.people.map((p) => ({
+        id: p.id,
+        name: p.name,
+        company: p.company,
+        stage: p.stage,
+        stageOn: p.stageOn,
+        followUpOn: p.followUpOn,
+        due: p.due,
+      }));
+      return {
+        today,
+        total: res.total,
+        due: res.due,
+        byStage: { ...res.byStage },
+        shown: people.length,
+        people,
+      };
     },
   );
 
@@ -578,6 +638,48 @@ export function createServer(ctx: ServerContext): McpServer {
         name: c.name,
         profileUrl: c.profileUrl,
         howKnown: c.howKnown,
+      };
+    },
+  );
+
+  tool(
+    "set_outreach_stage",
+    "Record an outreach stage",
+    "Record where asking a person for help stands: contacted, replied, meeting, referral, " +
+      "applied or closed, on a day (today by default). Contacted sets a follow-up 5 business " +
+      "days later; later stages clear it unless follow_up_on is given; closed always clears it. " +
+      "Rolodex records stages and dates only, never message text.",
+    {
+      id: contactId,
+      stage: z.enum(OUTREACH_STAGES).describe("The stage reached"),
+      on: dayText.optional().describe("The day it was reached, YYYY-MM-DD; today by default"),
+      company: z
+        .string()
+        .max(MAX_ROLE_CHARS)
+        .optional()
+        .describe("The company the ask is about; their current company by default"),
+      follow_up_on: dayText
+        .nullable()
+        .optional()
+        .describe("The day to follow up, YYYY-MM-DD, or null for none"),
+    },
+    { ...CHANGE, idempotentHint: true },
+    (db, a) => {
+      const { name } = contactById(db, a.id);
+      const o = setOutreach(
+        db,
+        a.id,
+        { stage: a.stage, on: a.on, company: a.company, followUpOn: a.follow_up_on },
+        new Date(),
+        localDay(new Date()),
+      );
+      return {
+        saved: true,
+        id: a.id,
+        name,
+        stage: o.stage,
+        stageOn: o.stageOn,
+        followUpOn: o.followUpOn,
       };
     },
   );

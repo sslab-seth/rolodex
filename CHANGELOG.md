@@ -35,6 +35,9 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 - Web app: an **Add a person** page, also offered when a search finds no one. Each contact's page can fix their name, change a hand-added person's link and how you know them, download everything about them, and delete them after asking. **Possible duplicates** on the dashboard and on each affected contact's page open a side-by-side review: merge them, or mark them "Not the same person". Sample data allows all of this in memory. Download my notes and Restore notes count the people you added, deleted and renamed.
 - Who to ask at each target company, with reasons: set the role you're after for your whole search (`rolodex search-role`, the targets page in the web app, or `set_search_role` in the Claude extension), and optionally a different one for a company (`rolodex target add --role`, `rolodex target role`, or `add_target` with a role). People are ranked by strength, then how close their title is to the role (the same role counts one step higher), then how recently you were in touch. Each person shows why: "you know them well (4 of 5, yours) · same role as the Product Manager you're after · in touch in the last year". People with no title on record are counted, with a link to fill them in. The sample data ranks for Product Manager.
 
+- Outreach with follow-ups: record where asking each person for help stands (contacted, replied, meeting, referral, applied or closed) with `rolodex reach`, on each contact's page in the web app, or with `set_outreach_stage` in the Claude extension. "Contacted" sets a follow-up 5 business days later, which you can move or clear. `rolodex outreach --due`, the web app's Outreach page and dashboard, and `outreach_list` show who to follow up with today; target companies show each person's stage. Rolodex stores stages and dates, never messages.
+- Your pitch (`rolodex pitch`, or the Outreach page) and drafts (`rolodex draft`, or **Draft a message** on a contact's page): a short message and a blurb the contact can forward, built from your pitch, the role you're after at that company and the company. Drafts are made when you ask and never stored; rolodex never sends anything. The sample data has a pitch and three people at different stages.
+
 ### Changed
 
 - Website copy for after LinkedIn's December 20, 2026 change: "LinkedIn's export just got thinner. If you saved yours, keep it." Past tense throughout, and a note to keep an earlier export alongside a new one.
@@ -55,6 +58,11 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 - Errors about the role you're after have their own codes: `ROLE_EMPTY` and `ROLE_TOO_LONG`.
 - Errors about people have their own codes (`NAME_REQUIRED`, `NAME_TOO_LONG`, `NOT_A_PROFILE_LINK`, `ONLY_ADDED_BY_YOU`, `MERGE_NOT_ALLOWED`, `HOW_KNOWN_TOO_LONG`) instead of `USAGE_ERROR`. The command line still exits with 2 for them.
 - `show --json` also returns `addedByYou`, `addedAt`, `howKnown` and `nameByYou`; `stats --json` also returns `addedByYou` and `deletedPeople`; import counts include `skippedDeleted`; `backup --json` also returns `added` and `deleted`, and `restore --json` returns `peopleAdded`, `peopleDeleted` and `namesRestored`. A profile link given to `show` also finds a hand-added person with that link.
+- The database is now schema version 7, which adds outreach and its stage history. Existing data upgrades the first time it's opened; older versions of rolodex can't open it afterwards.
+- The notes file is now version 5 and includes outreach and your pitch. Versions 1 to 4 still restore. Restoring keeps the newer outreach record, adds every stage change, and keeps a pitch you already set. An older rolodex refuses a version 5 file.
+- The one-person file (`rolodex export-person`) is now version 2 and includes outreach.
+- `show --json` and the web app's contact data also return `outreach`; `target list --json` returns `outreach` on each path; `backup --json` also returns `outreach`, and `restore --json` returns `outreachRestored`, `outreachKept` and `pitchRestored`. The Claude extension's `show_contact` and `list_targets` return outreach stages and dates.
+- Errors about outreach have their own codes: `BAD_STAGE`, `BAD_DATE`, `PITCH_TOO_LONG` and `NO_OUTREACH`.
 
 ### Fixed
 

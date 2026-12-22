@@ -440,3 +440,67 @@ dialog::backdrop {
     grid-template-columns: 1fr 1fr;
   }
 }
+
+/* Outreach: stages, follow-ups, the pitch and drafts (F-211) */
+
+select {
+  max-width: 100%;
+  padding: 0.5rem 0.75rem;
+  font: inherit;
+  color: var(--ink);
+  background: var(--paper);
+  border: 2px solid var(--ink-soft);
+  border-radius: var(--radius);
+}
+
+.outreach-form input,
+.outreach-form select {
+  display: block;
+  width: 100%;
+  max-width: 28rem;
+  box-sizing: border-box;
+  margin-bottom: 1rem;
+}
+
+.outreach-form .hint {
+  margin-top: -0.5rem;
+}
+
+.pitch-form textarea,
+#draft {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  resize: vertical;
+  color: var(--ink);
+}
+
+#pitch-hint {
+  margin-top: 0.5rem;
+}
+
+.outreach-section .actions,
+.draft {
+  margin-top: 1rem;
+}
+
+.events,
+.missing {
+  padding-left: 1.25rem;
+}
+
+.stage {
+  display: block;
+  color: var(--ink-soft);
+  font-size: 0.9375rem;
+}
+
+.due {
+  color: var(--accent);
+  font-weight: 700;
+}
+
+.outreach h3 {
+  font-size: 1.125rem;
+  margin: 1.25rem 0 0.5rem;
+}

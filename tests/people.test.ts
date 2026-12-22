@@ -12,6 +12,7 @@ import {
   editPerson,
   fillInList,
   getNote,
+  getOutreach,
   getRole,
   importExport,
   isAddedByYou,
@@ -22,9 +23,11 @@ import {
   nameKey,
   PersonExistsError,
   personRecord,
+  previewMerge,
   RolodexError,
   type SqlDatabase,
   setNote,
+  setOutreach,
   setRole,
   show,
   showById,
@@ -415,6 +418,58 @@ describe("merge", () => {
   });
 });
 
+describe("outreach (F-211)", () => {
+  test("delete removes outreach and events", () => {
+    const ada = idOf("Ada Example");
+    setOutreach(db, ada, { stage: "contacted", on: "2026-12-14" }, T1, "2026-12-21");
+    setOutreach(db, ada, { stage: "replied", on: "2026-12-15" }, T2, "2026-12-21");
+    deletePerson(db, ada, T2);
+    expect(count(db, "SELECT COUNT(*) AS n FROM outreach")).toBe(0);
+    expect(count(db, "SELECT COUNT(*) AS n FROM outreach_events")).toBe(0);
+  });
+
+  test("merge keeps the newer outreach and both histories, without duplicates", () => {
+    const ben = idOf("Ben Sample");
+    const hand = addPerson(db, { first: "Ben", last: "Sample" }, T1);
+    setOutreach(db, ben, { stage: "contacted", on: "2026-12-01" }, T1, "2026-12-21");
+    setOutreach(db, hand, { stage: "contacted", on: "2026-12-01", company: "Hooli" }, T2);
+    setOutreach(db, hand, { stage: "meeting", on: "2026-12-05" }, T3, "2026-12-21");
+    mergePeople(db, hand, ben, T3);
+    expect(getOutreach(db, ben)).toEqual({
+      stage: "meeting",
+      company: "Hooli",
+      startedOn: "2026-12-01",
+      stageOn: "2026-12-05",
+      followUpOn: null,
+      updatedAt: T3.toISOString(),
+      events: [
+        { stage: "contacted", on: "2026-12-01" },
+        { stage: "meeting", on: "2026-12-05" },
+      ],
+    });
+    expect(getOutreach(db, hand)).toBeNull();
+    expect(count(db, "SELECT COUNT(*) AS n FROM outreach_events")).toBe(2);
+  });
+
+  test("previewMerge counts outreach rows", () => {
+    const ben = idOf("Ben Sample");
+    const hand = addPerson(db, { first: "Ben", last: "Sample" }, T1);
+    setOutreach(db, hand, { stage: "contacted", on: "2026-12-01" }, T2);
+    setOutreach(db, hand, { stage: "replied", on: "2026-12-02" }, T2);
+    expect(previewMerge(db, hand, ben).moves).toEqual({ outreach: 1, outreach_events: 2 });
+  });
+
+  test("person record has outreach (version 2)", () => {
+    const ada = idOf("Ada Example");
+    setOutreach(db, ada, { stage: "contacted", on: "2026-12-14" }, T2, "2026-12-21");
+    const r = personRecord(db, ada, T3);
+    expect(r?.version).toBe(2);
+    expect(r?.outreach).toMatchObject({ stage: "contacted", followUpOn: "2026-12-21" });
+    expect(r?.outreach?.events).toEqual([{ stage: "contacted", on: "2026-12-14" }]);
+    expect(r?.contact).not.toHaveProperty("outreach");
+  });
+});
+
 describe("person record and lookups", () => {
   test("person record has every field, interactions oldest first, and the email", () => {
     const ada = idOf("Ada Example");
@@ -422,8 +477,9 @@ describe("person record and lookups", () => {
     const r = personRecord(db, ada, T3);
     expect(r).toMatchObject({
       format: "rolodex-person",
-      version: 1,
+      version: 2,
       exportedAt: T3.toISOString(),
+      outreach: null,
       contact: { id: ada, name: "Ada Example", email: "ada@example.com", strength: 5, note: "tea" },
       history: [
         { company: "Acme, Inc.", title: "Staff Engineer", observedOn: FIXTURE_DATE, byYou: false },

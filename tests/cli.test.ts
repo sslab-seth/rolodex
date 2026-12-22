@@ -131,6 +131,7 @@ describe("cli", () => {
       targets: 1,
       added: 0,
       deleted: 0,
+      outreach: 0,
     });
     expect(statSync(file).mode & 0o777).toBe(0o600);
     expect((await mine("backup", file)).code).toBe(2); // never overwrites
@@ -219,6 +220,103 @@ describe("cli", () => {
       const r = await run(...cmd);
       expect({ cmd, code: r.code }).toEqual({ cmd, code });
       expect(r.err).toStartWith("rolodex: ");
+    }
+  });
+
+  test("reach, outreach --due, pitch and draft; target list shows the stage; mistakes exit 2", async () => {
+    const t = makeIo();
+    await main(IMPORT, t.io);
+    const run = async (...argv: string[]) => {
+      const r = makeIo();
+      r.io.env = t.io.env;
+      const code = await main(argv, r.io);
+      return { code, out: r.out(), err: r.err() };
+    };
+    expect((await run("outreach")).out).toContain("No outreach yet.");
+    expect((await run("reach", "Ada Example")).out).toContain("No outreach recorded");
+    // Monday Jan 5, 2026: follow up Monday Jan 12, long past, so due.
+    const ada = await run("reach", "Ada Example", "--stage", "contacted", "--on", "2026-01-05");
+    expect(ada.code).toBe(0);
+    expect(ada.out).toContain("Ada Example: contacted since 2026-01-05\n");
+    expect(ada.out).toContain("  company:   Acme, Inc.\n");
+    expect(ada.out).toContain("  follow up: 2026-01-12 (due)\n");
+    expect(ada.out).toContain("    2026-01-05  contacted\n");
+    const ben = await run(
+      "reach",
+      "Ben Sample",
+      "--stage",
+      "replied",
+      "--on",
+      "2026-01-06",
+      "--follow-up",
+      "2099-01-02",
+      "--json",
+    );
+    expect(JSON.parse(ben.out).outreach).toMatchObject({
+      stage: "replied",
+      followUpOn: "2099-01-02",
+    });
+
+    const list = (await run("outreach")).out;
+    expect(list).toContain("Follow up");
+    expect(list).toContain("2026-01-12 (due)");
+    expect(list).toContain("1 follow-up due today.\n");
+    expect(list.indexOf("Ada Example")).toBeLessThan(list.indexOf("Ben Sample"));
+    const due = JSON.parse((await run("outreach", "--due", "--json")).out);
+    expect(due.people.map((p: { name: string }) => p.name)).toEqual(["Ada Example"]);
+    expect(due).toMatchObject({ total: 2, due: 1 });
+
+    expect((await run("reach", "Ada Example", "--no-follow-up")).out).toContain("  follow up: -\n");
+    expect(JSON.parse((await run("outreach", "--json")).out).due).toBe(0);
+
+    expect((await run("target", "add", "Acme")).code).toBe(0);
+    await run("reach", "Ada Example", "--follow-up", "2026-01-20");
+    expect((await run("target", "list")).out).toContain(
+      "  Why Ada Example (contacted, follow-up overdue since Jan 20): ",
+    );
+
+    expect((await run("pitch")).out).toContain("No pitch yet.");
+    const draft = (await run("draft", "Ada Example")).out;
+    expect(draft).toStartWith("Hi Ada,\n\nI'm looking for a [the role you're after] role");
+    expect(draft).toContain('Add your pitch: rolodex pitch "..."');
+    expect((await run("pitch", "I", "lead", "platform", "teams.")).out).toBe(
+      "Saved your pitch: I lead platform teams.\n",
+    );
+    await run("search-role", "Product Manager");
+    const d = JSON.parse((await run("draft", "Ada Example", "--json")).out);
+    expect(d.missing).toEqual([]);
+    expect(d.blurb).toBe(
+      "I lead platform teams. I'm interested in Product Manager roles at Acme, Inc.",
+    );
+    expect((await run("pitch", "--clear")).out).toBe("Cleared your pitch.\n");
+
+    const backup = join(tmpDir(), "b.json");
+    expect((await run("backup", backup)).out).toContain("outreach with 2 people");
+    expect((await run("reach", "Ben Sample", "--clear")).out).toBe(
+      "Stopped tracking outreach with Ben Sample.\n",
+    );
+    const restored = (await run("restore", backup)).out;
+    expect(restored).toContain("  outreach:      1 (1 kept as they were, already as new)\n");
+    expect(restored).toContain("  pitch:         kept as it was\n");
+
+    for (const [cmd, code] of [
+      [["reach", "Ada Example", "--stage", "SECRET"], 2],
+      [["reach", "Ada Example", "--stage", "replied", "--on", "2026-02-30"], 2],
+      [["reach", "Ada Example", "--follow-up", "2026-02-01", "--no-follow-up"], 2],
+      [["reach", "Ada Example", "--clear", "--stage", "closed"], 2],
+      [["reach", "Ada Example", "--on", "2026-01-01"], 2],
+      [["reach", "Gail Mock", "--follow-up", "2026-02-01"], 1],
+      [["reach"], 2],
+      [["pitch", "x", "--clear"], 2],
+      [["pitch", "x".repeat(501)], 2],
+      [["draft"], 2],
+      [["outreach", "--due", "x"], 2],
+      [["outreach", "--stage", "x"], 2],
+    ] as [string[], number][]) {
+      const r = await run(...cmd);
+      expect({ cmd, code: r.code }).toEqual({ cmd, code });
+      expect(r.err).toStartWith("rolodex: ");
+      expect(r.err).not.toContain("SECRET");
     }
   });
 
@@ -601,8 +699,8 @@ describe("cli", () => {
     expect(await main(IMPORT, t.io)).toBe(0);
     const cli = ["bun", join(import.meta.dir, "..", "src", "cli", "main.ts"), "mcp"];
     for (const [flags, tools] of [
-      [[], 7],
-      [["--allow-changes"], 15],
+      [[], 8],
+      [["--allow-changes"], 17],
     ] as const) {
       const p = startMcp([...cli, ...flags, "--db", t.dbPath], {});
       await p.initialize();

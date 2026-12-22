@@ -10,6 +10,7 @@ import {
   removeTarget,
   type SqlDatabase,
   setNote,
+  setOutreach,
   setSearchRole,
   setTargetRole,
   targetMatches,
@@ -317,5 +318,24 @@ describe("who to ask (F-210)", () => {
     setSearchRole(db, "Product Manager");
     setNote(db, idOf("Ann"), { strength: 4, note: "SENTINEL-NOTE" }, NOW);
     expect(JSON.stringify(listTargets(db, { now: NOW }))).not.toContain("SENTINEL-NOTE");
+  });
+});
+
+describe("outreach on paths (F-211)", () => {
+  test("paths carry outreach stage and due; ranking unchanged", async () => {
+    await load([
+      { name: "Ann", company: "Acme", messages: [["in", "2026-11-01"]] },
+      { name: "Bob", company: "Acme" },
+    ]);
+    addTarget(db, "Acme", NOW);
+    const before = order();
+    setOutreach(db, idOf("Bob"), { stage: "contacted", on: "2026-12-07" }, NOW, "2026-12-14");
+    expect(order()).toEqual(before);
+    const paths = listTargets(db, { now: NOW, today: "2026-12-14" })[0]?.paths ?? [];
+    const bob = paths.find((p) => p.name === "Bob Test");
+    expect(bob?.outreach).toEqual({ stage: "contacted", followUpOn: "2026-12-14", due: true });
+    expect(paths.find((p) => p.name === "Ann Test")?.outreach).toBeNull();
+    const earlier = listTargets(db, { now: NOW, today: "2026-12-13" })[0]?.paths ?? [];
+    expect(earlier.find((p) => p.name === "Bob Test")?.outreach?.due).toBe(false);
   });
 });

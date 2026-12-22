@@ -2,19 +2,25 @@
 import { baseName } from "../core/archive";
 import type { BrowserDb } from "../core/browser";
 import {
+  addBusinessDays,
   addPerson,
   addTarget,
   checkBackupSize,
+  clearOutreach,
   createBackup,
   deletePerson,
   dismissMerge,
+  draftMessage,
   type ExportSource,
   editPerson,
   fillInList,
   findTarget,
+  getPitch,
   getSearchRole,
   importExport,
+  listOutreach,
   listTargets,
+  localDay,
   lostTouch,
   mergePeople,
   mergeSuggestions,
@@ -28,6 +34,8 @@ import {
   restoreBackup,
   type SqlDatabase,
   setNote,
+  setOutreach,
+  setPitch,
   setRole,
   setSearchRole,
   setTargetRole,
@@ -61,6 +69,32 @@ const SAMPLE_NAME = "Complete_LinkedInDataExport_12-15-2026.zip";
 const SAMPLE_TARGETS = ["Acme", "Hooli", "Wayne Enterprises"];
 /** So the demo shows who to ask and why (F-210). */
 const SAMPLE_ROLE = "Product Manager";
+/** Synthetic, so the demo's drafts read naturally (F-211). */
+const SAMPLE_PITCH =
+  "I'm a product manager with six years in developer tools, most recently leading a team of eight.";
+
+/** Outreach for three sample people: one due today, one replied, one meeting. */
+function seedSampleOutreach(db: SqlDatabase, today: string): void {
+  const ids: number[] = [];
+  for (const t of listTargets(db, { today })) {
+    for (const p of t.paths) {
+      if (ids.length < 3 && !ids.includes(p.id)) ids.push(p.id);
+    }
+  }
+  const [due, replied, meeting] = ids;
+  const now = new Date();
+  if (due !== undefined) {
+    setOutreach(db, due, { stage: "contacted", on: addBusinessDays(today, -8) }, now, today);
+  }
+  if (replied !== undefined) {
+    setOutreach(db, replied, { stage: "contacted", on: addBusinessDays(today, -6) }, now, today);
+    setOutreach(db, replied, { stage: "replied", on: addBusinessDays(today, -2) }, now, today);
+  }
+  if (meeting !== undefined) {
+    setOutreach(db, meeting, { stage: "contacted", on: addBusinessDays(today, -10) }, now, today);
+    setOutreach(db, meeting, { stage: "meeting", on: addBusinessDays(today, -1) }, now, today);
+  }
+}
 
 /** Only rolodex's own messages are safe to show; anything else could quote user data. */
 function toReplyError(e: unknown): ReplyError {
@@ -128,6 +162,8 @@ export function createHandler(deps: HandlerDeps): (req: Request) => Promise<Repl
     importExport(opened.db, await openExportBytes(zip, SAMPLE_NAME));
     for (const name of SAMPLE_TARGETS) addTarget(opened.db, name);
     setSearchRole(opened.db, SAMPLE_ROLE);
+    setPitch(opened.db, SAMPLE_PITCH);
+    seedSampleOutreach(opened.db, localDay(new Date()));
     sample = opened;
     return opened;
   }
@@ -171,7 +207,7 @@ export function createHandler(deps: HandlerDeps): (req: Request) => Promise<Repl
       case "fillInList":
         return fillInList(db, { limit: req.limit ?? 150 });
       case "targets":
-        return listTargets(db);
+        return listTargets(db, { today: req.today });
       case "findTarget":
         return findTarget(db, req.company);
       case "addTarget":
@@ -240,6 +276,27 @@ export function createHandler(deps: HandlerDeps): (req: Request) => Promise<Repl
           record && { text: `${JSON.stringify(record, null, 2)}\n`, name: record.contact.name }
         );
       }
+      // Outreach: sample data allows these too, in memory.
+      case "outreach":
+        return listOutreach(db, { today: req.today, dueOnly: req.dueOnly, limit: 200 });
+      case "setOutreach":
+        setOutreach(
+          db,
+          req.contactId,
+          { stage: req.stage, on: req.on, company: req.company, followUpOn: req.followUpOn },
+          new Date(),
+          req.today,
+        );
+        return showById(db, req.contactId);
+      case "clearOutreach":
+        clearOutreach(db, req.contactId);
+        return showById(db, req.contactId);
+      case "pitch":
+        return getPitch(db);
+      case "setPitch":
+        return setPitch(db, req.pitch);
+      case "draft":
+        return draftMessage(db, req.contactId);
     }
   }
 

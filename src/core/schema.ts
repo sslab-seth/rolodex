@@ -1,7 +1,7 @@
 import { RolodexError } from "./errors";
 import type { SqlDatabase } from "./sql";
 
-export const SCHEMA_VERSION = 6;
+export const SCHEMA_VERSION = 7;
 
 export const MIGRATIONS: Record<number, string> = {
   1: `
@@ -166,6 +166,28 @@ export const MIGRATIONS: Record<number, string> = {
     -- The role the user is after at one target company (F-210). Null: the search-wide role,
     -- kept in meta as search_role, applies.
     ALTER TABLE targets ADD COLUMN role TEXT;
+  `,
+  7: `
+    -- Asking people for help (F-211): one record per person, stages and dates only, never
+    -- message text. Every stage change is an event.
+    CREATE TABLE outreach (
+      contact_id INTEGER PRIMARY KEY REFERENCES contacts(id),
+      stage TEXT NOT NULL,
+      company TEXT,
+      started_on TEXT NOT NULL,
+      stage_on TEXT NOT NULL,
+      follow_up_on TEXT,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX outreach_follow_up ON outreach(follow_up_on);
+
+    CREATE TABLE outreach_events (
+      id INTEGER PRIMARY KEY,
+      contact_id INTEGER NOT NULL REFERENCES contacts(id),
+      stage TEXT NOT NULL,
+      on_day TEXT NOT NULL
+    );
+    CREATE UNIQUE INDEX outreach_events_unique ON outreach_events(contact_id, stage, on_day);
   `,
 };
 

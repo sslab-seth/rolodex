@@ -7,6 +7,7 @@ import {
   normalizeProfileUrl,
 } from "./normalize";
 import { estimateStrength, getNote } from "./notes";
+import { getOutreach, type Outreach } from "./outreach";
 import { type ContactRole, getRole } from "./roles";
 import type { SqlDatabase } from "./sql";
 
@@ -86,6 +87,8 @@ export interface ContactDetail {
   howKnown: string | null;
   /** The user fixed the name; no import changes it. */
   nameByYou: boolean;
+  /** Stages and dates of asking them for help, or null. */
+  outreach: Outreach | null;
 }
 
 export interface ContactMatch {
@@ -493,6 +496,7 @@ function detail(db: SqlDatabase, c: ContactRow, now: Date = new Date()): Contact
     addedAt: c.added_at,
     howKnown: c.how_known,
     nameByYou: c.name_by_you_at !== null,
+    outreach: getOutreach(db, c.id),
   };
 }
 

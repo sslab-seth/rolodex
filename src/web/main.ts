@@ -1,5 +1,5 @@
 // Page controller: reads the address, asks the Worker, shows a view.
-import type { ContactDetail, FillInList, MergeSuggestion } from "../core/index";
+import type { ContactDetail, Draft, FillInList, MergeSuggestion } from "../core/index";
 import { isThin } from "../core/queries";
 import { AppError, Client } from "./client";
 import { readDrop, readPick } from "./files";
@@ -26,6 +26,7 @@ import {
   type FillActions,
   fileSlug,
   fillView,
+  followUpText,
   hashFor,
   historySection,
   importerView,
@@ -36,6 +37,9 @@ import {
   type NoteInput,
   nameForm,
   noteForm,
+  type OutreachInput,
+  outreachSection,
+  outreachView,
   type Page,
   type PersonDetailsInput,
   type PersonInput,
@@ -46,6 +50,7 @@ import {
   restoreSummary,
   roleForm,
   searchView,
+  stageText,
   startView,
   type TargetActions,
   targetControl,
@@ -188,20 +193,42 @@ async function pageView(source: Source, page: Page): Promise<HTMLElement> {
       if (!contact) return contactView(source, null, null, null);
       const role = roleForm(source, contact, (v) => saveRole(source, contact, v));
       const form = noteForm(source, contact, (v) => saveNote(source, contact, v));
-      return contactView(source, contact, role, form, {
-        name: nameForm(source, contact, (v) => saveName(source, contact, v)),
-        person: contact.addedByYou
-          ? personForm(source, contact, (v) => savePersonDetails(source, contact, v))
-          : null,
-        notice: duplicateNotice(source, contactId, suggestions, (s) => void reviewMerge(source, s)),
-        actions: actionsFor(source, contact),
+      return contactView(
+        source,
+        contact,
+        role,
+        form,
+        {
+          name: nameForm(source, contact, (v) => saveName(source, contact, v)),
+          person: contact.addedByYou
+            ? personForm(source, contact, (v) => savePersonDetails(source, contact, v))
+            : null,
+          notice: duplicateNotice(
+            source,
+            contactId,
+            suggestions,
+            (s) => void reviewMerge(source, s),
+          ),
+          actions: actionsFor(source, contact),
+        },
+        outreachFor(source, contact),
+      );
+    }
+    case "outreach": {
+      const day = today();
+      const [list, pitch] = await Promise.all([
+        client.request("outreach", source, { today: day }),
+        client.request("pitch", source, {}),
+      ]);
+      return outreachView(source, list, pitch, day, {
+        savePitch: (p) => savePitch(source, p),
       });
     }
     case "add":
       return addPersonView(source, page.text, (v) => savePerson(source, v));
     case "targets": {
       const [targets, stats, searchRole] = await Promise.all([
-        client.request("targets", source, {}),
+        client.request("targets", source, { today: today() }),
         client.request("stats", source, {}),
         client.request("searchRole", source, {}),
       ]);
@@ -218,12 +245,14 @@ async function pageView(source: Source, page: Page): Promise<HTMLElement> {
     case "fill":
       return fillPage(source, await client.request("fillInList", source, { limit: FILL_BATCH }));
     case "home": {
-      const [stats, where, lostTouch, targets, suggestions] = await Promise.all([
+      const day = today();
+      const [stats, where, lostTouch, targets, suggestions, outreach] = await Promise.all([
         client.request("stats", source, {}),
         client.request("where", source, { limit: 25 }),
         client.request("lostTouch", source, { limit: 10 }),
-        client.request("targets", source, {}),
+        client.request("targets", source, { today: day }),
         client.request("mergeSuggestions", source, {}),
+        client.request("outreach", source, { today: day, dueOnly: true }),
       ]);
       if (source === "mine" && stats.imports.length === 0) return startView(importer());
       const thin = isThin(stats);
@@ -237,6 +266,7 @@ async function pageView(source: Source, page: Page): Promise<HTMLElement> {
           targets: targetsSection(source, targets, targetActions(source, page, thin), thin),
           fill,
           duplicates: duplicatesSection(source, suggestions, (s) => void reviewMerge(source, s)),
+          followUps: outreach.due,
         },
         source === "mine"
           ? {
@@ -345,6 +375,133 @@ async function saveRole(
   }
 }
 
+// --- Outreach (F-211) ---
+
+/** The contact page's outreach section, wired to save, stop, draft and copy. */
+function outreachFor(source: Source, contact: ContactDetail): HTMLElement {
+  return outreachSection(
+    source,
+    contact,
+    today(),
+    {
+      save: (v, initial) => saveOutreach(source, contact, v, initial),
+      stop: () => void stopOutreach(source, contact),
+      draft: () => draftFor(source, contact),
+    },
+    (text) => void copyDraft(text),
+  );
+}
+
+/** Put a saved contact's outreach section in place of the old one, leaving the rest alone. */
+function redrawOutreach(source: Source, saved: ContactDetail, shown: number): void {
+  if (shown !== turn) return;
+  const node = outreachFor(source, saved);
+  view.querySelector(".outreach-section")?.replaceWith(node);
+  node.querySelector<HTMLElement>("#outreach-stage")?.focus();
+}
+
+async function saveOutreach(
+  source: Source,
+  contact: ContactDetail,
+  v: OutreachInput,
+  initial: OutreachInput,
+): Promise<ContactDetail | null> {
+  const shown = turn;
+  // Only what changed: an untouched follow-up lets "Contacted" set its own.
+  const stageChanged = v.stage !== "" && v.stage !== initial.stage;
+  const change: Omit<Api["setOutreach"]["payload"], "contactId" | "today"> = {};
+  if (stageChanged) change.stage = v.stage;
+  if (stageChanged && v.on !== "") change.on = v.on;
+  if (v.company !== initial.company) change.company = v.company;
+  if (v.followUp !== initial.followUp) change.followUpOn = v.followUp === "" ? null : v.followUp;
+  if (Object.keys(change).length === 0) {
+    notify([
+      contact.outreach
+        ? "Nothing changed. To record a new stage, choose it from the list."
+        : "Choose a stage first, such as Contacted.",
+    ]);
+    return null;
+  }
+  if (!contact.outreach && !stageChanged) {
+    notify(["Choose a stage first, such as Contacted."], "error");
+    return null;
+  }
+  try {
+    await ensureSameData(source);
+    const saved = await client.request("setOutreach", source, {
+      contactId: contact.id,
+      today: today(),
+      ...change,
+    });
+    if (!saved?.outreach) return null;
+    const o = saved.outreach;
+    notify([
+      `Saved: ${contact.name}, ${stageText(o.stage).toLowerCase()}${
+        o.followUpOn ? `, follow up ${followUpText(o.followUpOn, today())}` : ""
+      }.`,
+    ]);
+    redrawOutreach(source, saved, shown);
+    return saved;
+  } catch (e) {
+    fail(e);
+    return null;
+  }
+}
+
+async function stopOutreach(source: Source, contact: ContactDetail): Promise<void> {
+  if (
+    !window.confirm(`Stop tracking outreach with ${contact.name}? Its stage history is removed.`)
+  ) {
+    return;
+  }
+  const shown = turn;
+  try {
+    await ensureSameData(source);
+    const saved = await client.request("clearOutreach", source, { contactId: contact.id });
+    if (!saved) return;
+    notify([`Stopped tracking outreach with ${contact.name}.`]);
+    redrawOutreach(source, saved, shown);
+  } catch (e) {
+    fail(e);
+  }
+}
+
+async function draftFor(source: Source, contact: ContactDetail): Promise<Draft | null> {
+  try {
+    await ensureSameData(source);
+    const d = await client.request("draft", source, { contactId: contact.id });
+    if (d) notify(["Here is a draft. Rolodex doesn't keep or send it."]);
+    return d;
+  } catch (e) {
+    fail(e);
+    return null;
+  }
+}
+
+/** Copy a draft. Without clipboard access (an insecure page, or refused), select it instead. */
+async function copyDraft(text: HTMLTextAreaElement): Promise<void> {
+  try {
+    await navigator.clipboard.writeText(text.value);
+    notify(["Copied the draft. Paste it into your message."]);
+  } catch {
+    text.focus();
+    text.select();
+    notify(["Press Ctrl+C or ⌘C to copy the selected draft."]);
+  }
+}
+
+async function savePitch(source: Source, pitch: string): Promise<string | null | undefined> {
+  try {
+    await ensureSameData(source);
+    const saved = await client.request("setPitch", source, { pitch });
+    notify([saved ? "Saved your pitch." : "Cleared your pitch."]);
+    return saved;
+  } catch (e) {
+    fail(e);
+    return undefined;
+  }
+}
+
 /** How many people the fill-in page asks for at a time (the core's most). */
 const FILL_BATCH = 150;
 
@@ -418,7 +575,7 @@ function targetActions(source: Source, page: Page, thin = false): TargetActions 
       await ensureSameData(source);
       const { line, value } = await run();
       const [targets, searchRole] = await Promise.all([
-        client.request("targets", source, {}),
+        client.request("targets", source, { today: today() }),
         client.request("searchRole", source, {}),
       ]);
       if (shown !== turn) return value; // the user has gone to another view

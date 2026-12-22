@@ -2,10 +2,12 @@
 import type {
   ContactDetail,
   ContactMatch,
+  Draft,
   FillInList,
   ImportResult,
   LostTouchRow,
   MergeSuggestion,
+  OutreachList,
   RestoreResult,
   Stats,
   Target,
@@ -44,6 +46,28 @@ export interface Api {
   whoAt: { payload: { company: string; exact?: boolean }; data: WhoAtRow[] };
   lostTouch: { payload: { minDays?: number; limit?: number }; data: LostTouchRow[] };
   contact: { payload: { contactId: number }; data: ContactDetail | null };
+  /** Everyone with outreach; due follow-ups first. */
+  outreach: { payload: { today: string; dueOnly?: boolean }; data: OutreachList };
+  /** Record a stage, or change the company or follow-up. Replies with the contact as saved. */
+  setOutreach: {
+    payload: {
+      contactId: number;
+      stage?: string;
+      on?: string;
+      company?: string;
+      followUpOn?: string | null;
+      today: string;
+    };
+    data: ContactDetail | null;
+  };
+  /** Stop tracking outreach with someone. Replies with the contact as saved. */
+  clearOutreach: { payload: { contactId: number }; data: ContactDetail | null };
+  /** The user's pitch for drafts, or null. */
+  pitch: { payload: Record<never, never>; data: string | null };
+  /** Replies with the pitch as saved; blank clears it. */
+  setPitch: { payload: { pitch: string }; data: string | null };
+  /** A message to send, built now and never stored, or null if there is no such contact. */
+  draft: { payload: { contactId: number }; data: Draft | null };
   search: { payload: { text: string }; data: SearchResult };
   /** Replies with the contact as saved. `null` clears the strength; blank text clears the note. */
   setNote: {
@@ -57,7 +81,8 @@ export interface Api {
   };
   /** Connections with no company, the ones worth filling in first at the top. */
   fillInList: { payload: { limit?: number }; data: FillInList };
-  targets: { payload: Record<never, never>; data: TargetRow[] };
+  /** `today` is the user's own day (`localDay` on the page), for which follow-ups are due. */
+  targets: { payload: { today: string }; data: TargetRow[] };
   findTarget: { payload: { company: string }; data: Target | null };
   addTarget: { payload: { company: string }; data: { target: Target; added: boolean } };
   removeTarget: { payload: { targetId: number }; data: boolean };

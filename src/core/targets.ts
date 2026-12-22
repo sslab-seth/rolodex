@@ -3,6 +3,7 @@ import { type Closeness, cleanRole, closeness, hasTitleWords } from "./closeness
 import { RolodexError } from "./errors";
 import { companyTokens, normalizeCompany } from "./normalize";
 import { estimateStrength, signalsByContact } from "./notes";
+import { localDay, type OutreachStage } from "./outreach";
 import { companyNorms, peopleAt, type WhoAtRow } from "./queries";
 import { cleanCompany, MAX_ROLE_CHARS } from "./roles";
 import type { SqlDatabase } from "./sql";
@@ -39,6 +40,8 @@ export interface TargetPath extends WhoAtRow {
   closeness: Closeness | null;
   reasons: PathReason[];
   addedByYou: boolean;
+  /** Where asking them for help stands (F-211), or null. Ranking ignores it. */
+  outreach: { stage: OutreachStage; followUpOn: string | null; due: boolean } | null;
 }
 
 export interface TargetRow extends Target {
@@ -176,8 +179,12 @@ function compareRanked(x: Ranked, y: Ranked): number {
 }
 
 /** Every target by name, each with its paths ranked and their reasons. */
-export function listTargets(db: SqlDatabase, opts: { now?: Date } = {}): TargetRow[] {
+export function listTargets(
+  db: SqlDatabase,
+  opts: { now?: Date; today?: string } = {},
+): TargetRow[] {
   const now = opts.now ?? new Date();
+  const today = opts.today ?? localDay(now);
   const targets = db.all<Target & { norm: string }>(
     `SELECT ${COLUMNS}, name_norm AS norm FROM targets`,
   );
@@ -195,6 +202,20 @@ export function listTargets(db: SqlDatabase, opts: { now?: Date } = {}): TargetR
   );
   const addedByYou = new Set(
     db.all<{ id: number }>("SELECT id FROM contacts WHERE added_at IS NOT NULL").map((r) => r.id),
+  );
+  const reach = new Map(
+    db
+      .all<{ id: number; stage: OutreachStage; followUpOn: string | null }>(
+        "SELECT contact_id AS id, stage, follow_up_on AS followUpOn FROM outreach",
+      )
+      .map((r) => [
+        r.id,
+        {
+          stage: r.stage,
+          followUpOn: r.followUpOn,
+          due: r.followUpOn !== null && r.followUpOn <= today,
+        },
+      ]),
   );
 
   return targets
@@ -242,6 +263,7 @@ export function listTargets(db: SqlDatabase, opts: { now?: Date } = {}): TargetR
           closeness: match?.level ?? null,
           reasons,
           addedByYou: added,
+          outreach: reach.get(p.id) ?? null,
         };
         const score =
           (strength ?? estimate) -

@@ -2,10 +2,14 @@
 // reaches the page as a text node or a checked attribute, never as HTML.
 import type {
   ContactDetail,
+  Draft,
   FillInList,
   FillInRow,
   ImportResult,
   LostTouchRow,
+  OutreachList,
+  OutreachRow,
+  OutreachStage,
   PathReason,
   RestoreResult,
   Stats,
@@ -16,6 +20,7 @@ import type {
   WhoAtRow,
 } from "../core/index";
 import { MAX_NOTE_CHARS } from "../core/notes";
+import { MAX_PITCH_CHARS, OUTREACH_STAGES } from "../core/outreach";
 import { MAX_HOW_KNOWN_CHARS, MAX_NAME_CHARS, type MergeSuggestion } from "../core/people";
 import { isThin } from "../core/queries";
 import { MAX_ROLE_CHARS } from "../core/roles";
@@ -28,6 +33,7 @@ export type Page =
   | { name: "home" }
   | { name: "targets" }
   | { name: "fill" }
+  | { name: "outreach" }
   | { name: "company"; company: string }
   | { name: "contact"; contactId: number }
   | { name: "search"; text: string }
@@ -39,7 +45,7 @@ export interface Route {
 }
 
 /**
- * `#/`, `#/targets`, `#/fill`, `#/company/<name>`, `#/contact/<id>`, `#/search/<text>`,
+ * `#/`, `#/targets`, `#/fill`, `#/outreach`,`#/company/<name>`, `#/contact/<id>`, `#/search/<text>`,
  * `#/add` and `#/add/<name>` (the name prefilled), each also under `#/sample/`. The source
  * is in the address because contact ids differ between the two databases: Back and reload
  * must not open the wrong person.
@@ -50,7 +56,8 @@ export function parseRoute(hash: string): Route {
   if (source === "sample") parts.shift();
   const home: Route = { source, page: { name: "home" } };
   const [name, raw] = parts;
-  if ((name === "targets" || name === "fill") && !raw) return { source, page: { name } };
+  if ((name === "targets" || name === "fill" || name === "outreach") && !raw)
+    return { source, page: { name } };
   if (name === "add" && !raw && parts.length <= 2) return { source, page: { name, text: "" } };
   if (parts.length !== 2 || !raw) return home;
   let value: string;
@@ -78,6 +85,8 @@ export function hashFor(source: Source, page: Page): string {
       return `${base}targets`;
     case "fill":
       return `${base}fill`;
+    case "outreach":
+      return `${base}outreach`;
     case "company":
       return `${base}company/${encodeURIComponent(page.company)}`;
     case "contact":
@@ -124,6 +133,10 @@ const ERROR_TEXT: Record<string, string> = {
   ROLE_EMPTY: "Type a job title, such as Product Manager. Leave it blank to clear it.",
   ROLE_TOO_LONG: `A role can have up to ${MAX_ROLE_CHARS} characters.`,
   TARGET_NOT_FOUND: "That company isn't on your target list any more. Reload the page.",
+  BAD_STAGE: "Choose a stage from the list.",
+  BAD_DATE: "Use a date like 2026-12-28.",
+  PITCH_TOO_LONG: `Your pitch can have up to ${MAX_PITCH_CHARS} characters. One or two sentences is plenty.`,
+  NO_OUTREACH: "Choose a stage first, such as Contacted.",
 };
 
 /** Plain wording for an error, by code. Never the underlying message, which may be CLI phrasing. */
@@ -199,6 +212,10 @@ export function restoreSummary(r: RestoreResult): string[] {
       `Removed ${plural(r.peopleDeleted, "person", "people")} you had deleted, as the file says.`,
     );
   }
+  if (r.outreachRestored > 0) {
+    lines.push(`Restored outreach for ${plural(r.outreachRestored, "person", "people")}.`);
+  }
+  if (r.pitchRestored) lines.push("Restored your pitch.");
   if (r.notFound.length > 0) {
     lines.push(
       `Couldn't find ${plural(r.notFound.length, "person", "people")} from the file. Import the export that lists them, then restore the file again.`,
@@ -245,6 +262,38 @@ export function reasonText(r: PathReason, role: string): string {
     case "added-by-you":
       return "you added them";
   }
+}
+
+const STAGE_TEXT: Record<OutreachStage, string> = {
+  contacted: "Contacted",
+  replied: "Replied",
+  meeting: "Meeting",
+  referral: "Referral",
+  applied: "Applied",
+  closed: "Closed",
+};
+
+/** An outreach stage in plain words. */
+export const stageText = (stage: OutreachStage): string => STAGE_TEXT[stage] ?? "Unknown";
+
+const dayFormat = new Intl.DateTimeFormat("en-US", {
+  month: "short",
+  day: "numeric",
+  timeZone: "UTC",
+});
+const shortDay = (day: string) => dayFormat.format(Date.parse(`${day}T00:00:00Z`));
+
+/** When to follow up: "today", "overdue since Dec 26" or "Dec 28"; "None" when not set. */
+export function followUpText(followUpOn: string | null, today: string): string {
+  if (followUpOn === null) return "None";
+  if (followUpOn === today) return "today";
+  return followUpOn < today ? `overdue since ${shortDay(followUpOn)}` : shortDay(followUpOn);
+}
+
+/** Beside a path into a target: "Contacted · follow up Dec 28", or "… follow up today" when due. */
+export function pathStageText(o: NonNullable<TargetPath["outreach"]>): string {
+  const when = o.due ? "today" : o.followUpOn ? shortDay(o.followUpOn) : null;
+  return when ? `${stageText(o.stage)} · follow up ${when}` : stageText(o.stage);
 }
 
 /** A path's reasons, joined with a middle dot. */
@@ -325,6 +374,9 @@ const fillLink = (source: Source, text: string, className?: string) =>
 
 const addLink = (source: Source, text: string, label: string) =>
   el("a", { href: hashFor(source, { name: "add", text }) }, label);
+
+const outreachLink = (source: Source, text: string) =>
+  el("a", { href: hashFor(source, { name: "outreach" }) }, text);
 
 // --- Views ---
 
@@ -511,7 +563,14 @@ function addTargetForm(on: TargetActions): HTMLFormElement {
 }
 
 const pathCells = (source: Source, p: TargetPath, t: TargetRow): Child[] => [
-  contactLink(source, p),
+  p.outreach
+    ? el(
+        "span",
+        {},
+        contactLink(source, p),
+        el("span", { class: `stage${p.outreach.due ? " due" : ""}` }, pathStageText(p.outreach)),
+      )
+    : contactLink(source, p),
   p.title ?? "Unknown",
   // The matched name, because "Target" also finds "Target Media".
   `${p.company ?? "Unknown"}${p.status === "former" ? " (used to work there)" : ""}`,
@@ -742,6 +801,8 @@ export interface DashboardData {
   fill: FillInList | null;
   /** "Possible duplicates" (`duplicatesSection`), or null when there are none. */
   duplicates: HTMLElement | null;
+  /** Follow-ups due today or earlier. */
+  followUps: number;
 }
 
 export interface MineActions {
@@ -766,7 +827,23 @@ export function dashboardView(
     heading("Your network"),
     thinPanel(source, stats, data.fill),
     searchForm(source, ""),
-    el("p", { class: "add-link" }, addLink(source, "", "Add a person")),
+    el(
+      "p",
+      { class: "add-link" },
+      addLink(source, "", "Add a person"),
+      ...(data.followUps > 0 ? [] : [" · ", outreachLink(source, "Outreach")]),
+    ),
+    data.followUps > 0
+      ? section(
+          "Follow-ups",
+          el(
+            "p",
+            {},
+            `${plural(data.followUps, "person", "people")} to follow up with today. `,
+            outreachLink(source, "See your outreach"),
+          ),
+        )
+      : null,
     data.duplicates,
     el(
       "dl",
@@ -1132,6 +1209,7 @@ export function contactView(
   role: HTMLElement | null,
   note: HTMLElement | null,
   people: PersonParts | null = null,
+  outreach: HTMLElement | null = null,
 ): HTMLElement {
   if (!c) {
     return el(
@@ -1155,6 +1233,7 @@ export function contactView(
     people?.notice ?? null,
     contactFacts(source, c),
     role && section("Where they work now", role),
+    outreach,
     note && section("Your notes", note),
     historySection(source, c),
     people && section("Their name", people.name),
@@ -1914,3 +1993,285 @@ export const fileSlug = (name: string): string =>
     .replace(/^-+|-+$/g, "")
     .slice(0, 40)
     .replace(/-+$/, "") || "person";
+
+// --- Outreach (F-211) ---
+
+export interface OutreachPageActions {
+  /** Resolves to the pitch as saved (null when cleared), or undefined when saving failed. */
+  savePitch(pitch: string): Promise<string | null | undefined>;
+}
+
+const PITCH_HINT = "One or two sentences about you. Drafts use it; rolodex never sends anything.";
+
+/** The user's pitch: a textarea that marks itself unsaved, like the note form. */
+function pitchForm(source: Source, pitch: string | null, on: OutreachPageActions): HTMLElement {
+  const text = el("textarea", {
+    id: "pitch",
+    rows: "3",
+    maxlength: String(MAX_PITCH_CHARS),
+    "aria-describedby": "pitch-hint",
+  });
+  text.value = pitch ?? "";
+  const save = el("button", { type: "submit", class: "button" }, "Save");
+  const form = el(
+    "form",
+    { class: "pitch-form" },
+    el("label", { for: "pitch" }, "Your pitch"),
+    text,
+    el(
+      "p",
+      { id: "pitch-hint", class: "hint" },
+      source === "sample" ? `${PITCH_HINT} ${sampleHint}` : PITCH_HINT,
+    ),
+    save,
+  );
+  trackForm(
+    form,
+    save,
+    () => ({ pitch: text.value }),
+    async (v) => {
+      const saved = await on.savePitch(v.pitch);
+      return saved === undefined ? null : { pitch: saved ?? "" };
+    },
+    (v) => {
+      text.value = v.pitch;
+    },
+  );
+  return form;
+}
+
+const outreachRows = (source: Source, rows: OutreachRow[], today: string): Child[][] =>
+  rows.map((r) => [
+    contactLink(source, r),
+    r.company ?? "Unknown",
+    stageText(r.stage),
+    formatDate(r.stageOn),
+    r.followUpOn === null
+      ? "None"
+      : el("span", { class: r.due ? "due" : "" }, followUpText(r.followUpOn, today)),
+  ]);
+
+const OUTREACH_HEADERS = ["Name", "Company", "Stage", "Since", "Follow up"];
+
+/** The Outreach page: the pitch, who to follow up with today, and everyone by stage. */
+export function outreachView(
+  source: Source,
+  list: OutreachList,
+  pitch: string | null,
+  today: string,
+  on: OutreachPageActions,
+): HTMLElement {
+  const due = list.people.filter((p) => p.due);
+  const byStage = OUTREACH_STAGES.map((stage) => ({
+    stage,
+    rows: list.people.filter((p) => p.stage === stage),
+  })).filter((g) => g.rows.length > 0);
+  return el(
+    "div",
+    { class: "outreach" },
+    backLink(source),
+    heading("Outreach"),
+    el(
+      "p",
+      {},
+      "Who you've asked for help and where each conversation stands. Rolodex keeps stages and dates, never messages, and sends nothing.",
+    ),
+    section("Your pitch", pitchForm(source, pitch, on)),
+    list.total === 0
+      ? section(
+          "Everyone you've reached out to",
+          el("p", {}, "No one yet. Open a person and record that you contacted them."),
+        )
+      : null,
+    list.total > 0
+      ? section(
+          "Follow up today",
+          due.length === 0
+            ? el("p", {}, "No one to follow up with today.")
+            : table("Follow up today", OUTREACH_HEADERS, outreachRows(source, due, today)),
+        )
+      : null,
+    list.total > 0
+      ? section(
+          "Everyone you've reached out to",
+          ...byStage.flatMap((g) => [
+            el("h3", {}, `${stageText(g.stage)} (${number.format(g.rows.length)})`),
+            table(
+              `${stageText(g.stage)}: everyone at this stage`,
+              OUTREACH_HEADERS,
+              outreachRows(source, g.rows, today),
+            ),
+          ]),
+        )
+      : null,
+  );
+}
+
+export interface OutreachInput {
+  /** "" for not started. */
+  stage: string;
+  /** "" for today. */
+  on: string;
+  company: string;
+  /** "" for none. */
+  followUp: string;
+}
+
+export interface OutreachFormActions {
+  /** Resolves to the contact as saved, or null when saving failed or there was nothing to save. */
+  save(value: OutreachInput, initial: OutreachInput): Promise<ContactDetail | null>;
+  stop(): void;
+  /** Resolves to a fresh draft, or null when it failed. */
+  draft(): Promise<Draft | null>;
+}
+
+const outreachInput = (c: ContactDetail): OutreachInput => ({
+  stage: c.outreach?.stage ?? "",
+  on: "",
+  company: c.outreach ? (c.outreach.company ?? "") : (c.current?.company ?? ""),
+  followUp: c.outreach?.followUpOn ?? "",
+});
+
+const MISSING_TEXT: Record<Draft["missing"][number], (source: Source) => Child> = {
+  pitch: (source) => el("span", {}, outreachLink(source, "Add your pitch on the Outreach page")),
+  role: (source) =>
+    el("span", {}, targetsLink(source, "Add the role you're after on the targets page")),
+  company: () => "Add their company above, then save.",
+};
+
+/** A draft message in a read-only box, a Copy button and what to add for a better one. */
+export function draftBox(source: Source, d: Draft, onCopy: (text: HTMLTextAreaElement) => void) {
+  const text = el("textarea", { id: "draft", rows: "12", readonly: "" });
+  text.value = d.message;
+  return el(
+    "div",
+    { class: "draft" },
+    el("label", { for: "draft" }, "Draft message"),
+    text,
+    el(
+      "p",
+      { class: "hint" },
+      "Rolodex doesn't keep or send this. Copy it into your own message and edit it as you like.",
+    ),
+    d.missing.length > 0
+      ? el(
+          "ul",
+          { class: "missing" },
+          ...d.missing.map((m) => el("li", {}, MISSING_TEXT[m](source))),
+        )
+      : null,
+    el(
+      "div",
+      { class: "actions" },
+      button("Copy", () => onCopy(text)),
+    ),
+  );
+}
+
+/**
+ * A contact's outreach: stage, day, company and follow-up, the stage history, a draft and
+ * "Stop tracking". The whole section is redrawn after a save (main.ts), never the page.
+ */
+export function outreachSection(
+  source: Source,
+  c: ContactDetail,
+  today: string,
+  on: OutreachFormActions,
+  onCopy: (text: HTMLTextAreaElement) => void,
+): HTMLElement {
+  const o = c.outreach;
+  const stage = el("select", { id: "outreach-stage", "aria-describedby": "outreach-hint" });
+  if (!o) stage.append(el("option", { value: "" }, "Not started"));
+  for (const s of OUTREACH_STAGES) stage.append(el("option", { value: s }, stageText(s)));
+  const day = el("input", { id: "outreach-on", type: "date", "aria-describedby": "outreach-hint" });
+  const company = el("input", {
+    id: "outreach-company",
+    autocomplete: "off",
+    maxlength: String(MAX_ROLE_CHARS),
+  });
+  const followUp = el("input", {
+    id: "outreach-follow-up",
+    type: "date",
+    "aria-describedby": "follow-up-hint",
+  });
+  const fill = (v: OutreachInput) => {
+    stage.value = v.stage;
+    day.value = v.on;
+    company.value = v.company;
+    followUp.value = v.followUp;
+  };
+  const initial = outreachInput(c);
+  fill(initial);
+  const save = el("button", { type: "submit", class: "button" }, "Save");
+  const form = el(
+    "form",
+    { class: "outreach-form" },
+    el("label", { for: "outreach-stage" }, "Stage"),
+    stage,
+    el("label", { for: "outreach-on" }, "On"),
+    day,
+    el(
+      "p",
+      { id: "outreach-hint", class: "hint" },
+      "The day they reached this stage. Leave it blank for today.",
+    ),
+    el("label", { for: "outreach-company" }, "Company"),
+    company,
+    el("label", { for: "outreach-follow-up" }, "Follow up on"),
+    followUp,
+    el(
+      "p",
+      { id: "follow-up-hint", class: "hint" },
+      "Contacted sets a follow-up 5 business days later. Change it, or clear it for none.",
+    ),
+    save,
+  );
+  const read = (): OutreachInput => ({
+    stage: stage.value,
+    on: day.value,
+    company: company.value,
+    followUp: followUp.value,
+  });
+  trackForm(form, save, read, async (v) => ((await on.save(v, initial)) ? v : null));
+
+  const slot = el("div", { class: "draft-slot" });
+  const draft = button(
+    "Draft a message",
+    async () => {
+      const d = await on.draft();
+      if (d) {
+        slot.replaceChildren(draftBox(source, d, onCopy));
+        slot.querySelector<HTMLElement>("#draft")?.focus();
+      }
+    },
+    "button secondary",
+  );
+  const stop = o ? button("Stop tracking", on.stop, "button secondary") : null;
+
+  const node = section(
+    "Outreach",
+    o
+      ? el(
+          "p",
+          { class: "sub" },
+          `${stageText(o.stage)} since ${formatDate(o.stageOn)}. Follow up: ${followUpText(o.followUpOn, today)}.`,
+        )
+      : el(
+          "p",
+          { class: "hint" },
+          "Record when you ask them for help, and rolodex reminds you to follow up.",
+        ),
+    form,
+    o && o.events.length > 0
+      ? el(
+          "ul",
+          { class: "events", "aria-label": "Stage history" },
+          ...o.events.map((e) => el("li", {}, `${stageText(e.stage)}, ${formatDate(e.on)}`)),
+        )
+      : null,
+    el("div", { class: "actions" }, draft, stop),
+    slot,
+  );
+  node.classList.add("outreach-section");
+  return node;
+}

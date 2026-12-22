@@ -11,6 +11,8 @@ import {
   editPerson,
   findTarget,
   getNote,
+  getOutreach,
+  getPitch,
   getRole,
   getSearchRole,
   importExport,
@@ -21,6 +23,8 @@ import {
   restoreBackup,
   type SqlDatabase,
   setNote,
+  setOutreach,
+  setPitch,
   setRole,
   setSearchRole,
   setTargetRole,
@@ -68,6 +72,9 @@ test("round trip into an empty database, before and after importing", async () =
     peopleAdded: 0,
     peopleDeleted: 0,
     namesRestored: 0,
+    outreachRestored: 0,
+    outreachKept: 0,
+    pitchRestored: false,
   });
   importExport(fresh, await openExport(FIXTURE_DIR, { exportDate: FIXTURE_DATE }), T3);
   expect(restoreBackup(fresh, text, T3)).toEqual({
@@ -82,6 +89,9 @@ test("round trip into an empty database, before and after importing", async () =
     peopleAdded: 0,
     peopleDeleted: 0,
     namesRestored: 0,
+    outreachRestored: 0,
+    outreachKept: 0,
+    pitchRestored: false,
   });
   expect(JSON.stringify(createBackup(fresh, T2))).toBe(text);
   expect(listTargets(fresh, { now: T2 })).toEqual(listTargets(db, { now: T2 }));
@@ -146,6 +156,9 @@ test("version 1 files still restore", async () => {
     peopleAdded: 0,
     peopleDeleted: 0,
     namesRestored: 0,
+    outreachRestored: 0,
+    outreachKept: 0,
+    pitchRestored: false,
   });
   expect(createBackup(other, T3).roles).toEqual([]);
 });
@@ -207,7 +220,7 @@ describe("untrusted files", () => {
   });
 
   test("refuses a newer version by its own code", () => {
-    expect(code(edit((b) => Object.assign(b, { version: 5 })))).toBe("BACKUP_TOO_NEW");
+    expect(code(edit((b) => Object.assign(b, { version: 6 })))).toBe("BACKUP_TOO_NEW");
   });
 
   test("checks every field", () => {
@@ -287,7 +300,7 @@ describe("version 3: people, names, deletions", () => {
     editPerson(db, idOf(db, "Hal Stub"), { first: "Harold" }, T2);
     deletePerson(db, idOf(db, "Eve Demo"), T2);
     const file = createBackup(db, T3);
-    expect(file.version).toBe(4);
+    expect(file.version).toBe(5);
     expect(file.people).toHaveLength(2);
     expect(file.names).toEqual([
       {
@@ -325,6 +338,9 @@ describe("version 3: people, names, deletions", () => {
       peopleAdded: 0,
       peopleDeleted: 0,
       namesRestored: 0,
+      outreachRestored: 0,
+      outreachKept: 0,
+      pitchRestored: false,
     });
     expect((show(other, "Zoë") as ContactDetail).howKnown).toBe("changed here");
     expect(createBackup(other, T3)).toMatchObject({
@@ -404,7 +420,7 @@ describe("version 4: the roles wanted (F-210)", () => {
   test("v4 round trip keeps search role and target roles", async () => {
     const file = withRoles();
     const parsed = JSON.parse(file);
-    expect(parsed.version).toBe(4);
+    expect(parsed.version).toBe(5);
     expect(parsed.searchRole).toBe("Product Manager");
     expect(parsed.targets).toEqual([
       { name: "Acme, Inc.", createdAt: T1.toISOString(), role: "Staff Engineer" },
@@ -474,5 +490,117 @@ describe("version 4: the roles wanted (F-210)", () => {
       }
     }
     expect(parseBackup(JSON.stringify(good)).searchRole).toBe("Product Manager");
+  });
+});
+
+describe("version 5: outreach and the pitch (F-211)", () => {
+  const withOutreach = () => {
+    const ada = idOf(db, "Ada Example");
+    setOutreach(db, ada, { stage: "contacted", on: "2026-12-14" }, T1, "2026-12-14");
+    setOutreach(db, ada, { stage: "replied", on: "2026-12-15", followUpOn: "2026-12-29" }, T2);
+    setPitch(db, "I lead platform teams.");
+    return JSON.stringify(createBackup(db, T2));
+  };
+
+  test("v5 round trip keeps outreach, events and pitch", async () => {
+    const file = withOutreach();
+    const parsed = JSON.parse(file);
+    expect(parsed.pitch).toBe("I lead platform teams.");
+    expect(parsed.outreach).toEqual([
+      {
+        profileKey: "linkedin.com/in/test-ada",
+        stage: "replied",
+        company: "Hooli",
+        startedOn: "2026-12-14",
+        stageOn: "2026-12-15",
+        followUpOn: "2026-12-29",
+        updatedAt: T2.toISOString(),
+        events: [
+          { stage: "contacted", on: "2026-12-14" },
+          { stage: "replied", on: "2026-12-15" },
+        ],
+      },
+    ]);
+    const other = await imported();
+    expect(restoreBackup(other, file, T3)).toMatchObject({
+      outreachRestored: 1,
+      outreachKept: 0,
+      pitchRestored: true,
+    });
+    expect(JSON.stringify(createBackup(other, T2))).toBe(file);
+  });
+
+  test("v4 file restores with no outreach", async () => {
+    const v4 = JSON.parse(withOutreach());
+    v4.version = 4;
+    v4.outreach = "ignored";
+    v4.pitch = 42;
+    const other = await imported();
+    expect(restoreBackup(other, JSON.stringify(v4), T3)).toMatchObject({
+      restored: 2,
+      outreachRestored: 0,
+      pitchRestored: false,
+    });
+    expect(getOutreach(other, idOf(other, "Ada Example"))).toBeNull();
+    expect(getPitch(other)).toBeNull();
+  });
+
+  test("newer outreach wins, events are unioned, pitch kept when set", async () => {
+    const file = withOutreach();
+    const other = await imported();
+    const ada = idOf(other, "Ada Example");
+    setPitch(other, "Mine.");
+    // Newer here: kept, but the file's events are added.
+    setOutreach(other, ada, { stage: "meeting", on: "2026-12-16" }, T3, "2026-12-16");
+    expect(restoreBackup(other, file, T3)).toMatchObject({
+      outreachRestored: 0,
+      outreachKept: 1,
+      pitchRestored: false,
+    });
+    expect(getPitch(other)).toBe("Mine.");
+    expect(getOutreach(other, ada)).toMatchObject({
+      stage: "meeting",
+      events: [
+        { stage: "contacted", on: "2026-12-14" },
+        { stage: "replied", on: "2026-12-15" },
+        { stage: "meeting", on: "2026-12-16" },
+      ],
+    });
+    // Older here: the file's record wins.
+    const third = await imported();
+    const ada3 = idOf(third, "Ada Example");
+    setOutreach(third, ada3, { stage: "closed", on: "2026-12-10" }, T1, "2026-12-10");
+    expect(restoreBackup(third, file, T3).outreachRestored).toBe(1);
+    expect(getOutreach(third, ada3)).toMatchObject({ stage: "replied", events: { length: 3 } });
+  });
+
+  test("a bad outreach entry is BACKUP_ERROR without quoting it", () => {
+    const good = JSON.parse(withOutreach());
+    const bad = [
+      (b: typeof good) => (b.outreach[0].stage = "SECRET"),
+      (b: typeof good) => (b.outreach[0].stageOn = "SECRET"),
+      (b: typeof good) => (b.outreach[0].stageOn = "2026-02-30"),
+      (b: typeof good) => (b.outreach[0].followUpOn = 5),
+      (b: typeof good) => (b.outreach[0].company = `SECRET${"x".repeat(300)}`),
+      (b: typeof good) => (b.outreach[0].updatedAt = "SECRET"),
+      (b: typeof good) => (b.outreach[0].profileKey = "SECRET"),
+      (b: typeof good) => (b.outreach[0].events = [{ stage: "SECRET", on: "2026-12-14" }]),
+      (b: typeof good) => (b.outreach[0].events = "SECRET"),
+      (b: typeof good) => (b.outreach = {}),
+      (b: typeof good) => (b.pitch = `SECRET${"x".repeat(600)}`),
+      (b: typeof good) => (b.pitch = 3),
+    ];
+    for (const change of bad) {
+      const b = structuredClone(good);
+      change(b);
+      try {
+        parseBackup(JSON.stringify(b));
+        throw new Error("accepted");
+      } catch (e) {
+        expect(e).toBeInstanceOf(RolodexError);
+        expect((e as RolodexError).code).toBe("BACKUP_ERROR");
+        expect((e as Error).message).not.toContain("SECRET");
+      }
+    }
   });
 });

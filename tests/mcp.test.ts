@@ -7,6 +7,7 @@ import {
   deletePerson,
   fillInList,
   getNote,
+  getOutreach,
   getRole,
   importExport,
   listTargets,
@@ -14,6 +15,8 @@ import {
   openExportBytes,
   type SqlDatabase,
   setNote,
+  setOutreach,
+  setPitch,
   setSearchRole,
   show,
   stats,
@@ -44,6 +47,7 @@ const READ_TOOLS = [
   "list_targets",
   "lost_touch",
   "network_stats",
+  "outreach_list",
   "show_contact",
   "where_people_work",
   "who_at",
@@ -54,6 +58,7 @@ const CHANGE_TOOLS = [
   "add_target",
   "edit_person",
   "remove_target",
+  "set_outreach_stage",
   "set_role",
   "set_search_role",
   "set_strength",
@@ -102,17 +107,17 @@ const ids = (rows: { id: number }[]) => rows.map((r) => r.id);
 const onlyId = (db: SqlDatabase, name: string) => (show(db, name) as { id: number }).id;
 
 describe("tool list", () => {
-  test("seven read-only tools by default, fifteen when changes are allowed", async () => {
+  test("eight read-only tools by default, seventeen when changes are allowed", async () => {
     const db = await fixtureDb();
     const read = (await (await connect({ db })).listTools()).tools;
-    expect(read).toHaveLength(7);
+    expect(read).toHaveLength(8);
     expect(read.map((t) => t.name).sort()).toEqual(READ_TOOLS);
     for (const t of read) {
       expect(t.annotations).toMatchObject({ readOnlyHint: true, openWorldHint: false });
     }
 
     const all = (await (await connect({ db, allowChanges: true })).listTools()).tools;
-    expect(all).toHaveLength(15);
+    expect(all).toHaveLength(17);
     expect(all.map((t) => t.name).sort()).toEqual([...READ_TOOLS, ...CHANGE_TOOLS].sort());
     for (const t of all.filter((t) => CHANGE_TOOLS.includes(t.name))) {
       expect(t.annotations).toMatchObject({
@@ -268,6 +273,8 @@ describe("read tools", () => {
       await call(client, "set_role", { id: ada, company: "Hooli", title: "CTO" }),
       await call(client, "add_target", { company: "Globex" }),
       await call(client, "remove_target", { company: "Globex" }),
+      await call(client, "outreach_list"),
+      await call(client, "set_outreach_stage", { id: ada, stage: "contacted" }),
     ];
     const one = await call(client, "show_contact", { id: ada });
     for (const r of [...lists, one]) {
@@ -635,6 +642,98 @@ describe("people", () => {
     expect(res.problems.join(" ")).toContain("imports still skip their LinkedIn record");
     const plain = await ask(client, "add_person", { first: "New", last: "Person" });
     expect(plain.problems).toBeUndefined();
+  });
+
+  test("outreach_list and show_contact return stages and dates, never the pitch", async () => {
+    const db = await fixtureDb();
+    const ada = onlyId(db, "Ada");
+    const ben = onlyId(db, "Ben");
+    setPitch(db, "SENTINEL-PITCH");
+    setOutreach(db, ada, { stage: "contacted", on: "2026-01-05" });
+    setOutreach(db, ben, { stage: "replied", on: "2026-01-06", followUpOn: "2099-01-01" });
+    addTarget(db, "Acme");
+    const client = await connect({ db });
+    const list = await ask(client, "outreach_list");
+    expect(list).toMatchObject({ total: 2, due: 1, shown: 2 });
+    expect(list.byStage).toEqual({
+      contacted: 1,
+      replied: 1,
+      meeting: 0,
+      referral: 0,
+      applied: 0,
+      closed: 0,
+    });
+    expect(list.people[0]).toEqual({
+      id: ada,
+      name: "Ada Example",
+      company: "Acme, Inc.",
+      stage: "contacted",
+      stageOn: "2026-01-05",
+      followUpOn: "2026-01-12",
+      due: true,
+    });
+    expect((await ask(client, "outreach_list", { due_only: true })).people).toHaveLength(1);
+    const one = await ask(client, "show_contact", { id: ada });
+    expect(one.contact.outreach).toEqual({
+      stage: "contacted",
+      company: "Acme, Inc.",
+      stageOn: "2026-01-05",
+      followUpOn: "2026-01-12",
+      events: [{ stage: "contacted", on: "2026-01-05" }],
+    });
+    const targets = await ask(client, "list_targets");
+    const path = targets.targets[0].paths.find((p: { id: number }) => p.id === ada);
+    expect(path.outreach).toEqual({ stage: "contacted", followUpOn: "2026-01-12", due: true });
+    for (const name of ["outreach_list", "list_targets", "network_stats"]) {
+      expect((await call(client, name)).text).not.toContain("SENTINEL-PITCH");
+    }
+    expect(JSON.stringify(one)).not.toContain("SENTINEL-PITCH");
+  });
+
+  test("set_outreach_stage (changes allowed only), bad stage refused", async () => {
+    const db = await fixtureDb();
+    const ada = onlyId(db, "Ada");
+    const readOnly = await connect({ db });
+    const refused = await call(readOnly, "set_outreach_stage", {
+      id: ada,
+      stage: "contacted",
+    }).catch(() => "refused");
+    if (refused !== "refused") expect((refused as { error: boolean }).error).toBe(true);
+    expect(getOutreach(db, ada)).toBeNull();
+
+    const client = await connect({ db, allowChanges: true });
+    const saved = await ask(client, "set_outreach_stage", {
+      id: ada,
+      stage: "contacted",
+      on: "2026-12-21",
+    });
+    expect(saved).toMatchObject({
+      saved: true,
+      id: ada,
+      name: "Ada Example",
+      stage: "contacted",
+      stageOn: "2026-12-21",
+      followUpOn: "2026-12-28",
+    });
+    const again = await ask(client, "set_outreach_stage", { id: ada, stage: "contacted" });
+    expect(again.stageOn).toBe("2026-12-21");
+    const moved = await ask(client, "set_outreach_stage", {
+      id: ada,
+      stage: "replied",
+      follow_up_on: null,
+    });
+    expect(moved.followUpOn).toBeNull();
+    for (const args of [
+      { id: ada, stage: "SECRET" },
+      { id: ada, stage: "closed", on: "2026-02-30" },
+      { id: ada, stage: "closed", on: "SECRET" },
+      { id: 9999, stage: "closed" },
+    ]) {
+      const r = await call(client, "set_outreach_stage", args);
+      expect(r.error).toBe(true);
+      expect(r.text).not.toContain("SECRET");
+    }
+    expect(getOutreach(db, ada)?.stage).toBe("replied");
   });
 
   test("merge and delete are not tools", async () => {

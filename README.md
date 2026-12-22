@@ -29,7 +29,7 @@ LinkedIn began as a promise that your network was yours. Today it's the platform
 
 | Interface | Use |
 | --- | --- |
-| Web app | Runs in your browser at [rolodex.sethwatson.ai/app/](https://rolodex.sethwatson.ai/app/); the export is read on your device, never uploaded. Dashboard, target companies with who to ask at each and why (ranked for the role you're after, for the whole search or one company), company views, contact detail and your own notes, with sample data to try. With a thin export, fill in each person's company and title by hand, one at a time, most important first. Add people who aren't connections, fix names, merge likely duplicates after reviewing them, and delete or download everything about one person. Intro inbox planned |
+| Web app | Runs in your browser at [rolodex.sethwatson.ai/app/](https://rolodex.sethwatson.ai/app/); the export is read on your device, never uploaded. Dashboard, target companies with who to ask at each and why (ranked for the role you're after, for the whole search or one company), company views, contact detail and your own notes, with sample data to try. With a thin export, fill in each person's company and title by hand, one at a time, most important first. Add people who aren't connections, fix names, merge likely duplicates after reviewing them, and delete or download everything about one person. Outreach: record where each ask stands (contacted, replied, meeting, referral, applied, closed), see who to follow up with today, and draft a message from your pitch to copy into your own. Intro inbox planned |
 | Command line | Import, queries and scripting, with JSON output |
 | Claude and other AI assistants | Ask about your network in chat, through a local MCP server. Read-only by default. [Answers go to the AI provider](#use-it-with-claude) |
 
@@ -72,7 +72,12 @@ rolodex edit "Ada Example" --first Adelaide   # a name you fix stays fixed
 rolodex merge                        # people who may be the same; merges only with --yes
 rolodex delete "Ben Sample" --yes    # gone, and later imports skip them
 rolodex export-person "Ada" ada.json # everything rolodex holds about one person
-rolodex backup notes.json            # save your notes, roles, strengths, targets, the roles you're after and people you added
+rolodex reach "Ada Example" --stage contacted   # you asked Ada for help today: follow up in 5 business days
+rolodex reach "Ada Example" --stage replied --on 2026-12-23
+rolodex outreach --due               # who to follow up with today
+rolodex pitch "I lead platform teams and want to do it at a product company."
+rolodex draft "Ada Example"          # a short message and a blurb they can forward, to copy
+rolodex backup notes.json            # save your notes, roles, strengths, targets, the roles you're after, outreach, your pitch and people you added
 rolodex restore notes.json
 rolodex where --json                 # every command takes --json
 ```
@@ -80,6 +85,8 @@ rolodex where --json                 # every command takes --json
 The export date comes from the file name; pass `--export-date YYYY-MM-DD` if you renamed the file. Importing the same export twice changes nothing, and a later export without company or position (LinkedIn's format from December 20, 2026) never erases what an earlier one recorded.
 
 Exports since December 20, 2026 list no company or title, so who-at, where and target companies start out empty. `rolodex import` says so, and `rolodex fill` lists the people worth filling in first, strongest relationship first. A company and title you enter with `rolodex role` is never changed by an import.
+
+Rolodex keeps track of who you've asked for help: `rolodex reach` records a stage and its date, "contacted" sets a follow-up 5 business days later (Saturdays and Sundays skipped; change it with `--follow-up`, or `--no-follow-up`), and `rolodex outreach --due` lists who to follow up with today. `rolodex draft` builds a message from your pitch, the role you're after at that company and the company, each time you ask. Rolodex stores stages and dates, never messages, and never sends anything.
 
 You can add people who aren't LinkedIn connections, such as recruiters and people you meet at events. Rolodex never merges anyone on its own: `rolodex merge` lists likely duplicates (the same profile link or the same name), shows what a merge would do, and merges only when you add `--yes`; `--not-same` stops a pair being suggested. `rolodex delete` shows what it would remove and deletes only with `--yes`. Rolodex then remembers a one-way hash of the person's profile link, so no later import brings them back; `rolodex undelete <profile-url>` lifts it.
 
@@ -103,7 +110,7 @@ The extension has been tested in Claude Desktop on macOS, but not yet on Windows
 
 **Claude Code:** `claude mcp add rolodex -- rolodex mcp`. Other assistants can run `rolodex mcp` as a stdio server.
 
-**Changes are off by default.** Turn on **Let Claude make changes** in the extension's settings, or run `rolodex mcp --allow-changes`, to let Claude add notes, set strengths, save a person's company and title (`set_role`), add or remove target companies, set the role you're after (`set_search_role`, or `add_target` with a role), add a person (`add_person`) and fix a person's details (`edit_person`). Claude can't merge or delete people: you do that in rolodex itself. Notes added this way are in the database on your computer, not in the web app.
+**Changes are off by default.** Turn on **Let Claude make changes** in the extension's settings, or run `rolodex mcp --allow-changes`, to let Claude add notes, set strengths, save a person's company and title (`set_role`), add or remove target companies, set the role you're after (`set_search_role`, or `add_target` with a role), add a person (`add_person`), fix a person's details (`edit_person`) and record outreach stages (`set_outreach_stage`). Claude can't merge or delete people: you do that in rolodex itself. Notes added this way are in the database on your computer, not in the web app.
 
 **What is sent.** Rolodex itself makes no network calls, but whatever it answers becomes part of your chat and goes to the AI provider: names, employers, job titles, profile links, contact dates and strengths, plus your note about a person when that person is looked up. Email addresses from your export are never sent. See [docs/PRIVACY.md](docs/PRIVACY.md#using-rolodex-with-an-ai-assistant).
 

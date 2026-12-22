@@ -58,7 +58,7 @@ describe("openDb", () => {
 
   test("migrates to the current version", () => {
     const { db } = freshDb();
-    expect(SCHEMA_VERSION).toBe(6);
+    expect(SCHEMA_VERSION).toBe(7);
     expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(
       SCHEMA_VERSION,
     );
@@ -79,6 +79,8 @@ describe("openDb", () => {
       "interactions",
       "merge_dismissed",
       "meta",
+      "outreach",
+      "outreach_events",
       "targets",
     ]);
     expect(
@@ -208,7 +210,7 @@ describe("openDb", () => {
     raw.close();
 
     const db = openDb(path);
-    expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(6);
+    expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(7);
     expect(tables.map((t) => db.all(`SELECT * FROM ${t} ORDER BY rowid`))).toEqual(
       withNewColumns(tables, before),
     );
@@ -232,11 +234,33 @@ describe("openDb", () => {
     raw.close();
 
     const db = openDb(path);
-    expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(6);
+    expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(7);
     expect(tables.map((t) => db.all(`SELECT * FROM ${t} ORDER BY rowid`))).toEqual(
       withNewColumns(tables, before, 5),
     );
     expect(db.get("SELECT role FROM targets")).toEqual({ role: null });
+    db.close();
+  });
+
+  test("upgrades a version 6 file: outreach tables start empty", () => {
+    const path = join(tmpDir(), "v6.db");
+    const raw = new Database(path);
+    for (const v of [1, 2, 3, 4, 5, 6]) raw.exec(MIGRATIONS[v] as string);
+    raw.exec("PRAGMA user_version = 6");
+    raw.exec(`
+      INSERT INTO contacts (id, profile_key, first_name, is_connection) VALUES
+        (1, 'linkedin.com/in/test-a', 'A', 1);
+      INSERT INTO targets VALUES (1, 'Acme', 'acme', '2026-12-16T00:00:00.000Z', 'Engineer');
+    `);
+    const tables = ["contacts", "targets"];
+    const before = tables.map((t) => raw.query(`SELECT * FROM ${t} ORDER BY rowid`).all());
+    raw.close();
+
+    const db = openDb(path);
+    expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(7);
+    expect(tables.map((t) => db.all(`SELECT * FROM ${t} ORDER BY rowid`))).toEqual(before);
+    expect(db.all("SELECT * FROM outreach")).toEqual([]);
+    expect(db.all("SELECT * FROM outreach_events")).toEqual([]);
     db.close();
   });
 

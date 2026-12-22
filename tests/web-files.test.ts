@@ -7,12 +7,15 @@ import {
   backupCounts,
   errorText,
   fileSlug,
+  followUpText,
   hashFor,
   parseRoute,
+  pathStageText,
   profileHref,
   reasonText,
   restoreSummary,
   splitName,
+  stageText,
 } from "../src/web/views";
 import { fixtureFiles } from "./helpers";
 
@@ -257,6 +260,9 @@ describe("web routes and wording", () => {
       peopleAdded: 2,
       peopleDeleted: 1,
       namesRestored: 1,
+      outreachRestored: 0,
+      outreachKept: 0,
+      pitchRestored: false,
     };
     expect(restoreSummary(r).slice(1)).toEqual([
       "Added 2 people you had added by hand.",
@@ -273,6 +279,71 @@ describe("web routes and wording", () => {
     expect(fileSlug("<img src=x onerror=alert(1)>")).toBe("img-src-x-onerror-alert-1");
     expect(fileSlug("李小龍")).toBe("person");
     expect(fileSlug("../../etc")).toBe("etc");
+  });
+
+  test("routes: #/outreach and #/sample/outreach", () => {
+    expect(parseRoute("#/outreach")).toEqual({ source: "mine", page: { name: "outreach" } });
+    expect(parseRoute("#/sample/outreach")).toEqual({
+      source: "sample",
+      page: { name: "outreach" },
+    });
+    expect(hashFor("mine", { name: "outreach" })).toBe("#/outreach");
+    expect(hashFor("sample", { name: "outreach" })).toBe("#/sample/outreach");
+    expect(parseRoute("#/outreach/x").page).toEqual({ name: "home" });
+  });
+
+  test("stageText and followUpText", () => {
+    expect(
+      (["contacted", "replied", "meeting", "referral", "applied", "closed"] as const).map(
+        stageText,
+      ),
+    ).toEqual(["Contacted", "Replied", "Meeting", "Referral", "Applied", "Closed"]);
+    expect(followUpText("2026-12-22", "2026-12-22")).toBe("today");
+    expect(followUpText("2026-12-26", "2026-12-28")).toBe("overdue since Dec 26");
+    expect(followUpText("2026-12-28", "2026-12-22")).toBe("Dec 28");
+    expect(followUpText(null, "2026-12-22")).toBe("None");
+    expect(pathStageText({ stage: "contacted", followUpOn: "2026-12-28", due: false })).toBe(
+      "Contacted · follow up Dec 28",
+    );
+    expect(pathStageText({ stage: "contacted", followUpOn: "2026-12-20", due: true })).toBe(
+      "Contacted · follow up today",
+    );
+    expect(pathStageText({ stage: "meeting", followUpOn: null, due: false })).toBe("Meeting");
+  });
+
+  test("errorText covers BAD_STAGE, BAD_DATE, PITCH_TOO_LONG, NO_OUTREACH", () => {
+    const generic = errorText(new AppError("SOMETHING_NEW", "x"));
+    for (const code of ["BAD_STAGE", "BAD_DATE", "PITCH_TOO_LONG", "NO_OUTREACH"]) {
+      const text = errorText(new AppError(code, "secret message"));
+      expect(text, code).not.toBe(generic);
+      expect(text).not.toContain("secret");
+    }
+    expect(errorText(new AppError("BAD_DATE", "x"))).toBe("Use a date like 2026-12-28.");
+    expect(errorText(new AppError("PITCH_TOO_LONG", "x"))).toContain("500");
+  });
+
+  test("restoreSummary mentions outreach and pitch", () => {
+    const r = {
+      restored: 0,
+      kept: 0,
+      rolesRestored: 0,
+      rolesKept: 0,
+      notFound: [],
+      targetsAdded: 0,
+      rolesForTargets: 0,
+      searchRoleRestored: false,
+      peopleAdded: 0,
+      peopleDeleted: 0,
+      namesRestored: 0,
+      outreachRestored: 2,
+      outreachKept: 1,
+      pitchRestored: true,
+    };
+    expect(restoreSummary(r).slice(1)).toEqual([
+      "Restored outreach for 2 people.",
+      "Restored your pitch.",
+    ]);
+    expect(restoreSummary({ ...r, outreachRestored: 0, pitchRestored: false })).toHaveLength(1);
   });
 
   test("only LinkedIn profile addresses become links", () => {

@@ -5,21 +5,28 @@ import {
   addPerson,
   addTarget,
   type ContactDetail,
+  clearOutreach,
   createBackup,
   defaultDbPath,
   deletePerson,
   dismissMerge,
+  draftMessage,
   editPerson,
   fillInList,
   findTarget,
+  getOutreach,
+  getPitch,
   getSearchRole,
   importExport,
   isDeletedLink,
   isThin,
+  listOutreach,
   listTargets,
+  localDay,
   lostTouch,
   mergePeople,
   mergeSuggestions,
+  type Outreach,
   openDb,
   openExport,
   type PathReason,
@@ -32,6 +39,8 @@ import {
   restoreBackup,
   type SqlDatabase,
   setNote,
+  setOutreach,
+  setPitch,
   setRole,
   setSearchRole,
   setTargetRole,
@@ -83,6 +92,11 @@ Usage:
   rolodex target role <company...> [--role "..." | --clear]
   rolodex target remove <company...>
   rolodex target list
+  rolodex reach <who> [--stage S] [--on YYYY-MM-DD] [--company "..."]
+                [--follow-up YYYY-MM-DD | --no-follow-up] | --clear
+  rolodex outreach [--due] [--limit N]
+  rolodex pitch ["..." | --clear]
+  rolodex draft <who>
   rolodex backup <file.json>
   rolodex restore <file.json>
   rolodex mcp [--allow-changes]
@@ -110,7 +124,13 @@ link can't be undeleted that way: add them again by hand).
 people at each company by how close their title is to it, and says why. "rolodex target
 role" sets a different one for one company; --clear goes back to the search-wide role.
 
-A backup holds your notes, roles, strengths, targets, the roles you're after and the people you added, which no LinkedIn export
+"rolodex reach" records where asking someone for help stands: contacted, replied,
+meeting, referral, applied or closed. "Contacted" sets a follow-up 5 business days
+later, and "rolodex outreach --due" lists who to follow up with today. "rolodex draft"
+writes a short message from your pitch ("rolodex pitch"). Rolodex records stages and
+dates, never messages, and sends nothing: you send the message yourself.
+
+A backup holds your notes, roles, strengths, targets, the roles you're after, outreach, your pitch and the people you added, which no LinkedIn export
 can bring back. Anyone who has the file can read it.
 
 "rolodex mcp" lets an AI assistant ask about your network; its answers go to that
@@ -142,6 +162,11 @@ const OPTIONS = {
   yes: { type: "boolean" },
   "not-same": { type: "boolean" },
   role: { type: "string" },
+  stage: { type: "string" },
+  on: { type: "string" },
+  "follow-up": { type: "string" },
+  "no-follow-up": { type: "boolean" },
+  due: { type: "boolean" },
 } as const;
 
 /** Which command-specific flags each command accepts. */
@@ -167,6 +192,10 @@ const COMMAND_FLAGS: Record<string, string[]> = {
   undelete: [],
   merge: ["yes", "not-same"],
   "export-person": [],
+  reach: ["stage", "on", "company", "follow-up", "no-follow-up", "clear"],
+  outreach: ["due", "limit"],
+  pitch: ["clear"],
+  draft: [],
 };
 const GLOBAL_FLAGS = new Set(["db", "json", "help", "version"]);
 
@@ -233,7 +262,7 @@ export function reasonText(r: PathReason, role: string): string {
 }
 
 /** Below the target table: the role each is ranked for, and why the best path is first. */
-function whyLines(rows: TargetRow[]): string {
+function whyLines(rows: TargetRow[], today: string): string {
   const lines: string[] = [];
   for (const t of rows) {
     const best = t.paths[0];
@@ -246,7 +275,13 @@ function whyLines(rows: TargetRow[]): string {
     }
     if (best) {
       const role = t.rankedFor?.title ?? "";
-      lines.push(`  Why ${best.name}: ${best.reasons.map((r) => reasonText(r, role)).join("; ")}`);
+      const o = best.outreach;
+      const stage = o
+        ? ` (${[o.stage, followUpWords(o.followUpOn, today)].filter(Boolean).join(", ")})`
+        : "";
+      lines.push(
+        `  Why ${best.name}${stage}: ${best.reasons.map((r) => reasonText(r, role)).join("; ")}`,
+      );
     }
     if (t.noTitle > 0) {
       const who = t.noTitle === 1 ? "person here has" : "people here have";
@@ -254,6 +289,40 @@ function whyLines(rows: TargetRow[]): string {
     }
   }
   return lines.length > 0 ? `\n${lines.join("\n")}\n` : "";
+}
+
+const SHORT_DAY = new Intl.DateTimeFormat("en-US", {
+  month: "short",
+  day: "numeric",
+  timeZone: "UTC",
+});
+
+/** "Dec 28" for 2026-12-28. */
+export const shortDay = (day: string) => SHORT_DAY.format(Date.parse(`${day}T00:00:00Z`));
+
+/** "follow up today", "follow-up overdue since Dec 28" or "follow up Dec 28". */
+export function followUpWords(followUpOn: string | null, today: string): string {
+  if (followUpOn === null) return "";
+  if (followUpOn === today) return "follow up today";
+  return followUpOn < today
+    ? `follow-up overdue since ${shortDay(followUpOn)}`
+    : `follow up ${shortDay(followUpOn)}`;
+}
+
+/** A person's outreach in a few lines, for `rolodex reach`. */
+function outreachLines(name: string, o: Outreach | null, today: string): string {
+  if (o === null) {
+    return `No outreach recorded for ${name}. Record it with: rolodex reach <who> --stage contacted\n`;
+  }
+  const lines = [
+    `${name}: ${o.stage} since ${o.stageOn}`,
+    `  company:   ${o.company ?? "-"}`,
+    `  started:   ${o.startedOn}`,
+    `  follow up: ${o.followUpOn === null ? "-" : `${o.followUpOn}${o.followUpOn <= today ? " (due)" : ""}`}`,
+    "  history:",
+    ...o.events.map((e) => `    ${e.on}  ${e.stage}`),
+  ];
+  return `${lines.join("\n")}\n`;
 }
 
 /** Said in text output when no export lists companies, so empty answers make sense. */
@@ -618,7 +687,8 @@ export async function main(argv: string[], io: Io = defaultIo): Promise<number> 
         }
         if (action === "list" && rest.length === 0) {
           db = openDb(dbPath);
-          const rows = listTargets(db);
+          const today = localDay(new Date());
+          const rows = listTargets(db, { today });
           const thin = json || rows.some((t) => t.paths.length > 0) ? "" : guidance(db);
           out(rows, () => {
             if (rows.length === 0)
@@ -646,7 +716,7 @@ export async function main(argv: string[], io: Io = defaultIo): Promise<number> 
                 { key: "strength", header: "Strength" },
                 { key: "people", header: "People" },
               ],
-            )}${whyLines(rows)}${noRole}${thin}`;
+            )}${whyLines(rows, today)}${noRole}${thin}`;
           });
           return 0;
         }
@@ -688,11 +758,12 @@ export async function main(argv: string[], io: Io = defaultIo): Promise<number> 
         const targets = backup.targets.length;
         const added = backup.people.length;
         const deleted = backup.deleted.length;
+        const outreach = backup.outreach.length;
         out(
-          { file, people, roles, targets, added, deleted },
+          { file, people, roles, targets, added, deleted, outreach },
           () =>
             `Saved notes for ${people} people, roles for ${roles} people, ${targets} target(s), ` +
-            `${added} people you added and ${deleted} deletion(s) to ${file}.\n` +
+            `outreach with ${outreach} people, ${added} people you added and ${deleted} deletion(s) to ${file}.\n` +
             "Anyone who has this file can read it.\n",
         );
         return 0;
@@ -712,6 +783,8 @@ export async function main(argv: string[], io: Io = defaultIo): Promise<number> 
             `  people added:  ${res.peopleAdded}`,
             `  names:         ${res.namesRestored}`,
             `  deleted:       ${res.peopleDeleted} (deleted in the file)`,
+            `  outreach:      ${res.outreachRestored} (${res.outreachKept} kept as they were, already as new)`,
+            `  pitch:         ${res.pitchRestored ? "restored" : "kept as it was"}`,
           ];
           if (res.notFound.length > 0) {
             lines.push(
@@ -894,6 +967,124 @@ export async function main(argv: string[], io: Io = defaultIo): Promise<number> 
           { merged: true, ...res, removedId: preview.removed.id },
           () => `Merged into ${res.name} (#${res.keptId}).\n`,
         );
+        return 0;
+      }
+      case "reach": {
+        const clear = values.clear === true;
+        const followUp = values["follow-up"];
+        const noFollowUp = values["no-follow-up"] === true;
+        const changing =
+          values.stage !== undefined ||
+          values.on !== undefined ||
+          values.company !== undefined ||
+          followUp !== undefined ||
+          noFollowUp;
+        const usage =
+          'usage: rolodex reach <who> [--stage S] [--on YYYY-MM-DD] [--company "..."] [--follow-up YYYY-MM-DD | --no-follow-up] | --clear';
+        if (args.length === 0 || (clear && changing)) throw new UsageError(usage);
+        if (followUp !== undefined && noFollowUp) {
+          throw new UsageError("use --follow-up or --no-follow-up, not both");
+        }
+        if (values.on !== undefined && values.stage === undefined) {
+          throw new UsageError("--on goes with --stage: the day the stage was reached");
+        }
+        db = openDb(dbPath);
+        const who = onePerson(db, args.join(" "));
+        const today = localDay(new Date());
+        if (clear) {
+          const cleared = clearOutreach(db, who.id);
+          out({ id: who.id, name: who.name, cleared }, () =>
+            cleared
+              ? `Stopped tracking outreach with ${who.name}.\n`
+              : `No outreach recorded for ${who.name}. Nothing was changed.\n`,
+          );
+          return 0;
+        }
+        const o = changing
+          ? setOutreach(
+              db,
+              who.id,
+              {
+                stage: values.stage,
+                on: values.on,
+                company: values.company,
+                followUpOn: noFollowUp ? null : followUp,
+              },
+              new Date(),
+              today,
+            )
+          : getOutreach(db, who.id);
+        out({ id: who.id, name: who.name, outreach: o }, () => outreachLines(who.name, o, today));
+        return 0;
+      }
+      case "outreach": {
+        if (args.length > 0) throw new UsageError("outreach takes no arguments");
+        db = openDb(dbPath);
+        const today = localDay(new Date());
+        const res = listOutreach(db, {
+          today,
+          dueOnly: values.due === true,
+          limit: positiveInt(values.limit, "limit"),
+        });
+        out({ today, ...res }, () => {
+          const due = `${res.due} follow-up${res.due === 1 ? "" : "s"} due today.\n`;
+          if (res.people.length === 0) {
+            return res.total === 0
+              ? "No outreach yet. Record it with: rolodex reach <who> --stage contacted\n"
+              : `No one to follow up with today.\n`;
+          }
+          return `${printTable(
+            res.people.map((p) => ({
+              ...p,
+              followUp: p.followUpOn === null ? "" : `${p.followUpOn}${p.due ? " (due)" : ""}`,
+            })),
+            [
+              { key: "name", header: "Name" },
+              { key: "company", header: "Company" },
+              { key: "stage", header: "Stage" },
+              { key: "stageOn", header: "Since" },
+              { key: "followUp", header: "Follow up" },
+            ],
+          )}\n${due}`;
+        });
+        return 0;
+      }
+      case "pitch": {
+        const clear = values.clear === true;
+        if (clear && args.length > 0)
+          throw new UsageError('usage: rolodex pitch ["..." | --clear]');
+        db = openDb(dbPath);
+        const pitch =
+          clear || args.length > 0 ? setPitch(db, clear ? "" : args.join(" ")) : getPitch(db);
+        out({ pitch }, () => {
+          if (pitch === null) {
+            return clear
+              ? "Cleared your pitch.\n"
+              : 'No pitch yet. Drafts use one or two sentences about you: rolodex pitch "..."\n';
+          }
+          return `${args.length > 0 ? "Saved your pitch" : "Your pitch"}: ${pitch}\n`;
+        });
+        return 0;
+      }
+      case "draft": {
+        if (args.length === 0) throw new UsageError("usage: rolodex draft <who>");
+        db = openDb(dbPath);
+        const who = onePerson(db, args.join(" "));
+        const d = draftMessage(db, who.id);
+        if (!d) throw new RolodexError("no one has that id");
+        out({ id: who.id, name: who.name, ...d }, () => {
+          const hints: Record<(typeof d.missing)[number], string> = {
+            pitch: 'Add your pitch: rolodex pitch "..."',
+            role: 'Add the role you\'re after: rolodex search-role "..."',
+            company: `Add their company: rolodex reach "#${who.id}" --company "..."`,
+          };
+          const missing = d.missing.map((m) => hints[m]);
+          return (
+            `${d.message}\n` +
+            (missing.length > 0 ? `\n${missing.join("\n")}\n` : "") +
+            "\nRolodex doesn't send it or keep it: copy it into your own message.\n"
+          );
+        });
         return 0;
       }
       case "export-person": {

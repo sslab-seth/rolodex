@@ -1,16 +1,26 @@
 // Notes, strengths, hand-entered roles, targets and the roles wanted there, people added by
-// hand, fixed names and deletions as a JSON file: the part of the database that a LinkedIn export can't bring back.
+// hand, fixed names, deletions, outreach and the pitch as a JSON file: the part of the database that a LinkedIn export can't bring back.
 import { cleanRole } from "./closeness";
 import { RolodexError } from "./errors";
 import { normalizeProfileUrl } from "./normalize";
 import { cleanNote, getNote, isStrength, putNote } from "./notes";
+import {
+  cleanDay,
+  cleanPitch,
+  getOutreach,
+  getPitch,
+  isStage,
+  type OutreachStage,
+  putOutreach,
+  setPitch,
+} from "./outreach";
 import { cleanHowKnown, cleanName, removeDeleted } from "./people";
 import { cleanCompany, cleanTitle, getRole, putRole } from "./roles";
 import type { SqlDatabase } from "./sql";
 import { addTarget, cleanTarget, getSearchRole, setSearchRole } from "./targets";
 
 export const BACKUP_FORMAT = "rolodex-notes";
-export const BACKUP_VERSION = 4;
+export const BACKUP_VERSION = 5;
 export const MAX_BACKUP_BYTES = 50 * 1024 * 1024;
 
 interface BackupNote {
@@ -39,6 +49,18 @@ interface BackupPerson {
   addedAt: string;
 }
 
+/** Where asking someone for help stands (version 5). */
+interface BackupOutreach {
+  profileKey: string;
+  stage: OutreachStage;
+  company: string | null;
+  startedOn: string;
+  stageOn: string;
+  followUpOn: string | null;
+  updatedAt: string;
+  events: { stage: OutreachStage; on: string }[];
+}
+
 /** A name the user fixed for a contact from an export. */
 interface BackupName {
   profileKey: string;
@@ -65,6 +87,10 @@ export interface NotesBackup {
   deleted: string[];
   /** Pairs the user said are not the same person, by key. */
   notSame: { personKey: string; otherKey: string }[];
+  /** Version 5 adds these two; read as empty from an older file. */
+  outreach: BackupOutreach[];
+  /** The user's pitch for drafts. */
+  pitch: string | null;
 }
 
 export interface RestoreResult {
@@ -89,6 +115,12 @@ export interface RestoreResult {
   peopleDeleted: number;
   /** Fixed names written. */
   namesRestored: number;
+  /** People whose outreach record was written. */
+  outreachRestored: number;
+  /** People whose outreach here is as new as the file's, or newer, and was kept. */
+  outreachKept: number;
+  /** The pitch was written (there was none here). */
+  pitchRestored: boolean;
 }
 
 export function createBackup(db: SqlDatabase, now: Date = new Date()): NotesBackup {
@@ -125,6 +157,16 @@ export function createBackup(db: SqlDatabase, now: Date = new Date()): NotesBack
       `SELECT person_key AS personKey, other_key AS otherKey FROM merge_dismissed
          ORDER BY person_key, other_key`,
     ),
+    outreach: db
+      .all<{ id: number; profileKey: string }>(
+        `SELECT c.id, c.profile_key AS profileKey FROM outreach o JOIN contacts c ON c.id = o.contact_id
+           ORDER BY c.profile_key`,
+      )
+      .map(({ id, profileKey }) => {
+        const o = getOutreach(db, id) as NonNullable<ReturnType<typeof getOutreach>>;
+        return { profileKey, ...o };
+      }),
+    pitch: getPitch(db),
   };
 }
 
@@ -187,11 +229,13 @@ export function parseBackup(text: string): NotesBackup {
   if (!Array.isArray(rawRoles)) throw damaged("missing a list");
   const v3 = raw.version >= 3;
   const v4 = raw.version >= 4;
+  const v5 = raw.version >= 5;
   const rawPeople = v3 ? raw.people : [];
   const rawNames = v3 ? raw.names : [];
   const rawDeleted = v3 ? raw.deleted : [];
   const rawNotSame = v3 ? raw.notSame : [];
-  for (const list of [rawPeople, rawNames, rawDeleted, rawNotSame]) {
+  const rawOutreach = v5 ? raw.outreach : [];
+  for (const list of [rawPeople, rawNames, rawDeleted, rawNotSame, rawOutreach]) {
     if (!Array.isArray(list)) throw damaged("missing a list");
   }
 
@@ -285,6 +329,33 @@ export function parseBackup(text: string): NotesBackup {
     if (personKey === otherKey) throw damaged(what);
     return { personKey, otherKey };
   });
+  const outreach = (rawOutreach as unknown[]).map((o, i): BackupOutreach => {
+    const what = `outreach ${i + 1}`;
+    if (!isObject(o)) throw damaged(what);
+    const { profileKey, stage, company, startedOn, stageOn, followUpOn, updatedAt, events } = o;
+    if (!isKey(profileKey) || !isStage(stage) || !isTimestamp(updatedAt)) throw damaged(what);
+    if (!textOrNull(company) || !textOrNull(followUpOn) || !Array.isArray(events)) {
+      throw damaged(what);
+    }
+    if (typeof startedOn !== "string" || typeof stageOn !== "string") throw damaged(what);
+    const day = (d: string) => checked(what, () => cleanDay(d));
+    return {
+      profileKey,
+      stage,
+      company: company === null ? null : checked(what, () => cleanCompany(company)).name,
+      startedOn: day(startedOn),
+      stageOn: day(stageOn),
+      followUpOn: followUpOn === null ? null : day(followUpOn),
+      updatedAt,
+      events: events.map((e: unknown) => {
+        if (!isObject(e) || !isStage(e.stage) || typeof e.on !== "string") throw damaged(what);
+        return { stage: e.stage, on: day(e.on) };
+      }),
+    };
+  });
+  const rawPitch = v5 ? raw.pitch : null;
+  if (!textOrNull(rawPitch)) throw damaged("pitch");
+  const pitch = rawPitch === null ? null : checked("pitch", () => cleanPitch(rawPitch));
   return {
     format: BACKUP_FORMAT,
     version: BACKUP_VERSION,
@@ -297,6 +368,8 @@ export function parseBackup(text: string): NotesBackup {
     names,
     deleted: [...new Set(deleted)].sort(),
     notSame,
+    outreach,
+    pitch,
   };
 }
 
@@ -328,6 +401,9 @@ export function restoreBackup(
       peopleAdded: 0,
       peopleDeleted: 0,
       namesRestored: 0,
+      outreachRestored: 0,
+      outreachKept: 0,
+      pitchRestored: false,
     };
     const missing = new Set<string>();
     const contactId = (k: string) => {
@@ -421,6 +497,24 @@ export function restoreBackup(
     if (backup.searchRole !== null && getSearchRole(db) === null) {
       setSearchRole(db, backup.searchRole); // one statement, no transaction of its own
       result.searchRoleRestored = true;
+    }
+    for (const { profileKey, events, ...o } of backup.outreach) {
+      const id = contactId(profileKey);
+      if (id === undefined) continue;
+      const updatedAt = capped(o.updatedAt);
+      const here = getOutreach(db, id);
+      if (here && here.updatedAt >= updatedAt) {
+        // Keep this record, but add any stage changes it doesn't have yet.
+        putOutreach(db, id, { ...here, events });
+        result.outreachKept++;
+        continue;
+      }
+      putOutreach(db, id, { ...o, updatedAt, events });
+      result.outreachRestored++;
+    }
+    if (backup.pitch !== null && getPitch(db) === null) {
+      setPitch(db, backup.pitch); // one statement, no transaction of its own
+      result.pitchRestored = true;
     }
     result.notFound = [...missing];
     return result;

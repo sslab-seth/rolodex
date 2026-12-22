@@ -3,10 +3,12 @@ import sqlite3InitModule from "@sqlite.org/sqlite-wasm";
 import { type BrowserDb, openBrowserDb } from "../src/core/browser";
 import type {
   ContactDetail,
+  Draft,
   FillInList,
   ImportResult,
   LostTouchRow,
   MergeSuggestion,
+  OutreachList,
   RestoreResult,
   Stats,
   Target,
@@ -14,7 +16,7 @@ import type {
   WhereResult,
   WhoAtRow,
 } from "../src/core/index";
-import { RolodexError } from "../src/core/index";
+import { localDay, RolodexError } from "../src/core/index";
 import { generateExport, toZip } from "../src/sample/generate";
 import { AppError, Client, type WorkerLike } from "../src/web/client";
 import { createHandler, type HandlerDeps } from "../src/web/handler";
@@ -30,6 +32,8 @@ const ZIP_NAME = "Complete_LinkedInDataExport_12-15-2026.zip";
 const zipFile = (files: Map<string, string>, name = ZIP_NAME) =>
   new File([new Uint8Array(toZip(files))], name);
 const fixtureZip = (name?: string) => zipFile(fixtureFiles(), name);
+/** The user's day, as the page sends it. */
+const TODAY = "2026-12-21";
 
 type Body = Request extends infer R
   ? R extends Request
@@ -178,7 +182,7 @@ describe("web handler", () => {
     expect(await ok<Target>({ type: "findTarget", company: "Acme, Inc." })).toMatchObject({
       name: "Acme",
     });
-    const before = await ok<TargetRow[]>({ type: "targets" });
+    const before = await ok<TargetRow[]>({ type: "targets", today: TODAY });
     expect(before[0]?.paths[0]).toMatchObject({ name: "Ada Example", strength: 5 });
 
     const saved = await ok<{ text: string; people: number; roles: number; targets: number }>({
@@ -187,7 +191,7 @@ describe("web handler", () => {
     expect(saved).toMatchObject({ people: 1, roles: 0, targets: 1 });
     await ok({ type: "destroy" });
     await ok({ type: "open" });
-    expect(await ok<TargetRow[]>({ type: "targets" })).toEqual([]);
+    expect(await ok<TargetRow[]>({ type: "targets", today: TODAY })).toEqual([]);
     await ok(importZip(fixtureZip()));
     const file = new File([saved.text], "notes.json");
     expect(await ok<RestoreResult>({ type: "restore", file })).toEqual({
@@ -202,6 +206,9 @@ describe("web handler", () => {
       peopleAdded: 0,
       peopleDeleted: 0,
       namesRestored: 0,
+      outreachRestored: 0,
+      outreachKept: 0,
+      pitchRestored: false,
     });
     expect((await ok<ContactDetail>({ type: "contact", contactId: await ada() })).note).toBe(note);
 
@@ -214,7 +221,7 @@ describe("web handler", () => {
     const { ok, code, importZip } = setup();
     await ok({ type: "open" });
     await ok(importZip(fixtureZip()));
-    const targets = await ok<TargetRow[]>({ type: "targets" }, "sample");
+    const targets = await ok<TargetRow[]>({ type: "targets", today: TODAY }, "sample");
     expect(targets).toHaveLength(3);
     expect(targets.every((t) => t.paths.length > 0)).toBe(true);
     await ok({ type: "setNote", contactId: 1, strength: 5, note: "sample" }, "sample");
@@ -226,7 +233,7 @@ describe("web handler", () => {
       strength: null,
       note: null,
     });
-    expect(await ok<TargetRow[]>({ type: "targets" })).toEqual([]);
+    expect(await ok<TargetRow[]>({ type: "targets", today: TODAY })).toEqual([]);
     expect(await code({ type: "restore", file: new File(["{}"], "x.json") }, "sample")).toBe(
       "SAMPLE_READ_ONLY",
     );
@@ -238,7 +245,7 @@ describe("web handler", () => {
     await ok(importZip(fixtureZip()));
     expect(await ok<string | null>({ type: "searchRole" })).toBeNull();
     expect(await ok<string | null>({ type: "searchRole" }, "sample")).toBe("Product Manager");
-    const sample = await ok<TargetRow[]>({ type: "targets" }, "sample");
+    const sample = await ok<TargetRow[]>({ type: "targets", today: TODAY }, "sample");
     expect(sample.every((t) => t.rankedFor?.source === "search")).toBe(true);
     expect(sample.some((t) => t.paths.some((p) => p.closeness === "same"))).toBe(true);
 
@@ -249,7 +256,7 @@ describe("web handler", () => {
     expect(
       await ok<Target>({ type: "setTargetRole", targetId: target.id, role: "Product Manager" }),
     ).toMatchObject({ name: "Acme", role: "Product Manager" });
-    const [acme] = await ok<TargetRow[]>({ type: "targets" });
+    const [acme] = await ok<TargetRow[]>({ type: "targets", today: TODAY });
     expect(acme?.rankedFor).toEqual({ title: "Product Manager", source: "target" });
     expect(acme?.paths[0]?.reasons[0]).toMatchObject({ kind: "strength" });
     expect(
@@ -698,7 +705,8 @@ describe("web handler", () => {
     const record = JSON.parse(r.text);
     expect(record).toMatchObject({
       format: "rolodex-person",
-      version: 1,
+      version: 2,
+      outreach: null,
       contact: { id: ada, email: "ada@example.com" },
     });
     expect(Array.isArray(record.interactions)).toBe(true);
@@ -782,6 +790,79 @@ class FakeWorker implements WorkerLike {
 }
 
 describe("web client", () => {
+  test("outreach, setOutreach, clearOutreach, pitch and draft round trip; sample seeded and separate", async () => {
+    const { ok, code, importZip } = setup();
+    await ok({ type: "open" });
+    await ok(importZip(fixtureZip()));
+    const [ada] = await ok<WhoAtRow[]>({ type: "whoAt", company: "Acme, Inc.", exact: true });
+    const contactId = ada?.id as number;
+    expect(await ok<OutreachList>({ type: "outreach", today: TODAY })).toMatchObject({
+      total: 0,
+      due: 0,
+    });
+    expect(await code({ type: "setOutreach", contactId, followUpOn: null, today: TODAY })).toBe(
+      "NO_OUTREACH",
+    );
+    expect(await code({ type: "setOutreach", contactId, stage: "x", today: TODAY })).toBe(
+      "BAD_STAGE",
+    );
+    expect(
+      await code({ type: "setOutreach", contactId, stage: "contacted", on: "x", today: TODAY }),
+    ).toBe("BAD_DATE");
+    const saved = await ok<ContactDetail>({
+      type: "setOutreach",
+      contactId,
+      stage: "contacted",
+      on: "2026-12-14",
+      today: TODAY,
+    });
+    expect(saved.outreach).toMatchObject({
+      stage: "contacted",
+      company: "Acme, Inc.",
+      followUpOn: "2026-12-21",
+    });
+    const list = await ok<OutreachList>({ type: "outreach", today: TODAY, dueOnly: true });
+    expect(list.people.map((p) => [p.name, p.due])).toEqual([["Ada Example", true]]);
+    await ok({ type: "addTarget", company: "Acme" });
+    const [target] = await ok<TargetRow[]>({ type: "targets", today: TODAY });
+    expect(target?.paths[0]?.outreach).toEqual({
+      stage: "contacted",
+      followUpOn: "2026-12-21",
+      due: true,
+    });
+
+    expect(await ok({ type: "pitch" })).toBeNull();
+    expect(await ok({ type: "setPitch", pitch: "  I lead   teams. " })).toBe("I lead teams.");
+    expect(await code({ type: "setPitch", pitch: "x".repeat(501) })).toBe("PITCH_TOO_LONG");
+    const draft = await ok<Draft>({ type: "draft", contactId });
+    expect(draft.message).toStartWith("Hi Ada,");
+    expect(draft.missing).toEqual(["role"]);
+    expect(await ok({ type: "draft", contactId: 9999 })).toBeNull();
+
+    const backup = await ok<{ text: string }>({ type: "backup" });
+    expect(JSON.parse(backup.text).outreach).toHaveLength(1);
+    const cleared = await ok<ContactDetail>({ type: "clearOutreach", contactId });
+    expect(cleared.outreach).toBeNull();
+    const restored = await ok<RestoreResult>({
+      type: "restore",
+      file: new File([backup.text], "notes.json"),
+    });
+    expect(restored).toMatchObject({ outreachRestored: 1, pitchRestored: false });
+
+    // The sample has a pitch and three people at sample targets: one due, one replied, one meeting.
+    const today = localDay(new Date());
+    const sample = await ok<OutreachList>({ type: "outreach", today }, "sample");
+    expect(sample.total).toBe(3);
+    expect(sample.due).toBe(1);
+    expect(sample.byStage).toMatchObject({ contacted: 1, replied: 1, meeting: 1 });
+    expect(await ok<string>({ type: "pitch" }, "sample")).toContain("product manager");
+    const someone = sample.people[0]?.id as number;
+    await ok({ type: "setOutreach", contactId: someone, stage: "closed", today }, "sample");
+    await ok({ type: "setPitch", pitch: "" }, "sample");
+    expect((await ok<OutreachList>({ type: "outreach", today: TODAY })).total).toBe(1);
+    expect(await ok({ type: "pitch" })).toBe("I lead teams.");
+  });
+
   test("open retries with a new Worker while the lock is held", async () => {
     const workers: FakeWorker[] = [];
     const client = new Client(() => {
