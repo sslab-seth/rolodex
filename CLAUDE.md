@@ -26,3 +26,5 @@ Start with `README.md` and `docs/ARCHITECTURE.md`. Run `bun run check` before co
 - A new field on `RestoreResult` or `NotesBackup` breaks `toEqual` checks in `tests/backup.test.ts`, `tests/cli.test.ts` (`backup --json`), `tests/web-handler.test.ts` and `tests/web-files.test.ts`. Update all four, and bump the "refuses a newer version" test.
 - Tests use synthetic data only.
 - In Playwright checks, after navigating, wait for an element unique to the new page before reading the h1 or any text: the old page stays on screen until the new one renders.
+- Wait for headings with `exact: true`: a new page's h1 often contains the old one's text ("Who works at Acme?" contains "Acme"), so a loose match returns before the new page renders.
+- Sample data (`generateExport`) reuses a small pool of first and last names, so most full names are shared. Pick people with a unique name when a test or sample feature needs one name to mean one person.
