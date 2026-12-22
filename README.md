@@ -78,13 +78,13 @@ Ask "who do I know at Acme?", "who have I lost touch with?" or "what's my best w
 
 **Claude Desktop** (macOS and Windows). The extension isn't published yet, so build it with `bun run mcpb:build`, then:
 
-1. In Claude Desktop, open **Settings > Extensions** and drag `dist/rolodex.mcpb` onto the window. Claude may warn that the file isn't signed.
+1. Double-click `dist/rolodex.mcpb` to open Claude Desktop's install screen. You can also drag the file onto the Claude window, or go to **Settings > Desktop app**, click **Manage** next to **Extensions**, then **Advanced settings > Install Extension…**. Claude may warn that the file isn't signed.
 2. Under **LinkedIn export**, choose the zip LinkedIn sent you. Keep its original name, which holds the export date. If you already imported it with the command line on the same computer, skip this: both use the same database file (unless you moved it with `ROLODEX_DB` or `XDG_DATA_HOME`).
 3. Optional: under **Notes file**, choose the file from **Download my notes** in the web app. It is loaded once.
 
 Safari unpacks downloaded zips. If you have a folder instead, right-click it and choose **Compress**; the zip keeps the folder's name and its date.
 
-So far the extension has been tested on Linux only, not in Claude Desktop on macOS or Windows.
+The extension has been tested in Claude Desktop on macOS, but not yet on Windows. By default, Claude Desktop asks your permission before each lookup or change.
 
 **Claude Code:** `claude mcp add rolodex -- rolodex mcp`. Other assistants can run `rolodex mcp` as a stdio server.
 
