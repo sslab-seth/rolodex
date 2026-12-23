@@ -2,6 +2,10 @@ import { describe, expect, test } from "bun:test";
 import sqlite3InitModule from "@sqlite.org/sqlite-wasm";
 import { type BrowserDb, openBrowserDb } from "../src/core/browser";
 import type {
+  Application,
+  ApplicationList,
+  ApplicationRow,
+  ChannelReport,
   CompanyCandidate,
   ContactDetail,
   DataSummary,
@@ -911,6 +915,81 @@ class FakeWorker implements WorkerLike {
 }
 
 describe("web client", () => {
+  test("applications round trip: add, change, link, list, report, remove; errors by code", async () => {
+    const { ok, code, importZip } = setup();
+    await ok({ type: "open" });
+    await ok(importZip(fixtureZip()));
+    const [ada] = await ok<WhoAtRow[]>({ type: "whoAt", company: "Acme, Inc.", exact: true });
+    const contactId = ada?.id as number;
+    const add = {
+      company: "Acme",
+      jobTitle: "Analyst",
+      appliedOn: "",
+      channel: "direct",
+      today: TODAY,
+    };
+    expect(await code({ type: "addApplication", ...add, company: " " })).toBe("COMPANY_REQUIRED");
+    expect(await code({ type: "addApplication", ...add, channel: "fax" })).toBe("BAD_CHANNEL");
+    const app = await ok<Application>({ type: "addApplication", ...add });
+    expect(app).toMatchObject({
+      company: "Acme",
+      appliedOn: TODAY,
+      stage: "applied",
+      channel: "direct",
+    });
+
+    const linked = await ok<Application>({
+      type: "linkApplicationPerson",
+      applicationId: app.id,
+      contactId,
+      part: "referrer",
+    });
+    expect(linked.people.map((p) => [p.name, p.part])).toEqual([["Ada Example", "referrer"]]);
+    expect(
+      await code({ type: "linkApplicationPerson", applicationId: app.id, contactId, part: "x" }),
+    ).toBe("BAD_PART");
+    const moved = await ok<Application>({
+      type: "setApplication",
+      applicationId: app.id,
+      stage: "interview",
+      on: "2026-12-20",
+      channel: "referral",
+      today: TODAY,
+    });
+    expect(moved).toMatchObject({ stage: "interview", stageOn: "2026-12-20", channel: "referral" });
+    expect(
+      await code({ type: "setApplication", applicationId: app.id, stage: "x", today: TODAY }),
+    ).toBe("BAD_APPLICATION_STAGE");
+    expect(
+      await code({ type: "setApplication", applicationId: 999, stage: "offer", today: TODAY }),
+    ).toBe("NO_APPLICATION");
+
+    const all = await ok<{ list: ApplicationList; report: ChannelReport[] }>({
+      type: "applications",
+    });
+    expect(all.list).toMatchObject({ total: 1, open: 1 });
+    expect(all.report).toEqual([
+      { channel: "referral", applications: 1, screening: 1, interview: 1, offer: 0 },
+    ]);
+    expect(
+      (await ok<ApplicationRow[]>({ type: "applicationsFor", contactId })).map((a) => a.id),
+    ).toEqual([app.id]);
+    expect((await ok<DataSummary>({ type: "dataSummary" })).applications).toBe(1);
+
+    const unlinked = await ok<Application>({
+      type: "unlinkApplicationPerson",
+      applicationId: app.id,
+      contactId,
+    });
+    expect(unlinked.people).toEqual([]);
+    expect(await ok({ type: "removeApplication", applicationId: app.id })).toBe(true);
+    expect(await ok({ type: "application", applicationId: app.id })).toBeNull();
+
+    // The sample keeps its own applications, in memory.
+    await ok({ type: "addApplication", ...add }, "sample");
+    expect((await ok<{ list: ApplicationList }>({ type: "applications" })).list.total).toBe(0);
+  });
+
   test("outreach, setOutreach, clearOutreach, pitch and draft round trip; sample seeded and separate", async () => {
     const { ok, code, importZip } = setup();
     await ok({ type: "open" });

@@ -1,10 +1,20 @@
 // Routes, wording and page rendering. Export text is untrusted: every string
 // reaches the page as a text node or a checked attribute, never as HTML.
 
+import { APPLICATION_CHANNELS, APPLICATION_PARTS, APPLICATION_STAGES } from "../core/applications";
 import { MAX_PASTE_CHARS } from "../core/fillcompany";
 import type {
+  Application,
+  ApplicationChannel,
+  ApplicationList,
+  ApplicationPart,
+  ApplicationPerson,
+  ApplicationRow,
+  ApplicationStage,
+  ChannelReport,
   CompanyCandidate,
   ContactDetail,
+  ContactMatch,
   DataSummary,
   Draft,
   FillInList,
@@ -42,6 +52,8 @@ export type Page =
   | { name: "fill" }
   | { name: "fillCompany"; company: string }
   | { name: "outreach" }
+  | { name: "applications" }
+  | { name: "application"; id: number }
   | { name: "data" }
   | { name: "company"; company: string }
   | { name: "contact"; contactId: number }
@@ -54,7 +66,7 @@ export interface Route {
 }
 
 /**
- * `#/`, `#/targets`, `#/fill`, `#/fill/<company>`, `#/outreach`, `#/data`, `#/company/<name>`, `#/contact/<id>`, `#/search/<text>`,
+ * `#/`, `#/targets`, `#/fill`, `#/fill/<company>`, `#/outreach`, `#/applications`, `#/application/<id>`, `#/data`, `#/company/<name>`, `#/contact/<id>`, `#/search/<text>`,
  * `#/add` and `#/add/<name>` (the name prefilled), each also under `#/sample/`. The source
  * is in the address because contact ids differ between the two databases: Back and reload
  * must not open the wrong person.
@@ -65,7 +77,14 @@ export function parseRoute(hash: string): Route {
   if (source === "sample") parts.shift();
   const home: Route = { source, page: { name: "home" } };
   const [name, raw] = parts;
-  if ((name === "targets" || name === "fill" || name === "outreach" || name === "data") && !raw)
+  if (
+    (name === "targets" ||
+      name === "fill" ||
+      name === "outreach" ||
+      name === "applications" ||
+      name === "data") &&
+    !raw
+  )
     return { source, page: { name } };
   if (name === "add" && !raw && parts.length <= 2) return { source, page: { name, text: "" } };
   if (parts.length !== 2 || !raw) return home;
@@ -80,6 +99,9 @@ export function parseRoute(hash: string): Route {
   if (name === "company") return { source, page: { name, company: value } };
   if (name === "fill") return { source, page: { name: "fillCompany", company: value } };
   if (name === "search") return { source, page: { name, text: value } };
+  if (name === "application" && /^\d{1,15}$/.test(value)) {
+    return { source, page: { name, id: Number(value) } };
+  }
   if (name === "contact" && /^\d{1,15}$/.test(value)) {
     return { source, page: { name, contactId: Number(value) } };
   }
@@ -99,6 +121,10 @@ export function hashFor(source: Source, page: Page): string {
       return `${base}fill/${encodeURIComponent(page.company)}`;
     case "outreach":
       return `${base}outreach`;
+    case "applications":
+      return `${base}applications`;
+    case "application":
+      return `${base}application/${page.id}`;
     case "data":
       return `${base}data`;
     case "company":
@@ -151,6 +177,12 @@ const ERROR_TEXT: Record<string, string> = {
   BAD_DATE: "Use a date like 2026-12-28.",
   PITCH_TOO_LONG: `Your pitch can have up to ${MAX_PITCH_CHARS} characters. One or two sentences is plenty.`,
   NO_OUTREACH: "Choose a stage first, such as Contacted.",
+  COMPANY_REQUIRED: "Type the company you applied to.",
+  BAD_APPLICATION_STAGE: "Choose a stage from the list.",
+  BAD_CHANNEL: "Choose how you applied from the list.",
+  BAD_PART: "Choose what they did from the list.",
+  NO_APPLICATION: "That application isn't in your rolodex any more. It may have been removed.",
+  TOO_MANY_PEOPLE: "An application can have up to 20 people linked.",
   PASTE_TOO_LARGE: "That's more text than one page of results. Paste one page at a time.",
 };
 
@@ -231,6 +263,9 @@ export function restoreSummary(r: RestoreResult): string[] {
     lines.push(`Restored outreach for ${plural(r.outreachRestored, "person", "people")}.`);
   }
   if (r.pitchRestored) lines.push("Restored your pitch.");
+  if (r.applicationsRestored > 0) {
+    lines.push(`Restored ${plural(r.applicationsRestored, "application")}.`);
+  }
   if (r.notFound.length > 0) {
     lines.push(
       `Couldn't find ${plural(r.notFound.length, "person", "people")} from the file. Import the export that lists them, then restore the file again.`,
@@ -852,6 +887,8 @@ export function dashboardView(
       { class: "add-link" },
       addLink(source, "", "Add a person"),
       ...(data.followUps > 0 ? [] : [" · ", outreachLink(source, "Outreach")]),
+      " · ",
+      applicationsLink(source, "Applications"),
     ),
     data.followUps > 0
       ? section(
@@ -1108,6 +1145,7 @@ export function dataView(
         item("Companies you entered", n(s.roles)),
         item("Target companies", n(s.targets)),
         item("Outreach", n(s.outreach)),
+        item("Applications", n(s.applications)),
         item("Deletions remembered", n(s.deletedPeople)),
         item("Imports", n(s.imports)),
       ),
@@ -1426,6 +1464,7 @@ export function contactView(
   note: HTMLElement | null,
   people: PersonParts | null = null,
   outreach: HTMLElement | null = null,
+  applications: HTMLElement | null = null,
 ): HTMLElement {
   if (!c) {
     return el(
@@ -1450,6 +1489,7 @@ export function contactView(
     contactFacts(source, c),
     role && section("Where they work now", role),
     outreach,
+    applications,
     note && section("Your notes", note),
     historySection(source, c),
     people && section("Their name", people.name),
@@ -2500,6 +2540,460 @@ export function outreachSection(
     slot,
   );
   node.classList.add("outreach-section");
+  return node;
+}
+
+// --- Applications (F-212) ---
+
+const APP_STAGE_TEXT: Record<ApplicationStage, string> = {
+  applied: "Applied",
+  screening: "Screening",
+  interview: "Interview",
+  offer: "Offer",
+  accepted: "Accepted",
+  rejected: "Rejected",
+  withdrawn: "Withdrawn",
+  no_reply: "No reply",
+};
+export const appStageText = (s: ApplicationStage): string => APP_STAGE_TEXT[s] ?? "Unknown";
+
+const CHANNEL_TEXT: Record<ApplicationChannel, string> = {
+  referral: "Referral",
+  recruiter: "Recruiter",
+  network: "Your network",
+  direct: "Applied directly",
+};
+export const channelText = (c: ApplicationChannel): string => CHANNEL_TEXT[c] ?? "Unknown";
+
+const CHANNEL_HINT: Record<ApplicationChannel, string> = {
+  referral: "Referral: someone referred you",
+  recruiter: "Recruiter: a recruiter put you forward",
+  network: "Your network: you talked to someone you know first",
+  direct: "Applied directly: no one you know was involved",
+};
+
+const PART_TEXT: Record<ApplicationPart, string> = {
+  referrer: "Referred you",
+  recruiter: "Recruiter",
+  contact: "You talked to them",
+};
+export const partText = (p: ApplicationPart): string => PART_TEXT[p] ?? "Unknown";
+
+/** "Data Engineer at Acme", or the company alone. */
+export const applicationTitle = (a: { company: string; jobTitle: string | null }): string =>
+  a.jobTitle ? `${a.jobTitle} at ${a.company}` : a.company;
+
+const applicationLink = (
+  source: Source,
+  a: { id: number; company: string; jobTitle: string | null },
+) => el("a", { href: hashFor(source, { name: "application", id: a.id }) }, applicationTitle(a));
+
+const applicationsLink = (source: Source, text: string) =>
+  el("a", { href: hashFor(source, { name: "applications" }) }, text);
+
+function selectOf<T extends string>(
+  id: string,
+  values: readonly T[],
+  text: (v: T) => string,
+  describedBy?: string,
+): HTMLSelectElement {
+  const s = el("select", { id, ...(describedBy ? { "aria-describedby": describedBy } : {}) });
+  for (const v of values) s.append(el("option", { value: v }, text(v)));
+  return s;
+}
+
+export interface ApplicationInput {
+  company: string;
+  jobTitle: string;
+  /** "" for today. */
+  appliedOn: string;
+  channel: string;
+}
+
+export interface ApplicationsPageActions {
+  /** Resolves to true once recorded (main.ts then opens it). */
+  add(value: ApplicationInput): Promise<boolean>;
+}
+
+/** "2 of 5": how many of a channel's applications reached a step. */
+const ofText = (n: number, total: number) => `${number.format(n)} of ${number.format(total)}`;
+
+/** The report: per way of applying, how far applications got. Counts, never percentages. */
+export function applicationReportTable(report: ChannelReport[]): HTMLElement {
+  return table(
+    "Which way of applying gets you interviews",
+    ["How you applied", "Applications", "Reached screening", "Reached interview", "Offers"],
+    report.map((r) => [
+      channelText(r.channel),
+      number.format(r.applications),
+      ofText(r.screening, r.applications),
+      ofText(r.interview, r.applications),
+      ofText(r.offer, r.applications),
+    ]),
+  );
+}
+
+const applicationRows = (source: Source, rows: ApplicationRow[]): Child[][] =>
+  rows.map((a) => [
+    applicationLink(source, a),
+    channelText(a.channel),
+    appStageText(a.stage),
+    formatDate(a.stageOn),
+    a.people.length === 0
+      ? "None"
+      : el("span", {}, ...a.people.flatMap((p, i) => [i > 0 ? ", " : "", contactLink(source, p)])),
+  ]);
+
+const APPLICATION_HEADERS = ["Job", "How you applied", "Stage", "Since", "People"];
+
+/** The Applications page: the report, a form to record one, and every application. */
+export function applicationsView(
+  source: Source,
+  data: { list: ApplicationList; report: ChannelReport[] },
+  on: ApplicationsPageActions,
+): HTMLElement {
+  const { list, report } = data;
+  const open = list.applications.filter((a) => a.open);
+  const closed = list.applications.filter((a) => !a.open);
+  return el(
+    "div",
+    { class: "applications" },
+    backLink(source),
+    heading("Applications"),
+    el(
+      "p",
+      {},
+      "Each job you applied for, how you applied, how far it got and who helped. Rolodex keeps stages and dates, never the job ad or messages.",
+    ),
+    list.total > 0
+      ? section(
+          "Which way of applying gets you interviews",
+          applicationReportTable(report),
+          el(
+            "p",
+            { class: "hint" },
+            "Counts what each application reached at any point, so an interview still counts if it ended in a rejection.",
+          ),
+        )
+      : null,
+    section("Record an application", newApplicationForm(on)),
+    section(
+      "In progress",
+      open.length === 0
+        ? el("p", {}, list.total === 0 ? "No applications yet." : "None in progress.")
+        : table("Applications in progress", APPLICATION_HEADERS, applicationRows(source, open)),
+    ),
+    closed.length > 0
+      ? section(
+          "Finished",
+          table("Finished applications", APPLICATION_HEADERS, applicationRows(source, closed)),
+        )
+      : null,
+    list.total > list.applications.length
+      ? el(
+          "p",
+          { class: "hint" },
+          `Showing ${number.format(list.applications.length)} of ${number.format(list.total)}.`,
+        )
+      : null,
+  );
+}
+
+function newApplicationForm(on: ApplicationsPageActions): HTMLElement {
+  const [companyLabel, company] = textField(
+    "app-company",
+    "Company",
+    MAX_ROLE_CHARS,
+    "app-company-hint",
+  );
+  const [titleLabel, title] = textField(
+    "app-title",
+    "Job title",
+    MAX_ROLE_CHARS,
+    "app-company-hint",
+  );
+  const day = el("input", { id: "app-on", type: "date", "aria-describedby": "app-on-hint" });
+  const channel = selectOf("app-channel", APPLICATION_CHANNELS, (c) => CHANNEL_HINT[c]);
+  channel.value = "direct";
+  const save = el("button", { type: "submit", class: "button" }, "Record application");
+  const form = el(
+    "form",
+    { class: "application-form" },
+    companyLabel,
+    company,
+    titleLabel,
+    title,
+    el("p", { id: "app-company-hint", class: "hint" }, "The job title is optional."),
+    el("label", { for: "app-on" }, "Applied on"),
+    day,
+    el("p", { id: "app-on-hint", class: "hint" }, "Leave it blank for today."),
+    el("label", { for: "app-channel" }, "How you applied"),
+    channel,
+    save,
+  );
+  const read = (): ApplicationInput => ({
+    company: company.value,
+    jobTitle: title.value,
+    appliedOn: day.value,
+    channel: channel.value,
+  });
+  trackForm(form, save, read, async (v) => ((await on.add(v)) ? v : null));
+  return form;
+}
+
+export interface ApplicationEdit {
+  stage: string;
+  /** "" for today. */
+  on: string;
+  channel: string;
+  jobTitle: string;
+}
+
+export interface ApplicationActions {
+  /** Resolves to the application as saved, or null when saving failed or nothing changed. */
+  save(value: ApplicationEdit, initial: ApplicationEdit): Promise<Application | null>;
+  /** People whose name matches, or null when asking failed (already said). */
+  find(text: string): Promise<ContactMatch[] | null>;
+  link(contactId: number, part: string): void;
+  unlink(person: ApplicationPerson): void;
+  remove(): void;
+}
+
+const applicationEdit = (a: Application): ApplicationEdit => ({
+  stage: a.stage,
+  on: "",
+  channel: a.channel,
+  jobTitle: a.jobTitle ?? "",
+});
+
+/** One application: its stage and details, its history and the people behind it. */
+export function applicationView(
+  source: Source,
+  a: Application | null,
+  on: ApplicationActions,
+): HTMLElement {
+  const back = el("p", {}, applicationsLink(source, "Back to applications"));
+  if (!a) {
+    return el(
+      "div",
+      {},
+      back,
+      heading("Application not found"),
+      el("p", {}, "This application isn't in your rolodex. It may have been removed."),
+    );
+  }
+  return el(
+    "div",
+    { class: "application" },
+    back,
+    heading(applicationTitle(a)),
+    el(
+      "p",
+      { class: "sub" },
+      `${appStageText(a.stage)} since ${formatDate(a.stageOn)}. Applied ${formatDate(a.appliedOn)}, ${channelText(a.channel).toLowerCase()}.`,
+    ),
+    applicationForm(a, on),
+    peopleSection(source, a, on),
+    el(
+      "div",
+      { class: "actions" },
+      button("Remove this application", on.remove, "button secondary"),
+    ),
+  );
+}
+
+function applicationForm(a: Application, on: ApplicationActions): HTMLElement {
+  const stage = selectOf("app-stage", APPLICATION_STAGES, appStageText, "app-stage-hint");
+  const day = el("input", {
+    id: "app-stage-on",
+    type: "date",
+    "aria-describedby": "app-stage-hint",
+  });
+  const channel = selectOf("app-edit-channel", APPLICATION_CHANNELS, (c) => CHANNEL_HINT[c]);
+  const [titleLabel, title] = textField(
+    "app-edit-title",
+    "Job title",
+    MAX_ROLE_CHARS,
+    "app-title-hint",
+  );
+  const initial = applicationEdit(a);
+  const fill = (v: ApplicationEdit) => {
+    stage.value = v.stage;
+    day.value = v.on;
+    channel.value = v.channel;
+    title.value = v.jobTitle;
+  };
+  fill(initial);
+  const save = el("button", { type: "submit", class: "button" }, "Save");
+  const form = el(
+    "form",
+    { class: "application-edit" },
+    el("label", { for: "app-stage" }, "Stage"),
+    stage,
+    el("label", { for: "app-stage-on" }, "On"),
+    day,
+    el(
+      "p",
+      { id: "app-stage-hint", class: "hint" },
+      "The day it reached this stage. Leave it blank for today.",
+    ),
+    el("label", { for: "app-edit-channel" }, "How you applied"),
+    channel,
+    titleLabel,
+    title,
+    el("p", { id: "app-title-hint", class: "hint" }, "Leave it blank if you don't want to say."),
+    save,
+  );
+  const read = (): ApplicationEdit => ({
+    stage: stage.value,
+    on: day.value,
+    channel: channel.value,
+    jobTitle: title.value,
+  });
+  trackForm(form, save, read, async (v) => ((await on.save(v, initial)) ? v : null));
+  return section(
+    "Where it stands",
+    form,
+    el(
+      "ul",
+      { class: "events", "aria-label": "Stage history" },
+      ...a.events.map((e) => el("li", {}, `${appStageText(e.stage)}, ${formatDate(e.on)}`)),
+    ),
+  );
+}
+
+function peopleSection(source: Source, a: Application, on: ApplicationActions): HTMLElement {
+  const list =
+    a.people.length === 0
+      ? el(
+          "p",
+          {},
+          "No one linked yet. Link who referred you, the recruiter, or anyone you talked to.",
+        )
+      : el(
+          "ul",
+          { class: "app-people" },
+          ...a.people.map((p) =>
+            el(
+              "li",
+              {},
+              contactLink(source, p),
+              ` · ${partText(p.part)}`,
+              p.outreach
+                ? ` · outreach: ${stageText(p.outreach.stage).toLowerCase()} since ${formatDate(p.outreach.stageOn)}`
+                : "",
+              " ",
+              button(`Unlink ${p.name}`, () => on.unlink(p), "button secondary small"),
+            ),
+          ),
+        );
+
+  const name = el("input", {
+    id: "app-find",
+    type: "search",
+    autocomplete: "off",
+    "aria-describedby": "app-find-hint",
+  });
+  const part = selectOf("app-part", APPLICATION_PARTS, partText);
+  const results = el("div", { class: "app-find-results", role: "status" });
+  const find = el("button", { type: "submit", class: "button secondary" }, "Find");
+  const form = el(
+    "form",
+    { class: "app-find" },
+    el("label", { for: "app-find" }, "Name"),
+    name,
+    el("p", { id: "app-find-hint", class: "hint" }, "Type part of their name, then pick them."),
+    el("label", { for: "app-part" }, "What they did"),
+    part,
+    find,
+  );
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (name.value.trim() === "") {
+      results.replaceChildren(el("p", {}, "Type a name first."));
+      return;
+    }
+    const found = await on.find(name.value);
+    if (found === null) return;
+    const linked = new Set(a.people.filter((p) => p.part === part.value).map((p) => p.id));
+    const choices = found.filter((m) => !linked.has(m.id)).slice(0, 10);
+    results.replaceChildren(
+      choices.length === 0
+        ? el("p", {}, "No one by that name who isn't linked already.")
+        : el(
+            "ul",
+            {},
+            ...choices.map((m) =>
+              el(
+                "li",
+                {},
+                button(`Link ${m.name}`, () => on.link(m.id, part.value), "button secondary small"),
+                [m.title, m.company].filter(Boolean).length > 0
+                  ? ` ${[m.title, m.company].filter(Boolean).join(" at ")}`
+                  : "",
+              ),
+            ),
+          ),
+    );
+  });
+  return section("People", list, el("h3", {}, "Link a person"), form, results);
+}
+
+/** On a contact's page: the applications they're linked to, and a way to link another. */
+export function contactApplicationsSection(
+  source: Source,
+  linked: ApplicationRow[],
+  all: ApplicationRow[],
+  contactId: number,
+  onLink: (applicationId: number, part: string) => void,
+): HTMLElement {
+  const mine = (a: ApplicationRow) =>
+    a.people.filter((p) => p.id === contactId).map((p) => partText(p.part).toLowerCase());
+  const choices = all.filter((a) => a.open || linked.some((l) => l.id === a.id));
+  const app = el("select", { id: "contact-app" });
+  for (const a of choices) {
+    app.append(el("option", { value: String(a.id) }, applicationTitle(a)));
+  }
+  const part = selectOf("contact-app-part", APPLICATION_PARTS, partText);
+  const form = el(
+    "form",
+    { class: "contact-app-form" },
+    el("label", { for: "contact-app" }, "Application"),
+    app,
+    el("label", { for: "contact-app-part" }, "What they did"),
+    part,
+    el("button", { type: "submit", class: "button secondary" }, "Link"),
+  );
+  form.addEventListener("submit", (e) => {
+    e.preventDefault();
+    if (app.value !== "") onLink(Number(app.value), part.value);
+  });
+  const node = section(
+    "Applications",
+    linked.length === 0
+      ? el("p", { class: "hint" }, "Not linked to any of your applications.")
+      : el(
+          "ul",
+          {},
+          ...linked.map((a) =>
+            el(
+              "li",
+              {},
+              applicationLink(source, a),
+              ` · ${mine(a).join(", ")} · ${appStageText(a.stage).toLowerCase()}`,
+            ),
+          ),
+        ),
+    choices.length > 0
+      ? form
+      : el(
+          "p",
+          { class: "hint" },
+          applicationsLink(source, "Record an application"),
+          " to link them to it.",
+        ),
+  );
+  node.classList.add("contact-applications");
   return node;
 }
 

@@ -90,6 +90,7 @@ flowchart TB
 - **Unsaved notes are guarded.** The note form marks itself with `data-unsaved`, and the page asks before leaving it. Background work never redraws over it.
 - **Storage can be locked.** One tab at a time can open it. The app retries briefly (a reloaded page holds the lock for a moment), then asks: try again, or continue without saving. A failed open must never delete the pool, so `openBrowserDb` sets `preserveOnInitFailure`.
 - **Your data page.** `#/data` holds backup, restore, delete and undelete; the dashboard keeps a one-line summary with the last backup and Download. It asks the browser whether it agreed to keep the data (`navigator.storage.persisted()`) and how much the site uses (`estimate()`), on the page, and leaves a line out when the browser won't say.
+- **Applications link people by search.** An application's page finds people with the same `search` request as the dashboard, and links the one the user picks; a person's page links them to an open application from a list. Nothing is linked from a name alone.
 - **Pasted text is dropped.** On `#/fill/<company>` the pasted text goes to the Worker in one `findNames` request, which returns contact ids only. It is never stored, logged or shown back, and errors never quote it (`PASTE_TOO_LARGE` past 200,000 characters).
 - **Nothing leaves the page.** The Content Security Policy for `/app/*` allows connections to this site only, and the app makes no requests beyond its own files.
 

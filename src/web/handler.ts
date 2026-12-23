@@ -2,9 +2,12 @@
 import { baseName } from "../core/archive";
 import type { BrowserDb } from "../core/browser";
 import {
+  addApplication,
   addBusinessDays,
   addPerson,
   addTarget,
+  applicationReport,
+  applicationsFor,
   checkBackupSize,
   clearOutreach,
   companyCandidates,
@@ -18,14 +21,18 @@ import {
   fillInList,
   findNamesInText,
   findTarget,
+  getApplication,
   getPitch,
   getSearchRole,
   importExport,
   isEmptyBackup,
+  linkPerson,
+  listApplications,
   listOutreach,
   listTargets,
   localDay,
   lostTouch,
+  MAX_APPLICATIONS_LIST,
   mergePeople,
   mergeSuggestions,
   openExportBytes,
@@ -35,9 +42,11 @@ import {
   personRecord,
   RolodexError,
   recordBackup,
+  removeApplication,
   removeTarget,
   restoreBackup,
   type SqlDatabase,
+  setApplication,
   setCompanyFor,
   setNote,
   setOutreach,
@@ -50,6 +59,7 @@ import {
   stats,
   UsageError,
   undeletePerson,
+  unlinkPerson,
   where,
   whoAt,
 } from "../core/index";
@@ -298,6 +308,42 @@ export function createHandler(deps: HandlerDeps): (req: Request) => Promise<Repl
           record && { text: `${JSON.stringify(record, null, 2)}\n`, name: record.contact.name }
         );
       }
+      // Applications (F-212): sample data allows these too, in memory.
+      case "applications":
+        return {
+          list: listApplications(db, { limit: MAX_APPLICATIONS_LIST }),
+          report: applicationReport(db),
+        };
+      case "application":
+        return getApplication(db, req.applicationId);
+      case "applicationsFor":
+        return applicationsFor(db, req.contactId);
+      case "addApplication":
+        return addApplication(
+          db,
+          {
+            company: req.company,
+            jobTitle: req.jobTitle,
+            appliedOn: req.appliedOn === "" ? undefined : req.appliedOn,
+            channel: req.channel,
+          },
+          new Date(),
+          req.today,
+        );
+      case "setApplication":
+        return setApplication(
+          db,
+          req.applicationId,
+          { stage: req.stage, on: req.on, channel: req.channel, jobTitle: req.jobTitle },
+          new Date(),
+          req.today,
+        );
+      case "linkApplicationPerson":
+        return linkPerson(db, req.applicationId, req.contactId, req.part);
+      case "unlinkApplicationPerson":
+        return unlinkPerson(db, req.applicationId, req.contactId);
+      case "removeApplication":
+        return removeApplication(db, req.applicationId);
       // Outreach: sample data allows these too, in memory.
       case "outreach":
         return listOutreach(db, { today: req.today, dueOnly: req.dueOnly, limit: 200 });

@@ -1,16 +1,30 @@
 // Page controller: reads the address, asks the Worker, shows a view.
-import type { ContactDetail, Draft, FillInList, MergeSuggestion } from "../core/index";
+import type {
+  Application,
+  ApplicationPerson,
+  ContactDetail,
+  Draft,
+  FillInList,
+  MergeSuggestion,
+} from "../core/index";
 import { isThin } from "../core/queries";
 import { AppError, Client } from "./client";
 import { readDrop, readPick } from "./files";
 import type { Api, ImportInput, Source } from "./protocol";
 import {
+  type ApplicationEdit,
+  type ApplicationInput,
   addPersonView,
+  applicationsView,
+  applicationTitle,
+  applicationView,
+  appStageText,
   type BrowserStorage,
   backupCounts,
   blockedView,
   button,
   companyView,
+  contactApplicationsSection,
   contactFacts,
   contactRoleLine,
   contactView,
@@ -189,9 +203,11 @@ async function pageView(source: Source, page: Page): Promise<HTMLElement> {
     }
     case "contact": {
       const { contactId } = page;
-      const [contact, suggestions] = await Promise.all([
+      const [contact, suggestions, linked, apps] = await Promise.all([
         client.request("contact", source, { contactId }),
         client.request("mergeSuggestions", source, { contactId }),
+        client.request("applicationsFor", source, { contactId }),
+        client.request("applications", source, {}),
       ]);
       if (!contact) return contactView(source, null, null, null);
       const role = roleForm(source, contact, (v) => saveRole(source, contact, v));
@@ -215,7 +231,22 @@ async function pageView(source: Source, page: Page): Promise<HTMLElement> {
           actions: actionsFor(source, contact),
         },
         outreachFor(source, contact),
+        contactApplicationsSection(
+          source,
+          linked,
+          apps.list.applications,
+          contactId,
+          (id, part) => void linkFromContact(source, contact, id, part),
+        ),
       );
+    }
+    case "applications":
+      return applicationsView(source, await client.request("applications", source, {}), {
+        add: (v) => addApplicationFrom(source, v),
+      });
+    case "application": {
+      const app = await client.request("application", source, { applicationId: page.id });
+      return applicationView(source, app, applicationActions(source, app));
     }
     case "outreach": {
       const day = today();
@@ -798,6 +829,170 @@ async function restoreNotes(file: File): Promise<void> {
     fail(e);
   } finally {
     busy = false;
+  }
+}
+
+// --- Applications (F-212) ---
+
+async function addApplicationFrom(source: Source, v: ApplicationInput): Promise<boolean> {
+  try {
+    await ensureSameData(source);
+    const app = await client.request("addApplication", source, { ...v, today: today() });
+    goAndSay(source, { name: "application", id: app.id }, [
+      `Recorded your application: ${applicationTitle(app)}. Link the people behind it below.`,
+    ]);
+    return true;
+  } catch (e) {
+    fail(e);
+    return false;
+  }
+}
+
+/** Redraw an application's page after a change, unless the user has moved on. */
+function redrawApplication(source: Source, app: Application, shown: number, lines: string[]): void {
+  notify(lines);
+  if (shown !== turn) return;
+  const node = applicationView(source, app, applicationActions(source, app));
+  view.replaceChildren(node);
+  node.querySelector<HTMLElement>("h1")?.focus();
+}
+
+function applicationActions(source: Source, app: Application | null) {
+  return {
+    save: (v: ApplicationEdit, initial: ApplicationEdit) =>
+      app ? saveApplication(source, app, v, initial) : Promise.resolve(null),
+    find: (text: string) => findPeople(source, text),
+    link: (contactId: number, part: string) => {
+      if (app) void linkToApplication(source, app, contactId, part);
+    },
+    unlink: (p: ApplicationPerson) => {
+      if (app) void unlinkFromApplication(source, app, p);
+    },
+    remove: () => {
+      if (app) void removeApplicationAsked(source, app);
+    },
+  };
+}
+
+async function saveApplication(
+  source: Source,
+  app: Application,
+  v: ApplicationEdit,
+  initial: ApplicationEdit,
+): Promise<Application | null> {
+  const shown = turn;
+  const change: Omit<Api["setApplication"]["payload"], "applicationId" | "today"> = {};
+  if (v.stage !== initial.stage) {
+    change.stage = v.stage;
+    if (v.on !== "") change.on = v.on;
+  }
+  if (v.channel !== initial.channel) change.channel = v.channel;
+  if (v.jobTitle !== initial.jobTitle) change.jobTitle = v.jobTitle;
+  if (Object.keys(change).length === 0) {
+    notify(["Nothing changed. To record a new stage, choose it from the list."]);
+    return null;
+  }
+  try {
+    await ensureSameData(source);
+    const saved = await client.request("setApplication", source, {
+      applicationId: app.id,
+      today: today(),
+      ...change,
+    });
+    redrawApplication(source, saved, shown, [
+      `Saved: ${applicationTitle(saved)}, ${appStageText(saved.stage).toLowerCase()}.`,
+    ]);
+    return saved;
+  } catch (e) {
+    fail(e);
+    return null;
+  }
+}
+
+async function findPeople(source: Source, text: string) {
+  try {
+    await ensureSameData(source);
+    return (await client.request("search", source, { text })).people;
+  } catch (e) {
+    fail(e);
+    return null;
+  }
+}
+
+async function linkToApplication(
+  source: Source,
+  app: Application,
+  contactId: number,
+  part: string,
+): Promise<void> {
+  const shown = turn;
+  try {
+    await ensureSameData(source);
+    const saved = await client.request("linkApplicationPerson", source, {
+      applicationId: app.id,
+      contactId,
+      part,
+    });
+    const who = saved.people.find((p) => p.id === contactId)?.name ?? "them";
+    redrawApplication(source, saved, shown, [`Linked ${who}.`]);
+  } catch (e) {
+    fail(e);
+  }
+}
+
+async function unlinkFromApplication(
+  source: Source,
+  app: Application,
+  p: ApplicationPerson,
+): Promise<void> {
+  const shown = turn;
+  try {
+    await ensureSameData(source);
+    const saved = await client.request("unlinkApplicationPerson", source, {
+      applicationId: app.id,
+      contactId: p.id,
+    });
+    redrawApplication(source, saved, shown, [`Unlinked ${p.name}. They stay in your rolodex.`]);
+  } catch (e) {
+    fail(e);
+  }
+}
+
+async function removeApplicationAsked(source: Source, app: Application): Promise<void> {
+  if (
+    !window.confirm(
+      `Remove your application for ${applicationTitle(app)}? Its stage history and links go with it. The people stay in your rolodex.`,
+    )
+  ) {
+    return;
+  }
+  try {
+    await ensureSameData(source);
+    await client.request("removeApplication", source, { applicationId: app.id });
+    goAndSay(source, { name: "applications" }, [`Removed ${applicationTitle(app)}.`]);
+  } catch (e) {
+    fail(e);
+  }
+}
+
+async function linkFromContact(
+  source: Source,
+  contact: ContactDetail,
+  id: number,
+  part: string,
+): Promise<void> {
+  try {
+    await ensureSameData(source);
+    const saved = await client.request("linkApplicationPerson", source, {
+      applicationId: id,
+      contactId: contact.id,
+      part,
+    });
+    goAndSay(source, { name: "contact", contactId: contact.id }, [
+      `Linked ${contact.name} to ${applicationTitle(saved)}.`,
+    ]);
+  } catch (e) {
+    fail(e);
   }
 }
 

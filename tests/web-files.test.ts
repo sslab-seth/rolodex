@@ -302,6 +302,18 @@ describe("web routes and wording", () => {
     });
     expect(hashFor("mine", { name: "outreach" })).toBe("#/outreach");
     expect(hashFor("sample", { name: "outreach" })).toBe("#/sample/outreach");
+    expect(parseRoute("#/applications")).toEqual({
+      source: "mine",
+      page: { name: "applications" },
+    });
+    expect(parseRoute("#/sample/application/12")).toEqual({
+      source: "sample",
+      page: { name: "application", id: 12 },
+    });
+    expect(parseRoute("#/application/x")).toEqual({ source: "mine", page: { name: "home" } });
+    expect(parseRoute("#/applications/x")).toEqual({ source: "mine", page: { name: "home" } });
+    expect(hashFor("mine", { name: "application", id: 12 })).toBe("#/application/12");
+    expect(hashFor("sample", { name: "applications" })).toBe("#/sample/applications");
     expect(parseRoute("#/outreach/x").page).toEqual({ name: "home" });
   });
 

@@ -6,6 +6,7 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ### Added
 
+- Applications in the web app (F-212, part 2): an Applications page with the report and a form to record one, a page per application (stage, how you applied, job title, history, and people to link or unlink), an Applications section on each person's page, and the count on Your data.
 - Job applications linked to people (F-212, part 1): `rolodex apply`, `rolodex application` and `rolodex applications [--report]`, and the Claude extension's `list_applications`, `add_application` and `update_application`. Each application has a company, an optional job title, a day, how you applied (referral, recruiter, network or direct, worked out from the people you link unless you say) and its stages, plus the people behind it as referrer, recruiter or contact. The report counts what each way of applying led to. Stages, dates and links only: no job description or message is stored. Database schema 8; notes file version 6 (older files still restore).
 - The Claude extension can be downloaded from rolodex.sethwatson.ai, with a SHA-256 checksum (unsigned). It supports macOS and Windows.
 - Project documentation: README, architecture, privacy model, lexicon plan and roadmap.

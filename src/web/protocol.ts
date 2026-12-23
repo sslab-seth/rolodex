@@ -1,5 +1,9 @@
 // Messages between the page (client.ts) and the Worker (worker.ts, handler.ts).
 import type {
+  Application,
+  ApplicationList,
+  ApplicationRow,
+  ChannelReport,
   CompanyCandidate,
   ContactDetail,
   ContactMatch,
@@ -65,6 +69,46 @@ export interface Api {
   };
   /** Stop tracking outreach with someone. Replies with the contact as saved. */
   clearOutreach: { payload: { contactId: number }; data: ContactDetail | null };
+  /** Every application (open first) and the report by channel (F-212). */
+  applications: {
+    payload: Record<never, never>;
+    data: { list: ApplicationList; report: ChannelReport[] };
+  };
+  application: { payload: { applicationId: number }; data: Application | null };
+  /** The applications a person is linked to. */
+  applicationsFor: { payload: { contactId: number }; data: ApplicationRow[] };
+  addApplication: {
+    payload: {
+      company: string;
+      jobTitle: string;
+      /** "" for today. */
+      appliedOn: string;
+      channel: string;
+      today: string;
+    };
+    data: Application;
+  };
+  /** Change the stage (an event), channel or job title; blank title clears it. */
+  setApplication: {
+    payload: {
+      applicationId: number;
+      stage?: string;
+      on?: string;
+      channel?: string;
+      jobTitle?: string;
+      today: string;
+    };
+    data: Application;
+  };
+  linkApplicationPerson: {
+    payload: { applicationId: number; contactId: number; part: string };
+    data: Application;
+  };
+  unlinkApplicationPerson: {
+    payload: { applicationId: number; contactId: number };
+    data: Application;
+  };
+  removeApplication: { payload: { applicationId: number }; data: boolean };
   /** The user's pitch for drafts, or null. */
   pitch: { payload: Record<never, never>; data: string | null };
   /** Replies with the pitch as saved; blank clears it. */
