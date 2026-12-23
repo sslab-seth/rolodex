@@ -27,4 +27,6 @@ Start with `README.md` and `docs/ARCHITECTURE.md`. Run `bun run check` before co
 - Tests use synthetic data only.
 - In Playwright checks, after navigating, wait for an element unique to the new page before reading the h1 or any text: the old page stays on screen until the new one renders.
 - Wait for headings with `exact: true`: a new page's h1 often contains the old one's text ("Who works at Acme?" contains "Acme"), so a loose match returns before the new page renders.
+- `bun run site:build` (the deploy's build command) packs the Claude extension into `site/download/` with a SHA-256 checksum, and refuses a version that isn't plain `MAJOR.MINOR.PATCH`. Use `bun run mcpb:build` for a dev build.
+- `tests/mcp-bundle.test.ts` and `tests/paths.test.ts` also run in GitHub Actions on macOS and Windows (`.github/workflows/extension.yml`). Don't assume POSIX paths or file modes there. Start child processes with `startMcp`, which passes the variables Node needs on Windows.
 - Sample data (`generateExport`) reuses a small pool of first and last names, so most full names are shared. Pick people with a unique name when a test or sample feature needs one name to mean one person.
