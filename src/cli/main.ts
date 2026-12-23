@@ -5,8 +5,11 @@ import { dirname } from "node:path";
 import { parseArgs } from "node:util";
 import pkg from "../../package.json" with { type: "json" };
 import {
+  type Application,
+  addApplication,
   addPerson,
   addTarget,
+  applicationReport,
   type ContactDetail,
   clearOutreach,
   createBackup,
@@ -19,12 +22,15 @@ import {
   fillInList,
   findTarget,
   formatBytes,
+  getApplication,
   getOutreach,
   getPitch,
   getSearchRole,
   importExport,
   isDeletedLink,
   isThin,
+  linkPerson,
+  listApplications,
   listOutreach,
   listTargets,
   localDay,
@@ -41,9 +47,11 @@ import {
   RolodexError,
   readBackupFile,
   recordBackup,
+  removeApplication,
   removeTarget,
   restoreBackup,
   type SqlDatabase,
+  setApplication,
   setNote,
   setOutreach,
   setPitch,
@@ -56,6 +64,7 @@ import {
   type TargetRow,
   UsageError,
   undeletePerson,
+  unlinkPerson,
   where,
   whoAt,
   writeBackupFile,
@@ -133,6 +142,13 @@ Usage:
                 [--follow-up YYYY-MM-DD | --no-follow-up] | --clear
   rolodex outreach [--due] [--limit N]
   rolodex pitch ["..." | --clear]
+  rolodex apply <company...> [--title "..."] [--on YYYY-MM-DD]
+                [--via referral|recruiter|network|direct]
+                [--referrer <who>] [--recruiter <who>] [--contact <who>]
+  rolodex application <id> [--stage S] [--on YYYY-MM-DD] [--via C] [--title "..."]
+                [--link <who> --as referrer|recruiter|contact] [--unlink <who>]
+                | --remove [--yes]
+  rolodex applications [--open] [--report] [--limit N]
   rolodex draft <who>
   rolodex backup <file.json>
   rolodex restore <file.json>
@@ -168,10 +184,17 @@ later, and "rolodex outreach --due" lists who to follow up with today. "rolodex 
 writes a short message from your pitch ("rolodex pitch"). Rolodex records stages and
 dates, never messages, and sends nothing: you send the message yourself.
 
+"rolodex apply" records a job application and the people behind it: who referred
+you, the recruiter, and anyone you talked to (each option can repeat). How you applied
+comes from them unless you give --via. "rolodex application <id> --stage interview"
+moves it on: applied, screening, interview, offer, accepted, rejected, withdrawn or
+no_reply. "rolodex applications --report" shows which way of applying gets you
+interviews. Rolodex keeps stages, dates and links, never the job ad or messages.
+
 "rolodex data" shows what rolodex stores about your network, where the file is, its
 size and when you last backed it up; --open opens its folder.
 
-A backup holds your notes, roles, strengths, targets, the roles you're after, outreach, your pitch and the people you added, which no LinkedIn export
+A backup holds your notes, roles, strengths, targets, the roles you're after, outreach, your pitch, applications and the people you added, which no LinkedIn export
 can bring back. Anyone who has the file can read it.
 
 "rolodex mcp" lets an AI assistant ask about your network; its answers go to that
@@ -209,6 +232,15 @@ const OPTIONS = {
   "no-follow-up": { type: "boolean" },
   due: { type: "boolean" },
   open: { type: "boolean" },
+  via: { type: "string" },
+  referrer: { type: "string", multiple: true },
+  recruiter: { type: "string", multiple: true },
+  contact: { type: "string", multiple: true },
+  link: { type: "string" },
+  as: { type: "string" },
+  unlink: { type: "string" },
+  remove: { type: "boolean" },
+  report: { type: "boolean" },
 } as const;
 
 /** Which command-specific flags each command accepts. */
@@ -239,6 +271,9 @@ const COMMAND_FLAGS: Record<string, string[]> = {
   outreach: ["due", "limit"],
   pitch: ["clear"],
   draft: [],
+  apply: ["title", "on", "via", "referrer", "recruiter", "contact"],
+  application: ["stage", "on", "via", "title", "link", "as", "unlink", "remove", "yes"],
+  applications: ["open", "report", "limit"],
 };
 const GLOBAL_FLAGS = new Set(["db", "json", "help", "version"]);
 
@@ -364,6 +399,34 @@ function outreachLines(name: string, o: Outreach | null, today: string): string 
     `  follow up: ${o.followUpOn === null ? "-" : `${o.followUpOn}${o.followUpOn <= today ? " (due)" : ""}`}`,
     "  history:",
     ...o.events.map((e) => `    ${e.on}  ${e.stage}`),
+  ];
+  return `${lines.join("\n")}\n`;
+}
+
+/** An application id, written 12 or #12. */
+function applicationId(raw: string | undefined): number {
+  const m = /^#?(\d+)$/.exec((raw ?? "").trim());
+  if (!m || Number(m[1]) < 1)
+    throw new UsageError("an application id is a number, as rolodex applications shows");
+  return Number(m[1]);
+}
+
+const appText = (a: { company: string; jobTitle: string | null }) =>
+  a.jobTitle === null ? a.company : `${a.jobTitle} at ${a.company}`;
+
+function applicationLines(a: Application): string {
+  const lines = [
+    `#${a.id} ${appText(a)}: ${a.stage} since ${a.stageOn}`,
+    `  applied:  ${a.appliedOn} (${a.channel})`,
+    "  people:",
+    ...(a.people.length === 0
+      ? ["    none linked. Add one with: rolodex application <id> --link <who> --as referrer"]
+      : a.people.map(
+          (p) =>
+            `    ${p.part.padEnd(9)} ${p.name} (#${p.id})${p.outreach ? `, outreach: ${p.outreach.stage} since ${p.outreach.stageOn}` : ""}`,
+        )),
+    "  history:",
+    ...a.events.map((e) => `    ${e.on}  ${e.stage}`),
   ];
   return `${lines.join("\n")}\n`;
 }
@@ -587,6 +650,7 @@ export async function main(argv: string[], io: Io = defaultIo): Promise<number> 
               `  companies:   ${s.roles} you entered`,
               `  targets:     ${s.targets}`,
               `  outreach:    ${s.outreach} people`,
+              `  applications: ${s.applications}`,
               `  deletions:   ${s.deletedPeople} remembered`,
               `  imports:     ${s.imports}${s.latestExport ? ` (latest export ${s.latestExport})` : ""}`,
               `  last backup: ${s.lastBackupAt ? localDay(new Date(s.lastBackupAt)) : "never"}`,
@@ -864,6 +928,7 @@ export async function main(argv: string[], io: Io = defaultIo): Promise<number> 
             `  deleted:       ${res.peopleDeleted} (deleted in the file)`,
             `  outreach:      ${res.outreachRestored} (${res.outreachKept} kept as they were, already as new)`,
             `  pitch:         ${res.pitchRestored ? "restored" : "kept as it was"}`,
+            `  applications:  ${res.applicationsRestored} (${res.applicationsKept} kept as they were, already as new)`,
           ];
           if (res.notFound.length > 0) {
             lines.push(
@@ -1125,6 +1190,154 @@ export async function main(argv: string[], io: Io = defaultIo): Promise<number> 
               { key: "followUp", header: "Follow up" },
             ],
           )}\n${due}`;
+        });
+        return 0;
+      }
+      case "apply": {
+        if (args.length === 0) {
+          throw new UsageError(
+            'usage: rolodex apply <company...> [--title "..."] [--on YYYY-MM-DD] [--via C] [--referrer <who>] [--recruiter <who>] [--contact <who>]',
+          );
+        }
+        db = openDb(dbPath);
+        const conn = db;
+        const people = (["referrer", "recruiter", "contact"] as const).flatMap((part) =>
+          (values[part] ?? []).map((who) => ({ contactId: onePerson(conn, who).id, part })),
+        );
+        const today = localDay(new Date());
+        const a = addApplication(
+          db,
+          {
+            company: args.join(" "),
+            jobTitle: values.title,
+            appliedOn: values.on,
+            channel: values.via,
+            people,
+          },
+          new Date(),
+          today,
+        );
+        out({ application: a }, () => `Recorded:\n${applicationLines(a)}`);
+        return 0;
+      }
+      case "application": {
+        const usage =
+          'usage: rolodex application <id> [--stage S] [--on YYYY-MM-DD] [--via C] [--title "..."] [--link <who> --as part] [--unlink <who>] | --remove [--yes]';
+        if (args.length !== 1) throw new UsageError(usage);
+        const id = applicationId(args[0]);
+        const changing =
+          values.stage !== undefined ||
+          values.on !== undefined ||
+          values.via !== undefined ||
+          values.title !== undefined ||
+          values.link !== undefined ||
+          values.as !== undefined ||
+          values.unlink !== undefined;
+        if (values.remove === true && changing) throw new UsageError(usage);
+        if (values.yes === true && values.remove !== true) {
+          throw new UsageError("--yes goes with --remove");
+        }
+        if (values.on !== undefined && values.stage === undefined) {
+          throw new UsageError("--on goes with --stage: the day the stage was reached");
+        }
+        if ((values.link === undefined) !== (values.as === undefined)) {
+          throw new UsageError(
+            "--link and --as go together: --link <who> --as referrer|recruiter|contact",
+          );
+        }
+        db = openDb(dbPath);
+        const found = getApplication(db, id);
+        if (!found) throw new RolodexError("no application has that id", "NO_APPLICATION");
+        if (values.remove === true) {
+          if (values.yes !== true) {
+            out({ removed: false, application: found }, () =>
+              [
+                `This removes application #${found.id} (${appText(found)}), its ${found.events.length} stage changes and ${found.people.length} linked people.`,
+                "The people stay in rolodex.",
+                "Nothing was changed. Add --yes to remove it.",
+                "",
+              ].join("\n"),
+            );
+            return 0;
+          }
+          removeApplication(db, id);
+          out({ removed: true, id }, () => `Removed application #${id}.\n`);
+          return 0;
+        }
+        const today = localDay(new Date());
+        let a = found;
+        if (values.stage !== undefined || values.via !== undefined || values.title !== undefined) {
+          a = setApplication(
+            db,
+            id,
+            { stage: values.stage, on: values.on, channel: values.via, jobTitle: values.title },
+            new Date(),
+            today,
+          );
+        }
+        if (values.link !== undefined) {
+          a = linkPerson(db, id, onePerson(db, values.link).id, values.as as string);
+        }
+        if (values.unlink !== undefined) {
+          a = unlinkPerson(db, id, onePerson(db, values.unlink).id);
+        }
+        out({ application: a }, () => applicationLines(a));
+        return 0;
+      }
+      case "applications": {
+        if (args.length > 0) throw new UsageError("applications takes no arguments");
+        db = openDb(dbPath);
+        if (values.report === true) {
+          const report = applicationReport(db);
+          out({ report }, () => {
+            if (report.length === 0) {
+              return 'No applications yet. Record one with: rolodex apply <company> --title "..."\n';
+            }
+            const of = (n: number, total: number) => `${n} of ${total}`;
+            return `${printTable(
+              report.map((r) => ({
+                channel: r.channel,
+                applications: String(r.applications),
+                screening: of(r.screening, r.applications),
+                interview: of(r.interview, r.applications),
+                offer: of(r.offer, r.applications),
+              })),
+              [
+                { key: "channel", header: "How you applied" },
+                { key: "applications", header: "Applications" },
+                { key: "screening", header: "Reached screening" },
+                { key: "interview", header: "Reached interview" },
+                { key: "offer", header: "Offer" },
+              ],
+            )}\nCounts what each application reached at any point, so an interview counts even if it ended in a rejection.\n`;
+          });
+          return 0;
+        }
+        const res = listApplications(db, {
+          open: values.open === true,
+          limit: positiveInt(values.limit, "limit"),
+        });
+        out(res, () => {
+          if (res.applications.length === 0) {
+            return res.total === 0
+              ? 'No applications yet. Record one with: rolodex apply <company> --title "..."\n'
+              : "No open applications.\n";
+          }
+          const table = printTable(
+            res.applications.map((a) => ({ ...a, id: `#${a.id}`, jobTitle: a.jobTitle ?? "" })),
+            [
+              { key: "id", header: "Id" },
+              { key: "company", header: "Company" },
+              { key: "jobTitle", header: "Job" },
+              { key: "channel", header: "How" },
+              { key: "stage", header: "Stage" },
+              { key: "stageOn", header: "Since" },
+            ],
+          );
+          const people = res.applications
+            .filter((a) => a.people.length > 0)
+            .map((a) => `#${a.id}: ${a.people.map((p) => `${p.name} (${p.part})`).join(", ")}`);
+          return `${table}\n${people.length > 0 ? `People:\n${people.join("\n")}\n\n` : ""}${res.open} open of ${res.total}.\n`;
         });
         return 0;
       }

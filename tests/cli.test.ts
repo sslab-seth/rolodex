@@ -223,6 +223,81 @@ describe("cli", () => {
     }
   });
 
+  test("apply, application and applications; mistakes exit 1 or 2 and change nothing", async () => {
+    const t = makeIo();
+    await main(IMPORT, t.io);
+    const run = async (...argv: string[]) => {
+      const r = makeIo();
+      r.io.env = t.io.env;
+      const code = await main(argv, r.io);
+      return { code, out: r.out(), err: r.err() };
+    };
+    expect((await run("applications")).out).toContain("No applications yet.");
+    const a = await run(
+      "apply",
+      "Acme",
+      "--title",
+      "Data Engineer",
+      "--on",
+      "2026-12-10",
+      "--referrer",
+      "Ben Sample",
+      "--contact",
+      "Ada Example",
+    );
+    expect(a.code).toBe(0);
+    expect(a.out).toContain("#1 Data Engineer at Acme: applied since 2026-12-10\n");
+    expect(a.out).toContain("applied:  2026-12-10 (referral)");
+    expect(a.out).toMatch(/referrer\s+Ben Sample/);
+
+    const moved = await run("application", "#1", "--stage", "interview", "--on", "2026-12-18");
+    expect(moved.out).toContain("interview since 2026-12-18");
+    await run("application", "1", "--stage", "rejected", "--on", "2026-12-20");
+    await run("apply", "Globex", "--on", "2026-12-12");
+
+    const list = await run("applications");
+    expect(list.out).toContain("#1: Ben Sample (referrer), Ada Example (contact)");
+    expect(list.out).toContain("1 open of 2.");
+    const report = JSON.parse((await run("applications", "--report", "--json")).out);
+    expect(report.report).toEqual([
+      { channel: "referral", applications: 1, screening: 1, interview: 1, offer: 0 },
+      { channel: "direct", applications: 1, screening: 0, interview: 0, offer: 0 },
+    ]);
+    expect((await run("applications", "--report")).out).toContain("1 of 1");
+
+    const linked = await run("application", "2", "--link", "Ada Example", "--as", "recruiter");
+    expect(linked.out).toMatch(/recruiter\s+Ada Example/);
+    expect((await run("application", "2", "--unlink", "Ada Example")).out).toContain("none linked");
+
+    // Mistakes: usage errors exit 2, unknown things exit 1; nothing changes.
+    for (const argv of [
+      ["apply"],
+      ["application", "x"],
+      ["application", "1", "--on", "2026-12-01"],
+      ["application", "1", "--link", "Ada Example"],
+      ["application", "1", "--yes"],
+      ["application", "1", "--remove", "--stage", "offer"],
+      ["applications", "extra"],
+      ["application", "1", "--stage", "hired"],
+    ]) {
+      expect((await run(...argv)).code, argv.join(" ")).toBe(2);
+    }
+    for (const argv of [
+      ["application", "9", "--stage", "offer"],
+      ["apply", "Initech", "--referrer", "No Such Person"],
+    ]) {
+      expect((await run(...argv)).code, argv.join(" ")).toBe(1);
+    }
+    expect(JSON.parse((await run("applications", "--json")).out).total).toBe(2);
+
+    const ask = await run("application", "1", "--remove");
+    expect(ask.out).toContain("Nothing was changed. Add --yes to remove it.");
+    expect((await run("application", "1", "--remove", "--yes")).out).toBe(
+      "Removed application #1.\n",
+    );
+    expect(JSON.parse((await run("applications", "--json")).out).total).toBe(1);
+  });
+
   test("reach, outreach --due, pitch and draft; target list shows the stage; mistakes exit 2", async () => {
     const t = makeIo();
     await main(IMPORT, t.io);
