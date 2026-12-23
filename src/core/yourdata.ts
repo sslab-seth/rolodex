@@ -15,6 +15,8 @@ export interface DataSummary {
   targets: number;
   /** People with an outreach record. */
   outreach: number;
+  /** Job applications recorded. */
+  applications: number;
   /** Deletions remembered as one-way hashes. */
   deletedPeople: number;
   /** Pairs the user said are not the same person. */
@@ -46,6 +48,7 @@ export function dataSummary(db: SqlDatabase): DataSummary {
     roles: n("SELECT COUNT(*) AS n FROM contact_roles"),
     targets: n("SELECT COUNT(*) AS n FROM targets"),
     outreach: n("SELECT COUNT(*) AS n FROM outreach"),
+    applications: n("SELECT COUNT(*) AS n FROM applications"),
     deletedPeople: n("SELECT COUNT(*) AS n FROM deleted_people"),
     notSame: n("SELECT COUNT(*) AS n FROM merge_dismissed"),
     imports: n("SELECT COUNT(*) AS n FROM imports"),

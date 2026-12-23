@@ -1,5 +1,7 @@
 // People the user adds, edits, merges and deletes. Rolodex never merges or deletes
 // on its own: it suggests likely duplicates, and the user confirms each change.
+
+import { type ApplicationPart, type ApplicationRow, applicationsFor } from "./applications";
 import { PersonExistsError, RolodexError, UsageError } from "./errors";
 import { sha256Hex } from "./hash";
 import { displayName, nameKey, normalizeProfileUrl } from "./normalize";
@@ -22,6 +24,7 @@ export const CONTACT_TABLES: readonly string[] = [
   "contact_roles",
   "outreach",
   "outreach_events",
+  "application_people",
 ];
 
 /** Prefix of a hand-added person's `profile_key`. */
@@ -57,14 +60,21 @@ export interface MergeSuggestion {
   reason: "same-profile" | "same-name";
 }
 
+/** An application in a person's record: what it is and the parts they played. */
+export type PersonApplication = Omit<ApplicationRow, "people" | "open"> & {
+  parts: ApplicationPart[];
+};
+
 export interface PersonRecord {
   format: "rolodex-person";
-  version: 2;
+  version: 3;
   exportedAt: string;
   contact: Omit<ContactDetail, "estimate" | "history" | "outreach">;
   /** Stages and dates of asking them for help (version 2). */
   outreach: Outreach | null;
   history: ContactDetail["history"];
+  /** Applications they are linked to, with the parts they played (version 3). */
+  applications: PersonApplication[];
   interactions: { kind: string; direction: string; occurredAt: string }[];
 }
 
@@ -541,11 +551,15 @@ export function personRecord(
   const { estimate: _estimate, history, outreach, ...contact } = found;
   return {
     format: "rolodex-person",
-    version: 2,
+    version: 3,
     exportedAt: now.toISOString(),
     contact,
     history,
     outreach,
+    applications: applicationsFor(db, id).map(({ people, open: _open, ...a }) => ({
+      ...a,
+      parts: people.filter((p) => p.id === id).map((p) => p.part),
+    })),
     interactions: db.all<{ kind: string; direction: string; occurredAt: string }>(
       `SELECT kind, direction, occurred_at AS occurredAt FROM interactions
          WHERE contact_id = $id ORDER BY occurred_at, id`,

@@ -1,7 +1,7 @@
 import { RolodexError } from "./errors";
 import type { SqlDatabase } from "./sql";
 
-export const SCHEMA_VERSION = 7;
+export const SCHEMA_VERSION = 8;
 
 export const MIGRATIONS: Record<number, string> = {
   1: `
@@ -188,6 +188,43 @@ export const MIGRATIONS: Record<number, string> = {
       on_day TEXT NOT NULL
     );
     CREATE UNIQUE INDEX outreach_events_unique ON outreach_events(contact_id, stage, on_day);
+  `,
+  8: `
+    -- Job applications (F-212): company, job, day, how the user applied and how far it got.
+    -- Stages, dates and links only, never message or job-description text.
+    CREATE TABLE applications (
+      id INTEGER PRIMARY KEY,
+      company TEXT NOT NULL,
+      company_norm TEXT NOT NULL,
+      job_title TEXT,
+      applied_on TEXT NOT NULL,
+      channel TEXT NOT NULL,
+      stage TEXT NOT NULL,
+      stage_on TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX applications_company ON applications(company_norm);
+    CREATE INDEX applications_stage ON applications(stage);
+
+    CREATE TABLE application_events (
+      id INTEGER PRIMARY KEY,
+      application_id INTEGER NOT NULL REFERENCES applications(id),
+      stage TEXT NOT NULL,
+      on_day TEXT NOT NULL
+    );
+    CREATE UNIQUE INDEX application_events_unique
+      ON application_events(application_id, stage, on_day);
+
+    -- The people behind an application: who referred the user, the recruiter, who they talked to.
+    CREATE TABLE application_people (
+      application_id INTEGER NOT NULL REFERENCES applications(id),
+      contact_id INTEGER NOT NULL REFERENCES contacts(id),
+      part TEXT NOT NULL
+    );
+    CREATE UNIQUE INDEX application_people_unique
+      ON application_people(application_id, contact_id, part);
+    CREATE INDEX application_people_contact ON application_people(contact_id);
   `,
 };
 

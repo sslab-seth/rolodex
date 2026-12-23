@@ -2,6 +2,39 @@
 // `node:*` module and does not touch the `Bun` or `process` globals
 // (tests/portable.test.ts enforces this). Interfaces import from `bun.ts`
 // (CLI, MCP server) or `browser.ts` (web app), which add the runtime pieces.
+
+export {
+  APPLICATION_CHANNELS,
+  APPLICATION_PARTS,
+  APPLICATION_STAGES,
+  type Application,
+  type ApplicationChange,
+  type ApplicationChannel,
+  type ApplicationEvent,
+  type ApplicationList,
+  type ApplicationPart,
+  type ApplicationPerson,
+  type ApplicationRow,
+  type ApplicationStage,
+  addApplication,
+  applicationReport,
+  applicationsFor,
+  type ChannelReport,
+  defaultChannel,
+  getApplication,
+  isApplicationStage,
+  isChannel,
+  isOpenStage,
+  isPart,
+  linkPerson,
+  listApplications,
+  MAX_APPLICATION_PEOPLE,
+  MAX_APPLICATIONS_LIST,
+  type NewApplication,
+  removeApplication,
+  setApplication,
+  unlinkPerson,
+} from "./applications";
 export {
   ALLOWED_FILES,
   type ExportFileLike,

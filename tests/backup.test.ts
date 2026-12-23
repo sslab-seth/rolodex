@@ -76,6 +76,8 @@ test("round trip into an empty database, before and after importing", async () =
     outreachRestored: 0,
     outreachKept: 0,
     pitchRestored: false,
+    applicationsRestored: 0,
+    applicationsKept: 0,
   });
   importExport(fresh, await openExport(FIXTURE_DIR, { exportDate: FIXTURE_DATE }), T3);
   expect(restoreBackup(fresh, text, T3)).toEqual({
@@ -93,6 +95,8 @@ test("round trip into an empty database, before and after importing", async () =
     outreachRestored: 0,
     outreachKept: 0,
     pitchRestored: false,
+    applicationsRestored: 0,
+    applicationsKept: 0,
   });
   expect(JSON.stringify(createBackup(fresh, T2))).toBe(text);
   expect(listTargets(fresh, { now: T2 })).toEqual(listTargets(db, { now: T2 }));
@@ -160,6 +164,8 @@ test("version 1 files still restore", async () => {
     outreachRestored: 0,
     outreachKept: 0,
     pitchRestored: false,
+    applicationsRestored: 0,
+    applicationsKept: 0,
   });
   expect(createBackup(other, T3).roles).toEqual([]);
 });
@@ -221,7 +227,7 @@ describe("untrusted files", () => {
   });
 
   test("refuses a newer version by its own code", () => {
-    expect(code(edit((b) => Object.assign(b, { version: 6 })))).toBe("BACKUP_TOO_NEW");
+    expect(code(edit((b) => Object.assign(b, { version: 7 })))).toBe("BACKUP_TOO_NEW");
   });
 
   test("checks every field", () => {
@@ -301,7 +307,7 @@ describe("version 3: people, names, deletions", () => {
     editPerson(db, idOf(db, "Hal Stub"), { first: "Harold" }, T2);
     deletePerson(db, idOf(db, "Eve Demo"), T2);
     const file = createBackup(db, T3);
-    expect(file.version).toBe(5);
+    expect(file.version).toBe(6);
     expect(file.people).toHaveLength(2);
     expect(file.names).toEqual([
       {
@@ -342,6 +348,8 @@ describe("version 3: people, names, deletions", () => {
       outreachRestored: 0,
       outreachKept: 0,
       pitchRestored: false,
+      applicationsRestored: 0,
+      applicationsKept: 0,
     });
     expect((show(other, "Zoë") as ContactDetail).howKnown).toBe("changed here");
     expect(createBackup(other, T3)).toMatchObject({
@@ -421,7 +429,7 @@ describe("version 4: the roles wanted (F-210)", () => {
   test("v4 round trip keeps search role and target roles", async () => {
     const file = withRoles();
     const parsed = JSON.parse(file);
-    expect(parsed.version).toBe(5);
+    expect(parsed.version).toBe(6);
     expect(parsed.searchRole).toBe("Product Manager");
     expect(parsed.targets).toEqual([
       { name: "Acme, Inc.", createdAt: T1.toISOString(), role: "Staff Engineer" },
@@ -527,6 +535,8 @@ describe("version 5: outreach and the pitch (F-211)", () => {
       outreachRestored: 1,
       outreachKept: 0,
       pitchRestored: true,
+      applicationsRestored: 0,
+      applicationsKept: 0,
     });
     expect(JSON.stringify(createBackup(other, T2))).toBe(file);
   });
@@ -541,6 +551,8 @@ describe("version 5: outreach and the pitch (F-211)", () => {
       restored: 2,
       outreachRestored: 0,
       pitchRestored: false,
+      applicationsRestored: 0,
+      applicationsKept: 0,
     });
     expect(getOutreach(other, idOf(other, "Ada Example"))).toBeNull();
     expect(getPitch(other)).toBeNull();
@@ -557,6 +569,8 @@ describe("version 5: outreach and the pitch (F-211)", () => {
       outreachRestored: 0,
       outreachKept: 1,
       pitchRestored: false,
+      applicationsRestored: 0,
+      applicationsKept: 0,
     });
     expect(getPitch(other)).toBe("Mine.");
     expect(getOutreach(other, ada)).toMatchObject({

@@ -58,7 +58,7 @@ describe("openDb", () => {
 
   test("migrates to the current version", () => {
     const { db } = freshDb();
-    expect(SCHEMA_VERSION).toBe(7);
+    expect(SCHEMA_VERSION).toBe(8);
     expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(
       SCHEMA_VERSION,
     );
@@ -68,6 +68,9 @@ describe("openDb", () => {
       )
       .map((r) => r.name);
     expect(tables).toEqual([
+      "application_events",
+      "application_people",
+      "applications",
       "contact_notes",
       "contact_roles",
       "contacts",
@@ -210,7 +213,9 @@ describe("openDb", () => {
     raw.close();
 
     const db = openDb(path);
-    expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(7);
+    expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(
+      SCHEMA_VERSION,
+    );
     expect(tables.map((t) => db.all(`SELECT * FROM ${t} ORDER BY rowid`))).toEqual(
       withNewColumns(tables, before),
     );
@@ -234,7 +239,9 @@ describe("openDb", () => {
     raw.close();
 
     const db = openDb(path);
-    expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(7);
+    expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(
+      SCHEMA_VERSION,
+    );
     expect(tables.map((t) => db.all(`SELECT * FROM ${t} ORDER BY rowid`))).toEqual(
       withNewColumns(tables, before, 5),
     );
@@ -257,10 +264,39 @@ describe("openDb", () => {
     raw.close();
 
     const db = openDb(path);
-    expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(7);
+    expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(
+      SCHEMA_VERSION,
+    );
     expect(tables.map((t) => db.all(`SELECT * FROM ${t} ORDER BY rowid`))).toEqual(before);
     expect(db.all("SELECT * FROM outreach")).toEqual([]);
     expect(db.all("SELECT * FROM outreach_events")).toEqual([]);
+    db.close();
+  });
+
+  test("upgrades a version 7 file: application tables start empty", () => {
+    const path = join(tmpDir(), "v7.db");
+    const raw = new Database(path);
+    for (const v of [1, 2, 3, 4, 5, 6, 7]) raw.exec(MIGRATIONS[v] as string);
+    raw.exec("PRAGMA user_version = 7");
+    raw.exec(`
+      INSERT INTO contacts (id, profile_key, first_name, is_connection) VALUES
+        (1, 'linkedin.com/in/test-a', 'A', 1);
+      INSERT INTO outreach VALUES (1, 'contacted', 'Acme', '2026-12-01', '2026-12-01', '2026-12-08',
+        '2026-12-01T00:00:00.000Z');
+      INSERT INTO outreach_events (contact_id, stage, on_day) VALUES (1, 'contacted', '2026-12-01');
+    `);
+    const tables = ["contacts", "outreach", "outreach_events"];
+    const before = tables.map((t) => raw.query(`SELECT * FROM ${t} ORDER BY rowid`).all());
+    raw.close();
+
+    const db = openDb(path);
+    expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(
+      SCHEMA_VERSION,
+    );
+    expect(tables.map((t) => db.all(`SELECT * FROM ${t} ORDER BY rowid`))).toEqual(before);
+    for (const t of ["applications", "application_events", "application_people"]) {
+      expect(db.all(`SELECT * FROM ${t}`)).toEqual([]);
+    }
     db.close();
   });
 

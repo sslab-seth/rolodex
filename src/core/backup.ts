@@ -1,5 +1,16 @@
 // Notes, strengths, hand-entered roles, targets and the roles wanted there, people added by
-// hand, fixed names, deletions, outreach and the pitch as a JSON file: the part of the database that a LinkedIn export can't bring back.
+// hand, fixed names, deletions, outreach, the pitch and applications as a JSON file: the part of
+// the database that a LinkedIn export can't bring back.
+import {
+  type ApplicationChannel,
+  type ApplicationPart,
+  type ApplicationStage,
+  getApplication,
+  isApplicationStage,
+  isChannel,
+  isPart,
+  putApplication,
+} from "./applications";
 import { cleanRole } from "./closeness";
 import { RolodexError } from "./errors";
 import { normalizeProfileUrl } from "./normalize";
@@ -20,7 +31,7 @@ import type { SqlDatabase } from "./sql";
 import { addTarget, cleanTarget, getSearchRole, setSearchRole } from "./targets";
 
 export const BACKUP_FORMAT = "rolodex-notes";
-export const BACKUP_VERSION = 5;
+export const BACKUP_VERSION = 6;
 export const MAX_BACKUP_BYTES = 50 * 1024 * 1024;
 
 interface BackupNote {
@@ -61,6 +72,20 @@ interface BackupOutreach {
   events: { stage: OutreachStage; on: string }[];
 }
 
+/** A job application and the people linked to it, by key (version 6). */
+interface BackupApplication {
+  company: string;
+  jobTitle: string | null;
+  appliedOn: string;
+  channel: ApplicationChannel;
+  stage: ApplicationStage;
+  stageOn: string;
+  createdAt: string;
+  updatedAt: string;
+  events: { stage: ApplicationStage; on: string }[];
+  people: { profileKey: string; part: ApplicationPart }[];
+}
+
 /** A name the user fixed for a contact from an export. */
 interface BackupName {
   profileKey: string;
@@ -91,6 +116,8 @@ export interface NotesBackup {
   outreach: BackupOutreach[];
   /** The user's pitch for drafts. */
   pitch: string | null;
+  /** Version 6; read as empty from an older file. */
+  applications: BackupApplication[];
 }
 
 export interface RestoreResult {
@@ -121,6 +148,10 @@ export interface RestoreResult {
   outreachKept: number;
   /** The pitch was written (there was none here). */
   pitchRestored: boolean;
+  /** Applications written: new here, or newer in the file. */
+  applicationsRestored: number;
+  /** Applications here as new as the file's, or newer, and kept. Their new stages and people are still added. */
+  applicationsKept: number;
 }
 
 /** True when a notes file holds nothing the user entered, so there is nothing to keep. */
@@ -134,6 +165,7 @@ export function isEmptyBackup(b: NotesBackup): boolean {
     b.deleted.length === 0 &&
     b.notSame.length === 0 &&
     b.outreach.length === 0 &&
+    b.applications.length === 0 &&
     b.searchRole === null &&
     b.pitch === null
   );
@@ -183,6 +215,24 @@ export function createBackup(db: SqlDatabase, now: Date = new Date()): NotesBack
         return { profileKey, ...o };
       }),
     pitch: getPitch(db),
+    applications: db
+      .all<{ id: number }>("SELECT id FROM applications ORDER BY applied_on, company_norm, id")
+      .map(({ id }): BackupApplication => {
+        const {
+          id: _id,
+          people: _people,
+          ...a
+        } = getApplication(db, id) as NonNullable<ReturnType<typeof getApplication>>;
+        return {
+          ...a,
+          people: db.all<{ profileKey: string; part: ApplicationPart }>(
+            `SELECT c.profile_key AS profileKey, p.part FROM application_people p
+               JOIN contacts c ON c.id = p.contact_id
+              WHERE p.application_id = $id ORDER BY c.profile_key, p.part`,
+            { id },
+          ),
+        };
+      }),
   };
 }
 
@@ -246,12 +296,14 @@ export function parseBackup(text: string): NotesBackup {
   const v3 = raw.version >= 3;
   const v4 = raw.version >= 4;
   const v5 = raw.version >= 5;
+  const v6 = raw.version >= 6;
   const rawPeople = v3 ? raw.people : [];
   const rawNames = v3 ? raw.names : [];
   const rawDeleted = v3 ? raw.deleted : [];
   const rawNotSame = v3 ? raw.notSame : [];
   const rawOutreach = v5 ? raw.outreach : [];
-  for (const list of [rawPeople, rawNames, rawDeleted, rawNotSame, rawOutreach]) {
+  const rawApplications = v6 ? raw.applications : [];
+  for (const list of [rawPeople, rawNames, rawDeleted, rawNotSame, rawOutreach, rawApplications]) {
     if (!Array.isArray(list)) throw damaged("missing a list");
   }
 
@@ -372,6 +424,38 @@ export function parseBackup(text: string): NotesBackup {
   const rawPitch = v5 ? raw.pitch : null;
   if (!textOrNull(rawPitch)) throw damaged("pitch");
   const pitch = rawPitch === null ? null : checked("pitch", () => cleanPitch(rawPitch));
+  const applications = (rawApplications as unknown[]).map((a, i): BackupApplication => {
+    const what = `application ${i + 1}`;
+    if (!isObject(a)) throw damaged(what);
+    const { company, jobTitle, appliedOn, channel, stage, stageOn, createdAt, updatedAt } = a;
+    const { events, people } = a;
+    if (typeof company !== "string" || !textOrNull(jobTitle)) throw damaged(what);
+    if (typeof appliedOn !== "string" || typeof stageOn !== "string") throw damaged(what);
+    if (!isChannel(channel) || !isApplicationStage(stage)) throw damaged(what);
+    if (!isTimestamp(createdAt) || !isTimestamp(updatedAt)) throw damaged(what);
+    if (!Array.isArray(events) || !Array.isArray(people)) throw damaged(what);
+    const day = (d: string) => checked(what, () => cleanDay(d));
+    return {
+      company: checked(what, () => cleanCompany(company)).name,
+      jobTitle: jobTitle === null ? null : checked(what, () => cleanTitle(jobTitle)),
+      appliedOn: day(appliedOn),
+      channel,
+      stage,
+      stageOn: day(stageOn),
+      createdAt,
+      updatedAt,
+      events: events.map((e: unknown) => {
+        if (!isObject(e) || !isApplicationStage(e.stage) || typeof e.on !== "string") {
+          throw damaged(what);
+        }
+        return { stage: e.stage, on: day(e.on) };
+      }),
+      people: people.map((p: unknown) => {
+        if (!isObject(p) || !isKey(p.profileKey) || !isPart(p.part)) throw damaged(what);
+        return { profileKey: p.profileKey, part: p.part };
+      }),
+    };
+  });
   return {
     format: BACKUP_FORMAT,
     version: BACKUP_VERSION,
@@ -386,6 +470,7 @@ export function parseBackup(text: string): NotesBackup {
     notSame,
     outreach,
     pitch,
+    applications,
   };
 }
 
@@ -420,6 +505,8 @@ export function restoreBackup(
       outreachRestored: 0,
       outreachKept: 0,
       pitchRestored: false,
+      applicationsRestored: 0,
+      applicationsKept: 0,
     };
     const missing = new Set<string>();
     const contactId = (k: string) => {
@@ -531,6 +618,37 @@ export function restoreBackup(
     if (backup.pitch !== null && getPitch(db) === null) {
       setPitch(db, backup.pitch); // one statement, no transaction of its own
       result.pitchRestored = true;
+    }
+    for (const { people, events, ...a } of backup.applications) {
+      // Same company, job and day: the same application, whatever its id here.
+      const links = people.flatMap(({ profileKey, part }) => {
+        const id = contactId(profileKey);
+        return id === undefined ? [] : [{ contactId: id, part }];
+      });
+      const norm = cleanCompany(a.company).norm;
+      const here = db.get<{ id: number; updatedAt: string }>(
+        `SELECT id, updated_at AS updatedAt FROM applications
+          WHERE company_norm = $norm AND job_title IS $title AND applied_on = $on`,
+        { norm, title: a.jobTitle, on: a.appliedOn },
+      );
+      const updatedAt = capped(a.updatedAt);
+      if (here && here.updatedAt >= updatedAt) {
+        // Keep this application, but add any stage changes and people it doesn't have yet.
+        const kept = getApplication(db, here.id) as NonNullable<ReturnType<typeof getApplication>>;
+        putApplication(db, { ...kept, companyNorm: norm, events, people: links });
+        result.applicationsKept++;
+        continue;
+      }
+      putApplication(db, {
+        ...a,
+        id: here?.id,
+        companyNorm: norm,
+        createdAt: capped(a.createdAt),
+        updatedAt,
+        events,
+        people: links,
+      });
+      result.applicationsRestored++;
     }
     result.notFound = [...missing];
     return result;

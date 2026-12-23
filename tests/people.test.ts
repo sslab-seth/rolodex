@@ -459,11 +459,11 @@ describe("outreach (F-211)", () => {
     expect(previewMerge(db, hand, ben).moves).toEqual({ outreach: 1, outreach_events: 2 });
   });
 
-  test("person record has outreach (version 2)", () => {
+  test("person record has outreach (version 2 and later)", () => {
     const ada = idOf("Ada Example");
     setOutreach(db, ada, { stage: "contacted", on: "2026-12-14" }, T2, "2026-12-21");
     const r = personRecord(db, ada, T3);
-    expect(r?.version).toBe(2);
+    expect(r?.version).toBe(3);
     expect(r?.outreach).toMatchObject({ stage: "contacted", followUpOn: "2026-12-21" });
     expect(r?.outreach?.events).toEqual([{ stage: "contacted", on: "2026-12-14" }]);
     expect(r?.contact).not.toHaveProperty("outreach");
@@ -477,7 +477,7 @@ describe("person record and lookups", () => {
     const r = personRecord(db, ada, T3);
     expect(r).toMatchObject({
       format: "rolodex-person",
-      version: 2,
+      version: 3,
       exportedAt: T3.toISOString(),
       outreach: null,
       contact: { id: ada, name: "Ada Example", email: "ada@example.com", strength: 5, note: "tea" },

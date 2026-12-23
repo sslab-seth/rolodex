@@ -212,6 +212,8 @@ describe("web handler", () => {
       outreachRestored: 0,
       outreachKept: 0,
       pitchRestored: false,
+      applicationsRestored: 0,
+      applicationsKept: 0,
     });
     expect((await ok<ContactDetail>({ type: "contact", contactId: await ada() })).note).toBe(note);
 
@@ -708,7 +710,7 @@ describe("web handler", () => {
     const record = JSON.parse(r.text);
     expect(record).toMatchObject({
       format: "rolodex-person",
-      version: 2,
+      version: 3,
       outreach: null,
       contact: { id: ada, email: "ada@example.com" },
     });
