@@ -169,6 +169,13 @@ section.alt {
   color: var(--accent);
 }
 
+.working-name {
+  margin-left: 0.5rem;
+  font-size: 0.8125rem;
+  color: var(--ink-soft);
+  white-space: nowrap;
+}
+
 .site-footer {
   border-top: 1px solid var(--line);
   padding: 1.5rem 0;
