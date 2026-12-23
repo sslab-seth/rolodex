@@ -77,6 +77,7 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ### Fixed
 
+- The extension download no longer changes on every deploy: the same version is the same file with the same checksum. 0.9.1's checksum changes one last time with this release.
 - Download my notes said there was nothing to download for someone with only outreach, deletions, a search role or a pitch.
 - Two copies of rolodex can now open a new database at the same time; one of them used to fail.
 - Opening browser storage while another tab holds it can no longer delete the saved data.

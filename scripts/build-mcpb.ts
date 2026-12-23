@@ -4,6 +4,8 @@
 // --site [folder] builds the download for the website instead, into site/download/ (or the
 // folder given): rolodex-<version>.mcpb, the same bytes as rolodex.mcpb, and
 // rolodex-<version>.mcpb.sha256 from that same build. It refuses a version that isn't a release.
+//
+// The packed file depends only on its contents: same files, same bytes (see reproducible-zip.ts).
 import { createHash } from "node:crypto";
 import {
   copyFileSync,
@@ -22,6 +24,7 @@ import { validateManifest } from "@anthropic-ai/mcpb/node";
 import manifest from "../mcpb/manifest.json" with { type: "json" };
 import pkg from "../package.json" with { type: "json" };
 import { isReleaseVersion } from "./release-version";
+import { normalizeZip } from "./reproducible-zip";
 
 const ROOT = resolve(import.meta.dir, "..");
 const site = process.argv[2] === "--site";
@@ -103,6 +106,7 @@ try {
   if (!(await packExtension({ extensionPath: stage, outputPath: out, silent: true }))) {
     throw new Error("could not pack the extension");
   }
+  writeFileSync(out, normalizeZip(readFileSync(out)));
   if (site) {
     const bytes = readFileSync(out);
     copyFileSync(out, join(siteDir, "rolodex.mcpb"));

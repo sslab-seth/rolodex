@@ -36,7 +36,7 @@ flowchart TB
 | Spaces adapter | AT Protocol OAuth sign-in, Space creation and membership, pull-based sync, optional app-level encryption. Isolated so changes to the Spaces beta touch one module. |
 | Web app | Runs in the browser. The core runs client-side, with SQLite WASM stored in OPFS (the browser's private file storage), so the export is never uploaded. Served as static files by a Cloudflare Worker at rolodex.sethwatson.ai; the same build is the public demo with synthetic data. Plain TypeScript and DOM calls, no UI framework. |
 | CLI | Import, queries and scripting, with JSON output. |
-| MCP server | stdio. Ten read-only tools; eleven change tools behind an explicit setting. Run by `rolodex mcp`, and packaged as a `.mcpb` extension for Claude Desktop. Every deploy builds it into `site/download/` (not committed) with a SHA-256 checksum, as a download on the website; a release build refuses a prerelease version. A GitHub Actions job runs the packed server on Node 22.13 and 24 on macOS and Windows (`.github/workflows/extension.yml`). |
+| MCP server | stdio. Ten read-only tools; eleven change tools behind an explicit setting. Run by `rolodex mcp`, and packaged as a `.mcpb` extension for Claude Desktop. Every deploy builds it into `site/download/` (not committed) with a SHA-256 checksum, as a download on the website; the same contents always pack to the same bytes, so a version's checksum changes only when the extension does; a release build refuses a prerelease version. A GitHub Actions job runs the packed server on Node 22.13 and 24 on macOS and Windows (`.github/workflows/extension.yml`). |
 
 ## Stack
 

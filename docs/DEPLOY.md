@@ -26,7 +26,7 @@ Wrangler runs on Node. Under Bun, `wrangler dev` answers every request with 503.
    | Root directory | `/` |
    | Production branch | `main` |
 
-   The build image installs dependencies with Bun from `bun.lock`, so `npx wrangler` uses the pinned Wrangler. If the install step rejects the lockfile, set the build variable `BUN_VERSION=1.4.5`. If a deploy can't find `bun` for the site build, set the build command above to `bun run site:build`.
+   The build image installs dependencies with Bun from `bun.lock`, so `npx wrangler` uses the pinned Wrangler. Set the build variable `BUN_VERSION=1.4.5`: it keeps the install step from rejecting the lockfile, and it fixes the extension download's bytes. The packed extension depends only on its contents, but a different Bun minifies the server differently, so a Bun upgrade on Workers Builds changes the download's checksum. If a deploy can't find `bun` for the site build, set the build command above to `bun run site:build`.
 3. **Custom domain.** Go to the Worker's Settings, then Domains & Routes, then Add, then Custom Domain. Enter `rolodex.sethwatson.ai`. The `sethwatson.ai` zone is in the same account, so Cloudflare creates the DNS record and certificate. Wait until the certificate is active.
 4. **Verify production.**
 
