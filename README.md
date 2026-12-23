@@ -79,7 +79,10 @@ rolodex reach "Ada Example" --stage replied --on 2026-12-23
 rolodex outreach --due               # who to follow up with today
 rolodex pitch "I lead platform teams and want to do it at a product company."
 rolodex draft "Ada Example"          # a short message and a blurb they can forward, to copy
-rolodex backup notes.json            # save your notes, roles, strengths, targets, the roles you're after, outreach, your pitch and people you added
+rolodex apply Acme --title "Data Engineer" --referrer "Ada Example"   # you applied today, referred by Ada
+rolodex application 1 --stage interview         # it got you an interview
+rolodex applications --report        # which way of applying gets you interviews
+rolodex backup notes.json            # save your notes, roles, strengths, targets, the roles you're after, outreach, your pitch, applications and people you added
 rolodex restore notes.json
 rolodex where --json                 # every command takes --json
 ```
@@ -89,6 +92,8 @@ The export date comes from the file name; pass `--export-date YYYY-MM-DD` if you
 Exports since December 20, 2026 list no company or title, so who-at, where and target companies start out empty. `rolodex import` says so, and `rolodex fill` lists the people worth filling in first, strongest relationship first. A company and title you enter with `rolodex role` is never changed by an import.
 
 Rolodex keeps track of who you've asked for help: `rolodex reach` records a stage and its date, "contacted" sets a follow-up 5 business days later (Saturdays and Sundays skipped; change it with `--follow-up`, or `--no-follow-up`), and `rolodex outreach --due` lists who to follow up with today. `rolodex draft` builds a message from your pitch, the role you're after at that company and the company, each time you ask. Rolodex stores stages and dates, never messages, and never sends anything.
+
+`rolodex apply` records a job application: the company, the job, the day and the people behind it (`--referrer`, `--recruiter`, `--contact`, each can repeat). How you applied (referral, recruiter, network or direct) comes from them unless you pass `--via`. `rolodex application <id> --stage interview` moves it on, and `rolodex applications --report` counts, for each way of applying, how many applications reached screening, an interview and an offer, at any point: an interview still counts if it ended in a rejection. No job description or message is stored.
 
 You can add people who aren't LinkedIn connections, such as recruiters and people you meet at events. Rolodex never merges anyone on its own: `rolodex merge` lists likely duplicates (the same profile link or the same name), shows what a merge would do, and merges only when you add `--yes`; `--not-same` stops a pair being suggested. `rolodex delete` shows what it would remove and deletes only with `--yes`. Rolodex then remembers a one-way hash of the person's profile link, so no later import brings them back; `rolodex undelete <profile-url>` lifts it.
 
@@ -112,7 +117,7 @@ macOS and Windows. Tested in Claude Desktop on macOS; on Windows, the extension'
 
 **Claude Code:** `claude mcp add rolodex -- rolodex mcp`. Other assistants can run `rolodex mcp` as a stdio server.
 
-**Changes are off by default.** Turn on **Let Claude make changes** in the extension's settings, or run `rolodex mcp --allow-changes`, to let Claude add notes, set strengths, save a person's company and title (`set_role`), add or remove target companies, set the role you're after (`set_search_role`, or `add_target` with a role), add a person (`add_person`), fix a person's details (`edit_person`) and record outreach stages (`set_outreach_stage`). Claude can't merge or delete people: you do that in rolodex itself. Notes added this way are in the database on your computer, not in the web app. `your_data`, which is always on, says what is stored and how to back it up or delete it, with counts and sizes but never the file's location.
+**Changes are off by default.** Turn on **Let Claude make changes** in the extension's settings, or run `rolodex mcp --allow-changes`, to let Claude add notes, set strengths, save a person's company and title (`set_role`), add or remove target companies, set the role you're after (`set_search_role`, or `add_target` with a role), add a person (`add_person`), fix a person's details (`edit_person`) record outreach stages (`set_outreach_stage`), and record and update job applications (`add_application`, `update_application`). Claude can't merge or delete people: you do that in rolodex itself. Notes added this way are in the database on your computer, not in the web app. `your_data`, which is always on, says what is stored and how to back it up or delete it, with counts and sizes but never the file's location.
 
 **What is sent.** Rolodex itself makes no network calls, but whatever it answers becomes part of your chat and goes to the AI provider: names, employers, job titles, profile links, contact dates and strengths, plus your note about a person when that person is looked up. `your_data` sends counts, the database size and the last backup date, never the file's location. Email addresses from your export are never sent. See [docs/PRIVACY.md](docs/PRIVACY.md#using-rolodex-with-an-ai-assistant).
 

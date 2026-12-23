@@ -3,8 +3,14 @@
 import { McpServer, type ToolAnnotations } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import {
+  APPLICATION_CHANNELS,
+  APPLICATION_PARTS,
+  APPLICATION_STAGES,
+  type Application,
+  addApplication,
   addPerson,
   addTarget,
+  applicationReport,
   type ContactDetail,
   countByName,
   dataSummary,
@@ -14,6 +20,8 @@ import {
   getNote,
   isDeletedLink,
   isThin,
+  linkPerson,
+  listApplications,
   listOutreach,
   listTargets,
   localDay,
@@ -30,6 +38,7 @@ import {
   RolodexError,
   removeTarget,
   type SqlDatabase,
+  setApplication,
   setNote,
   setOutreach,
   setRole,
@@ -39,6 +48,7 @@ import {
   stats,
   type TargetRow,
   UsageError,
+  unlinkPerson,
   type WhoAtRow,
   where,
   whoAt,
@@ -89,6 +99,9 @@ const instructions = (allowChanges: boolean) =>
       "'no-title' has no title on record, so their role couldn't be compared.",
     "When the user's exports list no companies, offer fill_in_list: it ranks the people worth " +
       "adding a company and title for first.",
+    "list_applications' report counts what each application reached at any point, so an " +
+      "interview counts even if it later ended in a rejection. With fewer than 5 applications " +
+      "in a channel, give counts, not percentages.",
     "Rolodex tracks the stages and dates of the user's outreach (contacted, replied, meeting, " +
       "referral, applied, closed), never message text. outreach_list shows who to follow up with " +
       "today (due). You may offer to draft a message, but the user sends it: rolodex never does.",
@@ -123,6 +136,28 @@ const limit = (fallback: number, max: number) =>
   z.number().int().min(1).max(max).default(fallback).describe(`How many to return, up to ${max}`);
 
 // Answers are built field by field, so a field added to the core later can't leak by itself.
+const application = (a: Application) => ({
+  id: a.id,
+  company: a.company,
+  jobTitle: a.jobTitle,
+  appliedOn: a.appliedOn,
+  channel: a.channel,
+  stage: a.stage,
+  stageOn: a.stageOn,
+  history: a.events.map((e) => ({ stage: e.stage, on: e.on })),
+  people: a.people.map((p) => ({
+    id: p.id,
+    name: p.name,
+    part: p.part,
+    outreachStage: p.outreach?.stage ?? null,
+  })),
+});
+const jobTitleText = z.string().max(MAX_ROLE_CHARS);
+const applicationId = z
+  .number()
+  .int()
+  .positive()
+  .describe("The application's id from list_applications or add_application");
 const person = (p: WhoAtRow) => ({
   id: p.id,
   name: p.name,
@@ -493,6 +528,48 @@ export function createServer(ctx: ServerContext): McpServer {
   );
 
   tool(
+    "list_applications",
+    "Job applications",
+    "The user's job applications: company, job, the day they applied, how (referral, recruiter, " +
+      "network: after talking to someone they know, or direct), the stage reached and the people " +
+      "linked to each (referrer, recruiter or contact). Open ones first. Also a report, per way " +
+      "of applying, of how many applications reached screening, an interview and an offer at " +
+      "any point.",
+    {
+      open_only: z.boolean().default(false).describe("Only applications still in progress"),
+      limit: limit(20, 50),
+    },
+    READ,
+    (db, a) => {
+      const res = listApplications(db, { open: a.open_only, limit: a.limit });
+      const applications = res.applications.map((r) => ({
+        id: r.id,
+        company: r.company,
+        jobTitle: r.jobTitle,
+        appliedOn: r.appliedOn,
+        channel: r.channel,
+        stage: r.stage,
+        stageOn: r.stageOn,
+        open: r.open,
+        people: r.people.map((p) => ({ id: p.id, name: p.name, part: p.part })),
+      }));
+      return {
+        total: res.total,
+        open: res.open,
+        shown: applications.length,
+        applications,
+        report: applicationReport(db).map((r) => ({
+          channel: r.channel,
+          applications: r.applications,
+          reachedScreening: r.screening,
+          reachedInterview: r.interview,
+          offers: r.offer,
+        })),
+      };
+    },
+  );
+
+  tool(
     "your_data",
     "What rolodex stores",
     "What rolodex stores about the user's network, how big it is, when they last backed it up, " +
@@ -512,6 +589,7 @@ export function createServer(ctx: ServerContext): McpServer {
         companiesByYou: s.roles,
         targets: s.targets,
         outreach: s.outreach,
+        applications: s.applications,
         deletionsRemembered: s.deletedPeople,
         notSamePairs: s.notSame,
         imports: s.imports,
@@ -723,6 +801,93 @@ export function createServer(ctx: ServerContext): McpServer {
         stageOn: o.stageOn,
         followUpOn: o.followUpOn,
       };
+    },
+  );
+
+  tool(
+    "add_application",
+    "Record a job application",
+    "Record that the user applied for a job: the company, optionally the job title and the day " +
+      "(today by default), and the people involved. How they applied comes from the people " +
+      "(a referrer means referral, else a recruiter means recruiter, else anyone means network, " +
+      "nobody means direct) unless channel is given. It starts at the applied stage. Rolodex " +
+      "stores no job description or message text.",
+    {
+      company: companyName.describe("Company name"),
+      job_title: jobTitleText.optional().describe("The job applied for"),
+      applied_on: dayText.optional().describe("The day they applied, YYYY-MM-DD; today by default"),
+      channel: z.enum(APPLICATION_CHANNELS).optional().describe("How they applied"),
+      people: z
+        .array(z.object({ id: contactId, part: z.enum(APPLICATION_PARTS) }))
+        .max(20)
+        .default([])
+        .describe("People involved, each a referrer, recruiter or contact"),
+    },
+    CHANGE,
+    (db, a) => {
+      for (const p of a.people) contactById(db, p.id);
+      const app = addApplication(
+        db,
+        {
+          company: a.company,
+          jobTitle: a.job_title,
+          appliedOn: a.applied_on,
+          channel: a.channel,
+          people: a.people.map((p) => ({ contactId: p.id, part: p.part })),
+        },
+        new Date(),
+        localDay(new Date()),
+      );
+      return { saved: true, application: application(app) };
+    },
+  );
+
+  tool(
+    "update_application",
+    "Update a job application",
+    "Move an application to a new stage (applied, screening, interview, offer, accepted, " +
+      "rejected, withdrawn, no_reply) on a day (today by default), change how they applied or " +
+      "the job title, or link or unlink a person. It can't remove an application: the user does " +
+      "that in rolodex.",
+    {
+      application_id: applicationId,
+      stage: z.enum(APPLICATION_STAGES).optional().describe("The stage reached"),
+      on: dayText
+        .optional()
+        .describe("The day the stage was reached, YYYY-MM-DD; today by default"),
+      channel: z.enum(APPLICATION_CHANNELS).optional().describe("How they applied"),
+      job_title: jobTitleText.nullable().optional().describe("The job; null clears it"),
+      link: z
+        .object({ id: contactId, part: z.enum(APPLICATION_PARTS) })
+        .optional()
+        .describe("A person to link, as referrer, recruiter or contact"),
+      unlink: contactId.optional().describe("A person to unlink from every part"),
+    },
+    { ...CHANGE, idempotentHint: true },
+    (db, a) => {
+      const now = new Date();
+      let app: Application | null = null;
+      if (a.stage !== undefined || a.channel !== undefined || a.job_title !== undefined) {
+        app = setApplication(
+          db,
+          a.application_id,
+          { stage: a.stage, on: a.on, channel: a.channel, jobTitle: a.job_title },
+          now,
+          localDay(now),
+        );
+      }
+      if (a.link) {
+        contactById(db, a.link.id);
+        app = linkPerson(db, a.application_id, a.link.id, a.link.part, now);
+      }
+      if (a.unlink !== undefined)
+        app = unlinkPerson(db, a.application_id, a.unlink, undefined, now);
+      if (app === null) {
+        throw new RolodexError(
+          "nothing to change: give a stage, channel, job title, link or unlink",
+        );
+      }
+      return { saved: true, application: application(app) };
     },
   );
 

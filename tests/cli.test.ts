@@ -774,8 +774,8 @@ describe("cli", () => {
     expect(await main(IMPORT, t.io)).toBe(0);
     const cli = ["bun", join(import.meta.dir, "..", "src", "cli", "main.ts"), "mcp"];
     for (const [flags, tools] of [
-      [[], 9],
-      [["--allow-changes"], 18],
+      [[], 10],
+      [["--allow-changes"], 21],
     ] as const) {
       const p = startMcp([...cli, ...flags, "--db", t.dbPath], {});
       await p.initialize();

@@ -44,6 +44,7 @@ afterEach(async () => {
 
 const READ_TOOLS = [
   "fill_in_list",
+  "list_applications",
   "list_targets",
   "lost_touch",
   "network_stats",
@@ -54,6 +55,7 @@ const READ_TOOLS = [
   "your_data",
 ];
 const CHANGE_TOOLS = [
+  "add_application",
   "add_note",
   "add_person",
   "add_target",
@@ -63,6 +65,7 @@ const CHANGE_TOOLS = [
   "set_role",
   "set_search_role",
   "set_strength",
+  "update_application",
 ];
 
 async function connect(over: Partial<ServerContext>): Promise<Client> {
@@ -108,17 +111,17 @@ const ids = (rows: { id: number }[]) => rows.map((r) => r.id);
 const onlyId = (db: SqlDatabase, name: string) => (show(db, name) as { id: number }).id;
 
 describe("tool list", () => {
-  test("nine read-only tools by default, eighteen when changes are allowed", async () => {
+  test("ten read-only tools by default, twenty-one when changes are allowed", async () => {
     const db = await fixtureDb();
     const read = (await (await connect({ db })).listTools()).tools;
-    expect(read).toHaveLength(9);
+    expect(read).toHaveLength(10);
     expect(read.map((t) => t.name).sort()).toEqual(READ_TOOLS);
     for (const t of read) {
       expect(t.annotations).toMatchObject({ readOnlyHint: true, openWorldHint: false });
     }
 
     const all = (await (await connect({ db, allowChanges: true })).listTools()).tools;
-    expect(all).toHaveLength(18);
+    expect(all).toHaveLength(21);
     expect(all.map((t) => t.name).sort()).toEqual([...READ_TOOLS, ...CHANGE_TOOLS].sort());
     for (const t of all.filter((t) => CHANGE_TOOLS.includes(t.name))) {
       expect(t.annotations).toMatchObject({
@@ -715,6 +718,75 @@ describe("people", () => {
       expect((await call(client, name)).text).not.toContain("SENTINEL-PITCH");
     }
     expect(JSON.stringify(one)).not.toContain("SENTINEL-PITCH");
+  });
+
+  test("applications: list and report; add and update only with changes allowed", async () => {
+    const db = await fixtureDb();
+    const ada = onlyId(db, "Ada");
+    const ben = onlyId(db, "Ben");
+    const readOnly = await connect({ db });
+    expect(await ask(readOnly, "list_applications")).toMatchObject({
+      total: 0,
+      open: 0,
+      shown: 0,
+      applications: [],
+      report: [],
+    });
+    const refused = await call(readOnly, "add_application", { company: "Acme" }).catch(
+      () => "refused",
+    );
+    if (refused !== "refused") expect((refused as { error: boolean }).error).toBe(true);
+
+    const client = await connect({ db, allowChanges: true });
+    const added = await ask(client, "add_application", {
+      company: "Acme",
+      job_title: "Analyst",
+      applied_on: "2026-12-10",
+      people: [{ id: ben, part: "referrer" }],
+    });
+    expect(added.application).toEqual({
+      id: expect.any(Number),
+      company: "Acme",
+      jobTitle: "Analyst",
+      appliedOn: "2026-12-10",
+      channel: "referral",
+      stage: "applied",
+      stageOn: "2026-12-10",
+      history: [{ stage: "applied", on: "2026-12-10" }],
+      people: [{ id: ben, name: "Ben Sample", part: "referrer", outreachStage: null }],
+    });
+    const id = added.application.id;
+    const moved = await ask(client, "update_application", {
+      application_id: id,
+      stage: "interview",
+      on: "2026-12-18",
+      link: { id: ada, part: "contact" },
+    });
+    expect(moved.application.stage).toBe("interview");
+    expect(moved.application.people.map((p: { part: string }) => p.part)).toEqual([
+      "referrer",
+      "contact",
+    ]);
+    const list = await ask(client, "list_applications");
+    expect(list).toMatchObject({ total: 1, open: 1, shown: 1 });
+    expect(list.report).toEqual([
+      { channel: "referral", applications: 1, reachedScreening: 1, reachedInterview: 1, offers: 0 },
+    ]);
+    expect(JSON.stringify(list)).not.toContain("email");
+    expect((await ask(client, "your_data")).applications).toBe(1);
+    for (const [name, args] of [
+      ["update_application", { application_id: id }],
+      ["update_application", { application_id: 9999, stage: "offer" }],
+      ["update_application", { application_id: id, stage: "hired" }],
+      ["update_application", { application_id: id, link: { id: 9999, part: "contact" } }],
+      ["add_application", { company: "Acme", channel: "fax" }],
+      ["add_application", { company: "Acme", people: [{ id: 9999, part: "contact" }] }],
+    ] as const) {
+      const r = await call(client, name, args);
+      expect(r.error, JSON.stringify(args)).toBe(true);
+      expect(r.text).not.toContain("Acme");
+    }
+    expect((await ask(client, "list_applications")).total).toBe(1);
   });
 
   test("set_outreach_stage (changes allowed only), bad stage refused", async () => {

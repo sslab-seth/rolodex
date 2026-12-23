@@ -53,7 +53,7 @@ Next comes one loop for the search itself: find the right person, reach out, and
 
 1. **Who to ask, and why.** For each target company, rank who to ask by how well you know them, how recently you talked and how close their role is to the job, with the reason shown for each.
 2. **Outreach with follow-ups.** Track each person from contacted to replied, meeting, referral and applied, with a reminder to follow up after 5 to 7 business days, and a short intro blurb a contact can forward.
-3. **Applications linked to people.** Link each application to the person who referred you, the recruiter and your conversations, and see which channel, whether referral, warm intro or cold application, actually leads to interviews.
+3. **Built in the command line and the Claude extension; web app next: applications linked to people.** Link each application to the person who referred you, the recruiter and your conversations, and see which channel, whether referral, warm intro or cold application, actually leads to interviews.
 4. **A weekly reconnect list.** A short list of people you haven't talked to in months, each with a reason to get in touch.
 
 ## 1.0: release

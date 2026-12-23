@@ -60,6 +60,10 @@
       "description": "Who you've asked for help, where each stands, and who to follow up with today"
     },
     {
+      "name": "list_applications",
+      "description": "Your job applications, the people behind each, and which way of applying gets you interviews"
+    },
+    {
       "name": "your_data",
       "description": "What rolodex stores about your network, how big it is, and when you last backed it up"
     },
@@ -94,6 +98,14 @@
     {
       "name": "set_outreach_stage",
       "description": "Record that you contacted someone, or that they replied, met you or referred you (only if you allow changes)"
+    },
+    {
+      "name": "add_application",
+      "description": "Record a job application and who referred you (only if you allow changes)"
+    },
+    {
+      "name": "update_application",
+      "description": "Move an application to a new stage, or link a person to it (only if you allow changes)"
     },
     {
       "name": "remove_target",
