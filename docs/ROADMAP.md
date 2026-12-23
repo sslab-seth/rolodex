@@ -36,7 +36,7 @@ A post-December 20 export has each connection's name, profile link and connectio
 1. **Built: clear next steps for a thin export.** When no export lists companies, rolodex says what already works (lost touch, the strength estimate, notes) and how to fill in the rest.
 2. **Built: set company and title by hand.** A quick keyboard queue covers the 50 to 150 people who matter most, such as recent conversations, strong ties and people at target companies, not all 1,500. A later import never overwrites what you entered.
 3. **Fill in a target company by paste.** Run LinkedIn's own search for your connections at a company, copy the results, and rolodex matches the names and records the company. You do the copying; nothing is automated.
-4. **A "Missed the deadline?" path on the website**, for people who only have a thin export.
+4. **Built: a "Missed the deadline?" path on the website**, for people who only have a thin export. The site now leads with contacts you own, not with LinkedIn's export.
 
 ## Toward 1.0: add and manage people, and see where your data lives
 

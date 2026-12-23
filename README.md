@@ -15,7 +15,7 @@ Optional network features, built on the [AT Protocol](https://atproto.com/) and 
 
 ## Why
 
-LinkedIn began as a promise that your network was yours. Today it's the platform's asset, and the data export keeps getting thinner: since December 20, 2026 it no longer includes your connections' company, title or email ([LinkedIn Help](https://www.linkedin.com/help/linkedin/answer/a1339364/downloading-your-account-data)). **If you saved an earlier export, keep it:** [rolodex.sethwatson.ai](https://rolodex.sethwatson.ai) explains what changed. Rolodex keeps a dated history of where people worked, so a thin export never erases what an earlier one told you.
+LinkedIn began as a promise that your network was yours. Today it's the platform's asset, and the data export keeps getting thinner: since December 20, 2026 it no longer includes your connections' company, title or email ([LinkedIn Help](https://www.linkedin.com/help/linkedin/answer/a1339364/downloading-your-account-data)). Your contacts shouldn't live only on a platform that can change the rules or disappear. Rolodex keeps them in one file you own, and starts from whatever export you have, thin or not: [rolodex.sethwatson.ai](https://rolodex.sethwatson.ai) shows how. Rolodex keeps a dated history of where people worked, so a thin export never erases what an earlier one told you.
 
 ## Principles
 

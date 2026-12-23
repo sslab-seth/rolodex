@@ -292,15 +292,38 @@ describe("site", () => {
         "Download by",
         "before the deadline",
         "Save your LinkedIn network before",
+        "If you saved yours, keep it",
       ]) {
         expect(p.html, `${p.file}: ${stale}`).not.toContain(stale);
       }
     }
     const p = page("index.html");
-    expect(p.html).toContain(
-      "<h1>LinkedIn's export just got thinner. If you saved yours, keep it.</h1>",
-    );
-    expect(p.text).toContain("Since December 20, 2026");
+    expect(p.html).toContain("<h1>A job-search network you build as you go.</h1>");
+    expect(p.text).toContain("December 20, 2026");
+  });
+
+  test("home page has a missed-the-deadline path", () => {
+    const p = page("index.html");
+    expect(p.ids.has("missed")).toBe(true);
+    const section = (open: string) => {
+      const start = p.html.indexOf(open);
+      expect(start, open).toBeGreaterThan(-1);
+      return p.html.slice(start, p.html.indexOf("</section>", start));
+    };
+    const hrefs = (html: string) => [...html.matchAll(/href="([^"]*)"/g)].map((m) => m[1]);
+    expect(hrefs(section('<section class="hero">'))).toContain("#missed");
+    const missed = section('<section id="missed"');
+    expect(hrefs(missed)).toContain("/app/");
+    expect(hrefs(missed)).toContain("#steps");
+    expect(missed).toContain("full archive");
+  });
+
+  test("copy claims only built features", () => {
+    const p = page("index.html");
+    expect(p.text).not.toMatch(/coming soon|recover|scrap(e|ing)|enrich/i);
+    for (const m of p.text.matchAll(/open source/gi)) {
+      expect(p.text.slice(m.index, m.index + 28)).toBe("open source from version 1.0");
+    }
   });
 
   test("wrangler config serves only site/ with previews", () => {

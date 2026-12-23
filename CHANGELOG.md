@@ -43,6 +43,7 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ### Changed
 
+- The website leads with contacts you own instead of LinkedIn's export: "A job-search network you build as you go", with a "Missed the deadline?" path for people who only have a thin export (F-208).
 - Version 0.9.0, the first published preview.
 - On Windows, the database is now in `%LOCALAPPDATA%\rolodex`.
 - Website copy for after LinkedIn's December 20, 2026 change: "LinkedIn's export just got thinner. If you saved yours, keep it." Past tense throughout, and a note to keep an earlier export alongside a new one.
