@@ -29,13 +29,17 @@ import {
   MAX_HOW_KNOWN_CHARS,
   MAX_NAME_CHARS,
   MAX_NOTE_CHARS,
+  MAX_RECONNECT,
   MAX_ROLE_CHARS,
   MAX_TARGET_CHARS,
   OUTREACH_STAGES,
   type Outreach,
   type PathReason,
   PersonExistsError,
+  RECONNECT_DEFAULT,
+  type ReconnectReason,
   RolodexError,
+  reconnectList,
   removeTarget,
   type SqlDatabase,
   setApplication,
@@ -45,10 +49,12 @@ import {
   setSearchRole,
   show,
   showById,
+  skipReconnect,
   stats,
   type TargetRow,
   UsageError,
   unlinkPerson,
+  unskipReconnect,
   type WhoAtRow,
   where,
   whoAt,
@@ -105,10 +111,14 @@ const instructions = (allowChanges: boolean) =>
     "Rolodex tracks the stages and dates of the user's outreach (contacted, replied, meeting, " +
       "referral, applied, closed), never message text. outreach_list shows who to follow up with " +
       "today (due). You may offer to draft a message, but the user sends it: rolodex never does.",
+    "reconnect_list suggests a few people to get back in touch with this week, each with reasons. " +
+      "Word each reason plainly (for an anniversary, say how many years and the day). It is a " +
+      "suggestion: the user decides whether to write, and rolodex sends nothing.",
     allowChanges
       ? "Add notes, strengths, roles (set_role), targets, the role the user is after " +
         "(set_search_role, or add_target with a role), people (add_person, edit_person) or " +
-        "outreach stages (set_outreach_stage) only when the user asks for it."
+        "outreach stages (set_outreach_stage), or skip someone on the reconnect list this week " +
+        "(skip_reconnect), only when the user asks for it."
       : "This connection is read-only. The user can turn on 'Let Claude make changes' in the " +
         "extension's settings, or start the command-line server with --allow-changes.",
   ].join("\n");
@@ -188,6 +198,22 @@ function reason(r: PathReason): Record<string, unknown> | null {
     case "lead":
     case "no-contact":
     case "added-by-you":
+      return { kind: r.kind };
+    default:
+      return null;
+  }
+}
+
+/** A reconnect reason, by allowlisted kind and field. Unknown kinds are dropped. */
+function reconnectReason(r: ReconnectReason): Record<string, unknown> | null {
+  switch (r.kind) {
+    case "target_current":
+    case "target_former":
+    case "job_change":
+      return { kind: r.kind, company: r.company };
+    case "anniversary":
+      return { kind: r.kind, years: r.years, day: r.day };
+    case "lost_touch":
       return { kind: r.kind };
     default:
       return null;
@@ -528,6 +554,40 @@ export function createServer(ctx: ServerContext): McpServer {
   );
 
   tool(
+    "reconnect_list",
+    "Who to reconnect with this week",
+    "A short list of people the user hasn't been in touch with for 90 days or more (or ever), " +
+      "each with reasons to get in touch now, strongest first: target_current (works at one of " +
+      "the user's target companies), target_former (used to work at one), job_change (moved to " +
+      "a new company in the last 90 days), anniversary (their connection anniversary falls in " +
+      "the next 7 days) and lost_touch (they used to talk often). People already in outreach, " +
+      "linked to an open application or skipped this week are left out.",
+    { limit: limit(RECONNECT_DEFAULT, MAX_RECONNECT) },
+    READ,
+    (db, a) => {
+      const res = reconnectList(db, { today: localDay(new Date()), limit: a.limit });
+      const people = res.people.map((p) => ({
+        id: p.id,
+        name: p.name,
+        profileUrl: p.profileUrl,
+        company: p.company,
+        title: p.title,
+        strength: strengthOf(p),
+        daysSince: p.daysSince,
+        lastInteraction: p.lastInteraction,
+        reasons: p.reasons.map(reconnectReason).filter((r) => r !== null),
+      }));
+      return {
+        today: res.today,
+        shown: people.length,
+        more: res.more,
+        skippedThisWeek: res.skipped,
+        people,
+      };
+    },
+  );
+
+  tool(
     "list_applications",
     "Job applications",
     "The user's job applications: company, job, the day they applied, how (referral, recruiter, " +
@@ -577,7 +637,7 @@ export function createServer(ctx: ServerContext): McpServer {
     {},
     READ,
     (db) => {
-      const s = dataSummary(db);
+      const s = dataSummary(db, localDay(new Date()));
       // Field by field, and never a path: it would carry the account name.
       return {
         whereStored: "In one database file on the user's own computer. Rolodex has no server copy.",
@@ -801,6 +861,31 @@ export function createServer(ctx: ServerContext): McpServer {
         stageOn: o.stageOn,
         followUpOn: o.followUpOn,
       };
+    },
+  );
+
+  tool(
+    "skip_reconnect",
+    "Skip someone this week",
+    "Hide a person from the reconnect list for 7 days, starting today, or with undo: true " +
+      "bring them back now.",
+    {
+      id: contactId,
+      undo: z.boolean().default(false).describe("Bring a skipped person back instead"),
+    },
+    { ...CHANGE, idempotentHint: true },
+    (db, a) => {
+      const { name } = contactById(db, a.id);
+      if (a.undo)
+        return {
+          saved: true,
+          id: a.id,
+          name,
+          skipped: false,
+          wasSkipped: unskipReconnect(db, a.id),
+        };
+      const s = skipReconnect(db, a.id, localDay(new Date()));
+      return { saved: true, id: a.id, name, skipped: true, showsAgainOn: s.untilDay };
     },
   );
 

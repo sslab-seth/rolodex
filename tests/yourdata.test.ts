@@ -17,6 +17,7 @@ import {
   setRole,
   setSearchRole,
   show,
+  skipReconnect,
 } from "../src/core/index";
 import { cleanup, FIXTURE_DATE, FIXTURE_DIR, freshDb } from "./helpers";
 
@@ -28,7 +29,7 @@ const idOf = (db: SqlDatabase, name: string) => (show(db, name) as { id: number 
 describe("your data", () => {
   test("dataSummary on an empty database is all zeros, with bytes > 0 and lastBackupAt null", () => {
     const { db } = freshDb();
-    const s = dataSummary(db);
+    const s = dataSummary(db, "2026-12-20");
     expect(s).toMatchObject({
       contacts: 0,
       connections: 0,
@@ -38,6 +39,7 @@ describe("your data", () => {
       roles: 0,
       targets: 0,
       outreach: 0,
+      reconnectSkips: 0,
       deletedPeople: 0,
       notSame: 0,
       imports: 0,
@@ -64,7 +66,7 @@ describe("your data", () => {
     deletePerson(db, idOf(db, "Eve Demo"), T1);
     setSearchRole(db, "Product Manager");
     setPitch(db, "I build things.");
-    const s = dataSummary(db);
+    const s = dataSummary(db, "2026-12-20");
     expect(s).toMatchObject({
       contacts: 11,
       connections: 7,
@@ -84,13 +86,22 @@ describe("your data", () => {
     expect(zoe).toBeGreaterThan(0);
   });
 
+  test("dataSummary counts only skips still active today", async () => {
+    const { db } = freshDb();
+    importExport(db, await openExport(FIXTURE_DIR, { exportDate: FIXTURE_DATE }));
+    skipReconnect(db, idOf(db, "Ada Example"), "2026-12-20");
+    skipReconnect(db, idOf(db, "Ben Sample"), "2026-12-10");
+    expect(dataSummary(db, "2026-12-20").reconnectSkips).toBe(1);
+    expect(dataSummary(db, "2026-12-27").reconnectSkips).toBe(0);
+  });
+
   test("recordBackup sets lastBackupAt; works inside a transaction", () => {
     const { db } = freshDb();
     recordBackup(db, T1);
     expect(getLastBackup(db)).toBe("2026-12-20T15:30:00.000Z");
     const later = new Date("2026-12-21T09:00:00Z");
     db.transaction(() => recordBackup(db, later));
-    expect(dataSummary(db).lastBackupAt).toBe(later.toISOString());
+    expect(dataSummary(db, "2026-12-20").lastBackupAt).toBe(later.toISOString());
   });
 
   test("formatBytes", () => {

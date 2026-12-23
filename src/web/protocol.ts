@@ -15,6 +15,7 @@ import type {
   MergeSuggestion,
   NameMatches,
   OutreachList,
+  ReconnectList,
   RestoreResult,
   Stats,
   Target,
@@ -55,6 +56,15 @@ export interface Api {
   contact: { payload: { contactId: number }; data: ContactDetail | null };
   /** Everyone with outreach; due follow-ups first. */
   outreach: { payload: { today: string; dueOnly?: boolean }; data: OutreachList };
+  /** The reconnect list for `today`, the user's own day (`localDay` on the page). */
+  reconnect: { payload: { today: string; limit?: number }; data: ReconnectList };
+  /** Skip someone for this week, or (`undo`) bring them back. Replies with the day they show again, or null. */
+  skipReconnect: {
+    payload: { contactId: number; today: string; undo?: boolean };
+    data: { untilDay: string | null };
+  };
+  /** Bring back everyone skipped. Replies with how many skips were still active. */
+  unskipAllReconnect: { payload: { today: string }; data: number };
   /** Record a stage, or change the company or follow-up. Replies with the contact as saved. */
   setOutreach: {
     payload: {
@@ -167,7 +177,7 @@ export interface Api {
     };
   };
   /** What is stored, in counts, with the size and the last backup. */
-  dataSummary: { payload: Record<never, never>; data: DataSummary };
+  dataSummary: { payload: { today: string }; data: DataSummary };
   /** Let a deleted person back in by profile link; false when no deletion has that link. */
   undelete: { payload: { profileUrl: string }; data: boolean };
   restore: { payload: { file: File }; data: RestoreResult };

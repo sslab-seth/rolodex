@@ -82,7 +82,9 @@ rolodex draft "Ada Example"          # a short message and a blurb they can forw
 rolodex apply Acme --title "Data Engineer" --referrer "Ada Example"   # you applied today, referred by Ada
 rolodex application 1 --stage interview         # it got you an interview
 rolodex applications --report        # which way of applying gets you interviews
-rolodex backup notes.json            # save your notes, roles, strengths, targets, the roles you're after, outreach, your pitch, applications and people you added
+rolodex reconnect                    # a few people worth getting back in touch with this week, and why
+rolodex reconnect skip "Ben Sample"  # not this week: hidden for 7 days (unskip brings them back)
+rolodex backup notes.json            # save your notes, roles, strengths, targets, the roles you're after, outreach, your pitch, applications, reconnect skips and people you added
 rolodex restore notes.json
 rolodex where --json                 # every command takes --json
 ```
@@ -95,6 +97,8 @@ Rolodex keeps track of who you've asked for help: `rolodex reach` records a stag
 
 `rolodex apply` records a job application: the company, the job, the day and the people behind it (`--referrer`, `--recruiter`, `--contact`, each can repeat). How you applied (referral, recruiter, network or direct) comes from them unless you pass `--via`. `rolodex application <id> --stage interview` moves it on, and `rolodex applications --report` counts, for each way of applying, how many applications reached screening, an interview and an offer, at any point: an interview still counts if it ended in a rejection. No job description or message is stored.
 
+`rolodex reconnect` lists up to 7 people (`--limit` up to 25) you haven't been in touch with for 90 days or more, or ever, each with a reason to write now: they work at one of your target companies, used to work at one, moved to a new company in the last 90 days, your connection anniversary falls this week, or you used to talk often. People you're already reaching out to, or who are part of an open application, aren't listed. `rolodex reconnect skip <who>` hides someone for 7 days; `unskip` brings them back. The list is worked out each time from what rolodex already holds; only the skips are stored.
+
 You can add people who aren't LinkedIn connections, such as recruiters and people you meet at events. Rolodex never merges anyone on its own: `rolodex merge` lists likely duplicates (the same profile link or the same name), shows what a merge would do, and merges only when you add `--yes`; `--not-same` stops a pair being suggested. `rolodex delete` shows what it would remove and deletes only with `--yes`. Rolodex then remembers a one-way hash of the person's profile link, so no later import brings them back; `rolodex undelete <profile-url>` lifts it.
 
 Until you set a strength, rolodex shows an estimate from how often and how recently you were in touch. Notes, roles, strengths and targets can't be recovered from LinkedIn, so back them up: importing an export again brings back your contacts, not your notes. The backup isn't encrypted.
@@ -103,7 +107,7 @@ The database is one SQLite file that only you can read (mode 0600): `$ROLODEX_DB
 
 ### Use it with Claude
 
-Ask "who do I know at Acme?", "who have I lost touch with?", "who should I fill in first?" or "what's my best way into each of my target companies?" and Claude looks it up in your own rolodex.
+Ask "who do I know at Acme?", "who have I lost touch with?", "who should I reconnect with this week?", "who should I fill in first?" or "what's my best way into each of my target companies?" and Claude looks it up in your own rolodex.
 
 **Claude Desktop** (macOS and Windows). Download the extension from [rolodex.sethwatson.ai/download/rolodex.mcpb](https://rolodex.sethwatson.ai/download/rolodex.mcpb) (its SHA-256 checksum is beside it on the [home page](https://rolodex.sethwatson.ai/)), or build it with `bun run mcpb:build` (into `dist/`), then:
 
@@ -117,7 +121,7 @@ macOS and Windows. Tested in Claude Desktop on macOS; on Windows, the extension'
 
 **Claude Code:** `claude mcp add rolodex -- rolodex mcp`. Other assistants can run `rolodex mcp` as a stdio server.
 
-**Changes are off by default.** Turn on **Let Claude make changes** in the extension's settings, or run `rolodex mcp --allow-changes`, to let Claude add notes, set strengths, save a person's company and title (`set_role`), add or remove target companies, set the role you're after (`set_search_role`, or `add_target` with a role), add a person (`add_person`), fix a person's details (`edit_person`) record outreach stages (`set_outreach_stage`), and record and update job applications (`add_application`, `update_application`). Claude can't merge or delete people: you do that in rolodex itself. Notes added this way are in the database on your computer, not in the web app. `your_data`, which is always on, says what is stored and how to back it up or delete it, with counts and sizes but never the file's location.
+**Changes are off by default.** Turn on **Let Claude make changes** in the extension's settings, or run `rolodex mcp --allow-changes`, to let Claude add notes, set strengths, save a person's company and title (`set_role`), add or remove target companies, set the role you're after (`set_search_role`, or `add_target` with a role), add a person (`add_person`), fix a person's details (`edit_person`) record outreach stages (`set_outreach_stage`), record and update job applications (`add_application`, `update_application`), and skip someone on the reconnect list for a week (`skip_reconnect`). Claude can't merge or delete people: you do that in rolodex itself. Notes added this way are in the database on your computer, not in the web app. `your_data`, which is always on, says what is stored and how to back it up or delete it, with counts and sizes but never the file's location.
 
 **What is sent.** Rolodex itself makes no network calls, but whatever it answers becomes part of your chat and goes to the AI provider: names, employers, job titles, profile links, contact dates and strengths, plus your note about a person when that person is looked up. `your_data` sends counts, the database size and the last backup date, never the file's location. Email addresses from your export are never sent. See [docs/PRIVACY.md](docs/PRIVACY.md#using-rolodex-with-an-ai-assistant).
 

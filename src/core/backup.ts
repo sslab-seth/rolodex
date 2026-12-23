@@ -16,6 +16,7 @@ import { RolodexError } from "./errors";
 import { normalizeProfileUrl } from "./normalize";
 import { cleanNote, getNote, isStrength, putNote } from "./notes";
 import {
+  addDays,
   cleanDay,
   cleanPitch,
   getOutreach,
@@ -26,12 +27,13 @@ import {
   setPitch,
 } from "./outreach";
 import { cleanHowKnown, cleanName, removeDeleted } from "./people";
+import { getReconnectSkip, putReconnectSkip, SKIP_DAYS } from "./reconnect";
 import { cleanCompany, cleanTitle, getRole, putRole } from "./roles";
 import type { SqlDatabase } from "./sql";
 import { addTarget, cleanTarget, getSearchRole, setSearchRole } from "./targets";
 
 export const BACKUP_FORMAT = "rolodex-notes";
-export const BACKUP_VERSION = 6;
+export const BACKUP_VERSION = 7;
 export const MAX_BACKUP_BYTES = 50 * 1024 * 1024;
 
 interface BackupNote {
@@ -86,6 +88,13 @@ interface BackupApplication {
   people: { profileKey: string; part: ApplicationPart }[];
 }
 
+/** "Skip this week" on the reconnect list (version 7). Days are `YYYY-MM-DD`. */
+interface BackupReconnectSkip {
+  profileKey: string;
+  skippedOn: string;
+  untilDay: string;
+}
+
 /** A name the user fixed for a contact from an export. */
 interface BackupName {
   profileKey: string;
@@ -118,6 +127,8 @@ export interface NotesBackup {
   pitch: string | null;
   /** Version 6; read as empty from an older file. */
   applications: BackupApplication[];
+  /** Version 7; read as empty from an older file. */
+  reconnectSkips: BackupReconnectSkip[];
 }
 
 export interface RestoreResult {
@@ -152,6 +163,8 @@ export interface RestoreResult {
   applicationsRestored: number;
   /** Applications here as new as the file's, or newer, and kept. Their new stages and people are still added. */
   applicationsKept: number;
+  /** Reconnect skips written: none here, or the file's lasts longer. */
+  reconnectSkipsRestored: number;
 }
 
 /** True when a notes file holds nothing the user entered, so there is nothing to keep. */
@@ -166,6 +179,7 @@ export function isEmptyBackup(b: NotesBackup): boolean {
     b.notSame.length === 0 &&
     b.outreach.length === 0 &&
     b.applications.length === 0 &&
+    b.reconnectSkips.length === 0 &&
     b.searchRole === null &&
     b.pitch === null
   );
@@ -233,6 +247,10 @@ export function createBackup(db: SqlDatabase, now: Date = new Date()): NotesBack
           ),
         };
       }),
+    reconnectSkips: db.all<BackupReconnectSkip>(
+      `SELECT c.profile_key AS profileKey, s.skipped_on AS skippedOn, s.until_day AS untilDay
+         FROM reconnect_skips s JOIN contacts c ON c.id = s.contact_id ORDER BY c.profile_key`,
+    ),
   };
 }
 
@@ -297,13 +315,23 @@ export function parseBackup(text: string): NotesBackup {
   const v4 = raw.version >= 4;
   const v5 = raw.version >= 5;
   const v6 = raw.version >= 6;
+  const v7 = raw.version >= 7;
   const rawPeople = v3 ? raw.people : [];
   const rawNames = v3 ? raw.names : [];
   const rawDeleted = v3 ? raw.deleted : [];
   const rawNotSame = v3 ? raw.notSame : [];
   const rawOutreach = v5 ? raw.outreach : [];
   const rawApplications = v6 ? raw.applications : [];
-  for (const list of [rawPeople, rawNames, rawDeleted, rawNotSame, rawOutreach, rawApplications]) {
+  const rawSkips = v7 ? raw.reconnectSkips : [];
+  for (const list of [
+    rawPeople,
+    rawNames,
+    rawDeleted,
+    rawNotSame,
+    rawOutreach,
+    rawApplications,
+    rawSkips,
+  ]) {
     if (!Array.isArray(list)) throw damaged("missing a list");
   }
 
@@ -456,6 +484,20 @@ export function parseBackup(text: string): NotesBackup {
       }),
     };
   });
+  const reconnectSkips = (rawSkips as unknown[]).map((s, i): BackupReconnectSkip => {
+    const what = `reconnect skip ${i + 1}`;
+    if (!isObject(s)) throw damaged(what);
+    const { profileKey, skippedOn, untilDay } = s;
+    if (!isKey(profileKey) || typeof skippedOn !== "string" || typeof untilDay !== "string") {
+      throw damaged(what);
+    }
+    const day = (d: string) => checked(what, () => cleanDay(d));
+    const on = day(skippedOn);
+    const until = day(untilDay);
+    // A skip lasts SKIP_DAYS; a longer one would hide the person for good.
+    if (until <= on || until > addDays(on, SKIP_DAYS)) throw damaged(what);
+    return { profileKey, skippedOn: on, untilDay: until };
+  });
   return {
     format: BACKUP_FORMAT,
     version: BACKUP_VERSION,
@@ -471,6 +513,7 @@ export function parseBackup(text: string): NotesBackup {
     outreach,
     pitch,
     applications,
+    reconnectSkips,
   };
 }
 
@@ -507,6 +550,7 @@ export function restoreBackup(
       pitchRestored: false,
       applicationsRestored: 0,
       applicationsKept: 0,
+      reconnectSkipsRestored: 0,
     };
     const missing = new Set<string>();
     const contactId = (k: string) => {
@@ -649,6 +693,14 @@ export function restoreBackup(
         people: links,
       });
       result.applicationsRestored++;
+    }
+    for (const { profileKey, ...s } of backup.reconnectSkips) {
+      const id = contactId(profileKey);
+      if (id === undefined) continue;
+      const here = getReconnectSkip(db, id);
+      if (here && here.untilDay >= s.untilDay) continue;
+      putReconnectSkip(db, id, s);
+      result.reconnectSkipsRestored++;
     }
     result.notFound = [...missing];
     return result;

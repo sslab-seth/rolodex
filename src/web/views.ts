@@ -26,6 +26,9 @@ import type {
   OutreachRow,
   OutreachStage,
   PathReason,
+  ReconnectList,
+  ReconnectReason,
+  ReconnectRow,
   RestoreResult,
   Stats,
   Target,
@@ -265,6 +268,11 @@ export function restoreSummary(r: RestoreResult): string[] {
   if (r.pitchRestored) lines.push("Restored your pitch.");
   if (r.applicationsRestored > 0) {
     lines.push(`Restored ${plural(r.applicationsRestored, "application")}.`);
+  }
+  if (r.reconnectSkipsRestored > 0) {
+    lines.push(
+      `Restored ${plural(r.reconnectSkipsRestored, "person", "people")} skipped on the reconnect list.`,
+    );
   }
   if (r.notFound.length > 0) {
     lines.push(
@@ -858,6 +866,8 @@ export interface DashboardData {
   duplicates: HTMLElement | null;
   /** Follow-ups due today or earlier. */
   followUps: number;
+  /** "Reconnect this week" (`reconnectSection`). */
+  reconnect: HTMLElement;
   /** What is stored, for the "Your data" panel. */
   summary: DataSummary;
 }
@@ -926,6 +936,7 @@ export function dashboardView(
             ]),
           ),
     ),
+    data.reconnect,
     section(
       "People you've lost touch with",
       lostTouch.length === 0
@@ -982,6 +993,111 @@ function restorePicker(onRestore: (file: File) => void): HTMLElement {
     button("Restore notes", () => input.click(), "button secondary"),
     input,
   );
+}
+
+// --- Reconnect this week (F-213) ---
+
+const MONTH_NAMES = [
+  "January",
+  "February",
+  "March",
+  "April",
+  "May",
+  "June",
+  "July",
+  "August",
+  "September",
+  "October",
+  "November",
+  "December",
+];
+
+/** Why someone is on the reconnect list, in words. */
+export function reconnectReasonText(r: ReconnectReason, daysSince: number | null): string {
+  switch (r.kind) {
+    case "target_current":
+      return `Works at ${r.company}, one of your targets`;
+    case "target_former":
+      return `Used to work at ${r.company}, one of your targets`;
+    case "job_change":
+      return `Moved to ${r.company}`;
+    case "anniversary":
+      return `Connected ${plural(r.years, "year")} ago on ${Number(r.day.slice(8))} ${MONTH_NAMES[Number(r.day.slice(5, 7)) - 1]}`;
+    case "lost_touch":
+      return daysSince === null
+        ? "You used to talk often"
+        : `You used to talk often; last ${number.format(daysSince)} days ago`;
+    default:
+      return "";
+  }
+}
+
+export interface ReconnectActions {
+  onSkip(row: ReconnectRow): void;
+  onUndo(): void;
+  /** Called as the "Start outreach" link is followed, before the page changes. */
+  onStart(row: ReconnectRow): void;
+}
+
+/** "Reconnect this week": a few people with reasons, Skip and Start outreach on each. */
+export function reconnectSection(
+  source: Source,
+  list: ReconnectList,
+  hasTargets: boolean,
+  on: ReconnectActions,
+): HTMLElement {
+  const rows = list.people.map((p) => {
+    const start = el(
+      "a",
+      { href: hashFor(source, { name: "contact", contactId: p.id }) },
+      "Start outreach",
+    );
+    start.addEventListener("click", () => on.onStart(p));
+    const skip = button("Skip", () => on.onSkip(p), "button secondary");
+    skip.setAttribute("aria-label", `Skip ${p.name} this week`);
+    return el(
+      "li",
+      {},
+      el(
+        "p",
+        { class: "who" },
+        contactLink(source, p),
+        p.company ? el("span", { class: "sub" }, ` · ${p.company}`) : null,
+      ),
+      el(
+        "p",
+        { class: "why" },
+        p.reasons.map((r) => reconnectReasonText(r, p.daysSince)).join(". "),
+        ".",
+      ),
+      el("p", { class: "actions" }, skip, start),
+    );
+  });
+  const node = section(
+    "Reconnect this week",
+    rows.length === 0
+      ? el("p", {}, "No one to reconnect with this week.")
+      : el("ul", { class: "reconnect-list" }, ...rows),
+    hasTargets
+      ? null
+      : el(
+          "p",
+          { class: "hint" },
+          "Add ",
+          el("a", { href: hashFor(source, { name: "targets" }) }, "target companies"),
+          " to see who works at them.",
+        ),
+    list.skipped > 0
+      ? el(
+          "p",
+          { class: "skipped" },
+          `${plural(list.skipped, "person", "people")} skipped this week. `,
+          button("Undo skips", on.onUndo, "button secondary"),
+        )
+      : null,
+  );
+  node.classList.add("reconnect");
+  return node;
 }
 
 // --- Your data (F-218) ---
@@ -1146,6 +1262,7 @@ export function dataView(
         item("Target companies", n(s.targets)),
         item("Outreach", n(s.outreach)),
         item("Applications", n(s.applications)),
+        item("Skipped this week", n(s.reconnectSkips)),
         item("Deletions remembered", n(s.deletedPeople)),
         item("Imports", n(s.imports)),
       ),

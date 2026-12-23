@@ -68,7 +68,7 @@ test("holds only the expected files, with nothing from this machine", async () =
   expect(code.includes(ROOT)).toBe(false);
   // No network calls: it loads no module that could make one, and uses no global that could.
   const modules = [
-    ...code.matchAll(/(?:\bfrom|\bimport|\w\(import\.meta\.url\)\()\s*\(?["']([^"']+)["']/g),
+    ...code.matchAll(/(?:\bfrom|\bimport|[\w$]\(import\.meta\.url\)\()\s*\(?["']([^"']+)["']/g),
   ];
   expect([...new Set(modules.map((m) => (m[1] as string).replace("node:", "")))].sort()).toEqual([
     "fs",
@@ -101,7 +101,7 @@ test.each(["2025-06-18", "2025-11-25"])(
     });
     p.notify("notifications/initialized");
     const { tools } = (await p.request("tools/list")).result as { tools: { name: string }[] };
-    expect(tools).toHaveLength(10);
+    expect(tools).toHaveLength(11);
     const acme = await p.call("who_at", { company: "Acme" });
     expect(acme.total).toBe(2);
     const done = await p.end();

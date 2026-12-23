@@ -276,6 +276,7 @@ describe("web routes and wording", () => {
       pitchRestored: false,
       applicationsRestored: 0,
       applicationsKept: 0,
+      reconnectSkipsRestored: 0,
     };
     expect(restoreSummary(r).slice(1)).toEqual([
       "Added 2 people you had added by hand.",
@@ -365,6 +366,7 @@ describe("web routes and wording", () => {
       pitchRestored: true,
       applicationsRestored: 0,
       applicationsKept: 0,
+      reconnectSkipsRestored: 0,
     };
     expect(restoreSummary(r).slice(1)).toEqual([
       "Restored outreach for 2 people.",

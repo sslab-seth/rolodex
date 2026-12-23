@@ -15,12 +15,15 @@ Start with `README.md` and `docs/ARCHITECTURE.md`. Run `bun run check` before co
 - Outreach days are `YYYY-MM-DD` text. The core never decides "today": each interface passes `localDay(new Date())` (`src/core/outreach.ts`), and tests pass a fixed day.
 - The web app words errors by `code` only (`errorText`, `src/web/views.ts`). An error the page must explain needs its own code; never match on a message.
 - `printTable` (`src/cli/format.ts`) cuts cells at 40 characters. Put long text (reasons, notes) on lines under the table, not in a column.
+- A web request payload (`src/web/protocol.ts`) never has a field named `id`: every request already carries its own message `id`, which wins. Name it `contactId`, `targetId` and so on.
 - In the web app, `hashchange` clears the status line. To navigate and then show a message, use `goAndSay()` (`src/web/main.ts`), not `go()` followed by `notify()`. This includes actions that can run from more than one page (download, delete): `go()` then `notify()` only works when the address doesn't change. `goAndSay` takes an optional `kind` for error lines.
 
 ## Tests
 
 - `freshDb()` (`tests/helpers.ts`) gives bun:sqlite, or SQLite WASM under `ROLODEX_TEST_ADAPTER=wasm`. A core test file that uses it belongs in the `test:wasm` script in `package.json`.
 - Imports skip an export whose content hash they have seen. To import "again" in a core test, pass `{ ...src, sha256: "something-new" }` to `importExport`. In a CLI test, change a fixture row with `withEdit` and `writeFolder`.
+- A schema bump changes the "migrates to the current version" test in `tests/db.test.ts` (version and table list); add an "upgrades a version N file" test for the old version.
+- A new MCP tool changes the tool counts in `tests/mcp.test.ts`, `tests/mcp-bundle.test.ts` and `tests/cli.test.ts` (`mcp serves until stdin closes`), `mcpb/manifest.json`, and the MCP row of `docs/ARCHITECTURE.md`. A new extension tool means a version bump, which also changes `site/index.html`'s version line and checksum link (`tests/site.test.ts`).
 - A new column on `contacts` breaks the "upgrades a version N file" tests in `tests/db.test.ts`, which compare `SELECT *`. Extend `withV5Columns` there.
 - A thin export after a full one keeps every earlier company and title (dated history). To get a person with no title at a company, add them by hand with a company and no title.
 - A new field on `RestoreResult` or `NotesBackup` breaks `toEqual` checks in `tests/backup.test.ts`, `tests/cli.test.ts` (`backup --json`), `tests/web-handler.test.ts` and `tests/web-files.test.ts`. Update all four, and bump the "refuses a newer version" test.

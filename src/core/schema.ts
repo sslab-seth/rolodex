@@ -1,7 +1,7 @@
 import { RolodexError } from "./errors";
 import type { SqlDatabase } from "./sql";
 
-export const SCHEMA_VERSION = 8;
+export const SCHEMA_VERSION = 9;
 
 export const MIGRATIONS: Record<number, string> = {
   1: `
@@ -225,6 +225,15 @@ export const MIGRATIONS: Record<number, string> = {
     CREATE UNIQUE INDEX application_people_unique
       ON application_people(application_id, contact_id, part);
     CREATE INDEX application_people_contact ON application_people(contact_id);
+  `,
+  9: `
+    -- "Skip this week" on the reconnect list (F-213): one row per person, days as YYYY-MM-DD.
+    -- An expired row (until_day <= today) is ignored, and replaced on the next skip.
+    CREATE TABLE reconnect_skips (
+      contact_id INTEGER PRIMARY KEY REFERENCES contacts(id),
+      skipped_on TEXT NOT NULL,
+      until_day TEXT NOT NULL
+    );
   `,
 };
 

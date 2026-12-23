@@ -8,6 +8,7 @@ import { displayName, nameKey, normalizeProfileUrl } from "./normalize";
 import { type ContactNote, cleanNote, getNote, putNote } from "./notes";
 import { getOutreach, type Outreach, putOutreach } from "./outreach";
 import { type ContactDetail, showById } from "./queries";
+import { getReconnectSkip, putReconnectSkip, type ReconnectSkip } from "./reconnect";
 import { type ContactRole, cleanCompany, cleanTitle, getRole, oneLine, putRole } from "./roles";
 import type { SqlDatabase } from "./sql";
 
@@ -25,6 +26,7 @@ export const CONTACT_TABLES: readonly string[] = [
   "outreach",
   "outreach_events",
   "application_people",
+  "reconnect_skips",
 ];
 
 /** Prefix of a hand-added person's `profile_key`. */
@@ -67,7 +69,7 @@ export type PersonApplication = Omit<ApplicationRow, "people" | "open"> & {
 
 export interface PersonRecord {
   format: "rolodex-person";
-  version: 3;
+  version: 4;
   exportedAt: string;
   contact: Omit<ContactDetail, "estimate" | "history" | "outreach">;
   /** Stages and dates of asking them for help (version 2). */
@@ -75,6 +77,8 @@ export interface PersonRecord {
   history: ContactDetail["history"];
   /** Applications they are linked to, with the parts they played (version 3). */
   applications: PersonApplication[];
+  /** Skipped on the reconnect list, as stored (version 4); it may have expired. */
+  reconnectSkip: ReconnectSkip | null;
   interactions: { kind: string; direction: string; occurredAt: string }[];
 }
 
@@ -497,6 +501,11 @@ export function mergePeople(
     }
     const role: ContactRole | null = newer(getRole(db, kept.id), getRole(db, other.id));
     const reach = newer(getOutreach(db, kept.id), getOutreach(db, other.id));
+    const skips = [getReconnectSkip(db, kept.id), getReconnectSkip(db, other.id)];
+    const skip = skips.reduce<ReconnectSkip | null>(
+      (a, b) => (a === null ? b : b === null ? a : b.untilDay > a.untilDay ? b : a),
+      null,
+    );
     const how = [kept.how_known, other.how_known].filter((s): s is string => !!s).join("; ");
     if (how.length > MAX_HOW_KNOWN_CHARS)
       throw new UsageError("how you know them is too long", "HOW_KNOWN_TOO_LONG");
@@ -504,10 +513,12 @@ export function mergePeople(
     db.run("DELETE FROM contact_notes WHERE contact_id IN ($a, $b)", { a: kept.id, b: other.id });
     db.run("DELETE FROM contact_roles WHERE contact_id IN ($a, $b)", { a: kept.id, b: other.id });
     db.run("DELETE FROM outreach WHERE contact_id IN ($a, $b)", { a: kept.id, b: other.id });
+    db.run("DELETE FROM reconnect_skips WHERE contact_id IN ($a, $b)", { a: kept.id, b: other.id });
     if (note) putNote(db, kept.id, note);
     if (role) putRole(db, kept.id, role);
     // The other person's events move with the loop below; the unique index drops duplicates.
     if (reach) putOutreach(db, kept.id, { ...reach, events: [] });
+    if (skip) putReconnectSkip(db, kept.id, skip);
     for (const table of CONTACT_TABLES) {
       db.run(`UPDATE OR IGNORE ${table} SET contact_id = $k WHERE contact_id = $o`, {
         k: kept.id,
@@ -551,7 +562,7 @@ export function personRecord(
   const { estimate: _estimate, history, outreach, ...contact } = found;
   return {
     format: "rolodex-person",
-    version: 3,
+    version: 4,
     exportedAt: now.toISOString(),
     contact,
     history,
@@ -560,6 +571,7 @@ export function personRecord(
       ...a,
       parts: people.filter((p) => p.id === id).map((p) => p.part),
     })),
+    reconnectSkip: getReconnectSkip(db, id),
     interactions: db.all<{ kind: string; direction: string; occurredAt: string }>(
       `SELECT kind, direction, occurred_at AS occurredAt FROM interactions
          WHERE contact_id = $id ORDER BY occurred_at, id`,

@@ -298,6 +298,55 @@ describe("cli", () => {
     expect(JSON.parse((await run("applications", "--json")).out).total).toBe(1);
   });
 
+  test("reconnect lists reasons under the table; skip and unskip; mistakes fail", async () => {
+    const t = makeIo();
+    await main(IMPORT, t.io);
+    const run = async (...argv: string[]) => {
+      const r = makeIo();
+      r.io.env = t.io.env;
+      const code = await main(argv, r.io);
+      return { code, out: r.out(), err: r.err() };
+    };
+    await run("target", "add", "Globex");
+    const text = (await run("reconnect")).out;
+    expect(text).toContain("Last contact");
+    expect(text).toContain("Why:\n");
+    expect(text).toContain("  Chloé Exemplo: works at Globex Corporation, one of your targets");
+    expect(text).toContain("  Eve Demo: works at Globex, one of your targets");
+    const json = JSON.parse((await run("reconnect", "--json")).out);
+    expect(json).toMatchObject({ skipped: 0, more: 0 });
+    expect(json.today).toMatch(/^\d{4}-\d\d-\d\d$/);
+    const names = (j: { people: { name: string }[] }) => j.people.map((p) => p.name);
+    expect(names(json)).toContain("Eve Demo");
+    expect(json.people[0]).not.toHaveProperty("email");
+
+    const skip = await run("reconnect", "skip", "Eve Demo");
+    expect(skip.code).toBe(0);
+    expect(skip.out).toMatch(
+      /^Skipped Eve Demo for this week\. They can show again on \d{4}-\d\d-\d\d\.\n$/,
+    );
+    const after = JSON.parse((await run("reconnect", "--json")).out);
+    expect(names(after)).not.toContain("Eve Demo");
+    expect(after.skipped).toBe(1);
+    expect((await run("reconnect")).out).toContain("1 skipped this week.\n");
+    const skipJson = JSON.parse((await run("reconnect", "skip", "Eve Demo", "--json")).out);
+    expect(Object.keys(skipJson).sort()).toEqual(["id", "name", "skippedOn", "untilDay"]);
+
+    expect((await run("reconnect", "unskip", "Eve Demo")).out).toBe(
+      "Eve Demo can show on the reconnect list again.\n",
+    );
+    expect((await run("reconnect", "unskip", "Eve Demo")).out).toBe("Eve Demo wasn't skipped.\n");
+    expect(names(JSON.parse((await run("reconnect", "--json")).out))).toContain("Eve Demo");
+
+    const unknown = await run("reconnect", "skip", "Nobody Atall");
+    expect(unknown.code).not.toBe(0);
+    expect(unknown.err).toContain("no one matches");
+    expect((await run("reconnect", "skip")).code).toBe(2);
+    expect((await run("reconnect", "Eve")).code).toBe(2);
+    expect((await run("reconnect", "--limit", "0")).code).toBe(2);
+    expect((await run("reconnect", "--due")).code).toBe(2);
+  });
+
   test("reach, outreach --due, pitch and draft; target list shows the stage; mistakes exit 2", async () => {
     const t = makeIo();
     await main(IMPORT, t.io);
@@ -774,8 +823,8 @@ describe("cli", () => {
     expect(await main(IMPORT, t.io)).toBe(0);
     const cli = ["bun", join(import.meta.dir, "..", "src", "cli", "main.ts"), "mcp"];
     for (const [flags, tools] of [
-      [[], 10],
-      [["--allow-changes"], 21],
+      [[], 11],
+      [["--allow-changes"], 23],
     ] as const) {
       const p = startMcp([...cli, ...flags, "--db", t.dbPath], {});
       await p.initialize();

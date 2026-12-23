@@ -6,6 +6,7 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ### Added
 
+- A weekly reconnect list (F-213): a few people you haven't been in touch with for 90 days or more (or ever), each with a reason to write now: they work at one of your target companies, used to work at one, moved to a new company in the last 90 days, your connection anniversary is this week, or you used to talk often. People in outreach or part of an open application are left out. `rolodex reconnect [--limit N]` and `rolodex reconnect skip|unskip <who>`, a **Reconnect this week** card on the web app's dashboard (Skip, Undo skips, Start outreach), and the Claude extension's `reconnect_list` (read-only) and `skip_reconnect` (with changes allowed). The list is worked out each time; only "skip this week" is stored, for 7 days. Database schema 9; notes file version 7 (older files still restore); the one-person file is version 4. The skip count is on Your data.
 - Applications in the web app (F-212, part 2): an Applications page with the report and a form to record one, a page per application (stage, how you applied, job title, history, and people to link or unlink), an Applications section on each person's page, and the count on Your data.
 - Job applications linked to people (F-212, part 1): `rolodex apply`, `rolodex application` and `rolodex applications [--report]`, and the Claude extension's `list_applications`, `add_application` and `update_application`. Each application has a company, an optional job title, a day, how you applied (referral, recruiter, network or direct, worked out from the people you link unless you say) and its stages, plus the people behind it as referrer, recruiter or contact. The report counts what each way of applying led to. Stages, dates and links only: no job description or message is stored. Database schema 8; notes file version 6 (older files still restore).
 - The Claude extension can be downloaded from rolodex.sethwatson.ai, with a SHA-256 checksum (unsigned). It supports macOS and Windows.
@@ -45,6 +46,7 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ### Changed
 
+- Version 0.9.2: the Claude extension can suggest who to reconnect with this week, and skip someone for a week.
 - Version 0.9.1: the Claude extension can list, record and update job applications. A new version number, so the 0.9.0 download keeps its own checksum.
 - The website leads with contacts you own instead of LinkedIn's export: "A job-search network you build as you go", with a "Missed the deadline?" path for people who only have a thin export (F-208).
 - "Project Rolodex" is shown as a working name: in the website and web app headers, page titles, and the Claude extension's display name ("Project Rolodex (preview)"). The `rolodex` command, data folder and file formats are unchanged.

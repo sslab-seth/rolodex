@@ -60,6 +60,10 @@
       "description": "Who you've asked for help, where each stands, and who to follow up with today"
     },
     {
+      "name": "reconnect_list",
+      "description": "A few people worth getting back in touch with this week, and why"
+    },
+    {
       "name": "list_applications",
       "description": "Your job applications, the people behind each, and which way of applying gets you interviews"
     },
@@ -98,6 +102,10 @@
     {
       "name": "set_outreach_stage",
       "description": "Record that you contacted someone, or that they replied, met you or referred you (only if you allow changes)"
+    },
+    {
+      "name": "skip_reconnect",
+      "description": "Skip someone on this week's reconnect list, or bring them back (only if you allow changes)"
     },
     {
       "name": "add_application",

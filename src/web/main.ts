@@ -6,6 +6,8 @@ import type {
   Draft,
   FillInList,
   MergeSuggestion,
+  ReconnectList,
+  ReconnectRow,
 } from "../core/index";
 import { isThin } from "../core/queries";
 import { AppError, Client } from "./client";
@@ -44,6 +46,7 @@ import {
   fillCompanyView,
   fillView,
   followUpText,
+  formatDate,
   hashFor,
   historySection,
   importerView,
@@ -64,6 +67,7 @@ import {
   personActions,
   personForm,
   type RoleInput,
+  reconnectSection,
   restoreSummary,
   roleForm,
   searchView,
@@ -99,6 +103,8 @@ let busy = false;
 /** Goes up with each render, so a slow reply can't replace a newer view. */
 let turn = 0;
 let firstRender = true;
+/** A selector to focus when the next view is shown, in place of its heading (one view only). */
+let focusNext: string | null = null;
 /** The address of the view on screen, to go back to if the user stays to save a note. */
 let shownHash = location.hash;
 
@@ -118,7 +124,9 @@ function showView(node: HTMLElement): void {
   document.title = `${h1?.textContent ?? "Your network"} | Project Rolodex`;
   // A form field marked for it takes the focus, even on page load. Otherwise leave
   // focus alone on page load, and move it to the heading when the view changes.
-  const field = node.querySelector<HTMLElement>("[data-autofocus]");
+  const wanted = focusNext ? node.querySelector<HTMLElement>(focusNext) : null;
+  focusNext = null;
+  const field = wanted ?? node.querySelector<HTMLElement>("[data-autofocus]");
   if (field) field.focus();
   else if (!firstRender) h1?.focus();
   firstRender = false;
@@ -278,7 +286,7 @@ async function pageView(source: Source, page: Page): Promise<HTMLElement> {
     }
     case "data": {
       const [summary, browser] = await Promise.all([
-        client.request("dataSummary", source, {}),
+        client.request("dataSummary", source, { today: today() }),
         source === "mine" ? browserStorage() : Promise.resolve(null),
       ]);
       return dataView(
@@ -308,15 +316,17 @@ async function pageView(source: Source, page: Page): Promise<HTMLElement> {
       return fillPage(source, await client.request("fillInList", source, { limit: FILL_BATCH }));
     case "home": {
       const day = today();
-      const [stats, where, lostTouch, targets, suggestions, outreach, summary] = await Promise.all([
-        client.request("stats", source, {}),
-        client.request("where", source, { limit: 25 }),
-        client.request("lostTouch", source, { limit: 10 }),
-        client.request("targets", source, { today: day }),
-        client.request("mergeSuggestions", source, {}),
-        client.request("outreach", source, { today: day, dueOnly: true }),
-        client.request("dataSummary", source, {}),
-      ]);
+      const [stats, where, lostTouch, targets, suggestions, outreach, summary, reconnect] =
+        await Promise.all([
+          client.request("stats", source, {}),
+          client.request("where", source, { limit: 25 }),
+          client.request("lostTouch", source, { limit: 10 }),
+          client.request("targets", source, { today: day }),
+          client.request("mergeSuggestions", source, {}),
+          client.request("outreach", source, { today: day, dueOnly: true }),
+          client.request("dataSummary", source, { today: today() }),
+          client.request("reconnect", source, { today: day, limit: 7 }),
+        ]);
       if (source === "mine" && stats.imports.length === 0) return startView(importer());
       const thin = isThin(stats);
       const fill = thin ? await client.request("fillInList", source, { limit: 5 }) : null;
@@ -330,6 +340,7 @@ async function pageView(source: Source, page: Page): Promise<HTMLElement> {
           fill,
           duplicates: duplicatesSection(source, suggestions, (s) => void reviewMerge(source, s)),
           followUps: outreach.due,
+          reconnect: reconnectFor(source, reconnect, targets.length > 0),
           summary,
         },
         source === "mine"
@@ -434,6 +445,53 @@ async function saveRole(
   } catch (e) {
     fail(e);
     return null;
+  }
+}
+
+// --- Reconnect this week (F-213) ---
+
+/** The dashboard's "Reconnect this week" card, wired to skip, undo and start outreach. */
+function reconnectFor(source: Source, list: ReconnectList, hasTargets: boolean): HTMLElement {
+  return reconnectSection(source, list, hasTargets, {
+    onSkip: (row) => void skipReconnect(source, row),
+    onUndo: () => void undoSkips(source),
+    // The person's page opens with the outreach form's first field focused.
+    onStart: () => {
+      focusNext = "#outreach-stage";
+    },
+  });
+}
+
+/** Skip someone for this week, then redraw the dashboard (same address) and say so. */
+async function skipReconnect(source: Source, row: ReconnectRow): Promise<void> {
+  try {
+    await ensureSameData(source);
+    const { untilDay } = await client.request("skipReconnect", source, {
+      contactId: row.id,
+      today: today(),
+    });
+    await render();
+    notify([
+      `Skipped ${row.name} for this week.${untilDay ? ` They can show again on ${formatDate(untilDay)}.` : ""}`,
+    ]);
+  } catch (e) {
+    fail(e);
+  }
+}
+
+/** Bring back everyone skipped this week. */
+async function undoSkips(source: Source): Promise<void> {
+  try {
+    await ensureSameData(source);
+    const n = await client.request("unskipAllReconnect", source, { today: today() });
+    await render();
+    notify([
+      n === 1
+        ? "1 person is back on the reconnect list."
+        : `${n} people are back on the reconnect list.`,
+    ]);
+  } catch (e) {
+    fail(e);
   }
 }
 

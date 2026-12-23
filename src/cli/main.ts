@@ -35,6 +35,7 @@ import {
   listTargets,
   localDay,
   lostTouch,
+  MAX_RECONNECT,
   mergePeople,
   mergeSuggestions,
   type Outreach,
@@ -44,8 +45,10 @@ import {
   PersonExistsError,
   personRecord,
   previewMerge,
+  type ReconnectReason,
   RolodexError,
   readBackupFile,
+  reconnectList,
   recordBackup,
   removeApplication,
   removeTarget,
@@ -60,11 +63,13 @@ import {
   setTargetRole,
   show,
   showById,
+  skipReconnect,
   stats,
   type TargetRow,
   UsageError,
   undeletePerson,
   unlinkPerson,
+  unskipReconnect,
   where,
   whoAt,
   writeBackupFile,
@@ -141,6 +146,8 @@ Usage:
   rolodex reach <who> [--stage S] [--on YYYY-MM-DD] [--company "..."]
                 [--follow-up YYYY-MM-DD | --no-follow-up] | --clear
   rolodex outreach [--due] [--limit N]
+  rolodex reconnect [--limit N]
+  rolodex reconnect skip <who> | unskip <who>
   rolodex pitch ["..." | --clear]
   rolodex apply <company...> [--title "..."] [--on YYYY-MM-DD]
                 [--via referral|recruiter|network|direct]
@@ -183,6 +190,12 @@ meeting, referral, applied or closed. "Contacted" sets a follow-up 5 business da
 later, and "rolodex outreach --due" lists who to follow up with today. "rolodex draft"
 writes a short message from your pitch ("rolodex pitch"). Rolodex records stages and
 dates, never messages, and sends nothing: you send the message yourself.
+
+"rolodex reconnect" lists a few people worth getting back in touch with this week:
+no contact in 90 days or more, and a reason to write now (they work at one of your
+targets or used to, changed jobs, your connection anniversary is this week, or you
+used to talk often). People you're already reaching out to, or who are part of an open
+application, aren't listed. "rolodex reconnect skip <who>" hides someone for 7 days.
 
 "rolodex apply" records a job application and the people behind it: who referred
 you, the recruiter, and anyone you talked to (each option can repeat). How you applied
@@ -269,6 +282,7 @@ const COMMAND_FLAGS: Record<string, string[]> = {
   "export-person": [],
   reach: ["stage", "on", "company", "follow-up", "no-follow-up", "clear"],
   outreach: ["due", "limit"],
+  reconnect: ["limit"],
   pitch: ["clear"],
   draft: [],
   apply: ["title", "on", "via", "referrer", "recruiter", "contact"],
@@ -309,6 +323,43 @@ const MONTH = new Intl.DateTimeFormat("en-US", {
   year: "numeric",
   timeZone: "UTC",
 });
+
+const MONTH_NAMES = [
+  "January",
+  "February",
+  "March",
+  "April",
+  "May",
+  "June",
+  "July",
+  "August",
+  "September",
+  "October",
+  "November",
+  "December",
+];
+
+/** A `YYYY-MM-DD` day as "2 January". */
+const dayAndMonth = (day: string) =>
+  `${Number(day.slice(8))} ${MONTH_NAMES[Number(day.slice(5, 7)) - 1]}`;
+
+/** Why someone is on the reconnect list, in plain words. */
+export function reconnectReasonText(r: ReconnectReason, daysSince: number | null): string {
+  switch (r.kind) {
+    case "target_current":
+      return `works at ${r.company}, one of your targets`;
+    case "target_former":
+      return `used to work at ${r.company}, one of your targets`;
+    case "job_change":
+      return `moved to ${r.company}`;
+    case "anniversary":
+      return `connected ${r.years} year${r.years === 1 ? "" : "s"} ago on ${dayAndMonth(r.day)}`;
+    case "lost_touch":
+      return daysSince === null
+        ? "you used to talk often"
+        : `you used to talk often; last ${daysSince} days ago`;
+  }
+}
 
 /** One reason a person is a good path into a target, in plain words. Never quotes a note. */
 export function reasonText(r: PathReason, role: string): string {
@@ -631,7 +682,7 @@ export async function main(argv: string[], io: Io = defaultIo): Promise<number> 
       case "data": {
         if (args.length > 0) throw new UsageError("data takes no arguments");
         db = openDb(dbPath);
-        const s = dataSummary(db);
+        const s = dataSummary(db, localDay(new Date()));
         db.close();
         db = undefined;
         // After closing, so the size is what stays on disk; a missing -wal counts as 0.
@@ -929,6 +980,7 @@ export async function main(argv: string[], io: Io = defaultIo): Promise<number> 
             `  outreach:      ${res.outreachRestored} (${res.outreachKept} kept as they were, already as new)`,
             `  pitch:         ${res.pitchRestored ? "restored" : "kept as it was"}`,
             `  applications:  ${res.applicationsRestored} (${res.applicationsKept} kept as they were, already as new)`,
+            `  skips:         ${res.reconnectSkipsRestored} (people skipped on the reconnect list)`,
           ];
           if (res.notFound.length > 0) {
             lines.push(
@@ -1190,6 +1242,67 @@ export async function main(argv: string[], io: Io = defaultIo): Promise<number> 
               { key: "followUp", header: "Follow up" },
             ],
           )}\n${due}`;
+        });
+        return 0;
+      }
+      case "reconnect": {
+        const sub = args[0];
+        if (sub === "skip" || sub === "unskip") {
+          if (args.length < 2 || values.limit !== undefined) {
+            throw new UsageError(`usage: rolodex reconnect ${sub} <who>`);
+          }
+          db = openDb(dbPath);
+          const who = onePerson(db, args.slice(1).join(" "));
+          if (sub === "skip") {
+            const s = skipReconnect(db, who.id, localDay(new Date()));
+            out(
+              { id: who.id, name: who.name, ...s },
+              () => `Skipped ${who.name} for this week. They can show again on ${s.untilDay}.\n`,
+            );
+          } else {
+            const undone = unskipReconnect(db, who.id);
+            out({ id: who.id, name: who.name, unskipped: undone }, () =>
+              undone
+                ? `${who.name} can show on the reconnect list again.\n`
+                : `${who.name} wasn't skipped.\n`,
+            );
+          }
+          return 0;
+        }
+        if (args.length > 0) {
+          throw new UsageError("usage: rolodex reconnect [--limit N] | skip <who> | unskip <who>");
+        }
+        db = openDb(dbPath);
+        const res = reconnectList(db, {
+          today: localDay(new Date()),
+          limit: positiveInt(values.limit, "limit"),
+        });
+        out(res, () => {
+          const tail = [
+            res.skipped > 0 ? `${res.skipped} skipped this week.\n` : "",
+            res.more > 0 ? `${res.more} more: rolodex reconnect --limit ${MAX_RECONNECT}\n` : "",
+          ].join("");
+          if (res.people.length === 0) return `No one to reconnect with this week.\n${tail}`;
+          const table = printTable(
+            res.people.map((p) => ({
+              ...p,
+              since: p.daysSince === null ? "never" : `${p.daysSince} days`,
+              strengthText: strengthText(p),
+            })),
+            [
+              { key: "name", header: "Name" },
+              { key: "company", header: "Company" },
+              { key: "since", header: "Last contact" },
+              { key: "strengthText", header: "Strength" },
+            ],
+          );
+          const why = res.people
+            .map(
+              (p) =>
+                `  ${p.name}: ${p.reasons.map((r) => reconnectReasonText(r, p.daysSince)).join("; ")}\n`,
+            )
+            .join("");
+          return `${table}\nWhy:\n${why}${tail}`;
         });
         return 0;
       }

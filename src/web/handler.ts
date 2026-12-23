@@ -41,6 +41,7 @@ import {
   PersonExistsError,
   personRecord,
   RolodexError,
+  reconnectList,
   recordBackup,
   removeApplication,
   removeTarget,
@@ -56,10 +57,13 @@ import {
   setTargetRole,
   show,
   showById,
+  skipReconnect,
   stats,
   UsageError,
   undeletePerson,
   unlinkPerson,
+  unskipAllReconnect,
+  unskipReconnect,
   where,
   whoAt,
 } from "../core/index";
@@ -294,7 +298,7 @@ export function createHandler(deps: HandlerDeps): (req: Request) => Promise<Repl
       case "undelete":
         return undeletePerson(db, req.profileUrl);
       case "dataSummary":
-        return dataSummary(db);
+        return dataSummary(db, req.today);
       case "mergeSuggestions":
         return mergeSuggestions(db, { contactId: req.contactId });
       case "mergePeople":
@@ -347,6 +351,16 @@ export function createHandler(deps: HandlerDeps): (req: Request) => Promise<Repl
       // Outreach: sample data allows these too, in memory.
       case "outreach":
         return listOutreach(db, { today: req.today, dueOnly: req.dueOnly, limit: 200 });
+      case "reconnect":
+        return reconnectList(db, { today: req.today, limit: req.limit });
+      case "skipReconnect":
+        if (req.undo) {
+          unskipReconnect(db, req.contactId);
+          return { untilDay: null };
+        }
+        return { untilDay: skipReconnect(db, req.contactId, req.today).untilDay };
+      case "unskipAllReconnect":
+        return unskipAllReconnect(db, req.today);
       case "setOutreach":
         setOutreach(
           db,

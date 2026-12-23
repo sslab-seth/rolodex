@@ -62,6 +62,7 @@ export {
 } from "./closeness";
 export {
   ArchiveError,
+  ContactNotFoundError,
   CsvError,
   ImportError,
   PersonExistsError,
@@ -86,10 +87,12 @@ export {
 } from "./notes";
 export {
   addBusinessDays,
+  addDays,
   cleanDay,
   cleanPitch,
   clearOutreach,
   type Draft,
+  daysBetween,
   draftMessage,
   FOLLOW_UP_DAYS,
   getOutreach,
@@ -155,6 +158,25 @@ export {
   where,
   whoAt,
 } from "./queries";
+export {
+  activeSkipCount,
+  getReconnectSkip,
+  MAX_RECONNECT,
+  putReconnectSkip,
+  RECONNECT_DAYS,
+  RECONNECT_DEFAULT,
+  RECONNECT_REASONS,
+  type ReconnectList,
+  type ReconnectReason,
+  type ReconnectReasonKind,
+  type ReconnectRow,
+  type ReconnectSkip,
+  reconnectList,
+  SKIP_DAYS,
+  skipReconnect,
+  unskipAllReconnect,
+  unskipReconnect,
+} from "./reconnect";
 export {
   type ContactRole,
   cleanCompany,

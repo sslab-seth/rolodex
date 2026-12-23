@@ -16,6 +16,7 @@ import type {
   MergeSuggestion,
   NameMatches,
   OutreachList,
+  ReconnectList,
   RestoreResult,
   Stats,
   Target,
@@ -218,6 +219,7 @@ describe("web handler", () => {
       pitchRestored: false,
       applicationsRestored: 0,
       applicationsKept: 0,
+      reconnectSkipsRestored: 0,
     });
     expect((await ok<ContactDetail>({ type: "contact", contactId: await ada() })).note).toBe(note);
 
@@ -714,8 +716,9 @@ describe("web handler", () => {
     const record = JSON.parse(r.text);
     expect(record).toMatchObject({
       format: "rolodex-person",
-      version: 3,
+      version: 4,
       outreach: null,
+      reconnectSkip: null,
       contact: { id: ada, email: "ada@example.com" },
     });
     expect(Array.isArray(record.interactions)).toBe(true);
@@ -783,12 +786,14 @@ describe("web handler", () => {
     const ben = (await ok<SearchResult>({ type: "search", text: "Ben Sample" })).people[0]
       ?.id as number;
     await ok({ type: "deletePerson", contactId: ben });
-    const before = await ok<DataSummary>({ type: "dataSummary" });
+    const before = await ok<DataSummary>({ type: "dataSummary", today: "2026-12-20" });
     expect(before).toMatchObject({ contacts: 9, deletedPeople: 1, lastBackupAt: null });
     expect(before.bytes).toBeGreaterThan(0);
     const link = "https://www.linkedin.com/in/test-ben";
     expect(await ok<boolean>({ type: "undelete", profileUrl: link })).toBe(true);
-    expect((await ok<DataSummary>({ type: "dataSummary" })).deletedPeople).toBe(0);
+    expect(
+      (await ok<DataSummary>({ type: "dataSummary", today: "2026-12-20" })).deletedPeople,
+    ).toBe(0);
     // A changed export: the same one again is skipped by its content hash.
     const again = withEdit(
       fixtureFiles(),
@@ -797,7 +802,7 @@ describe("web handler", () => {
       "Principal Engineer",
     );
     await ok(importZip(zipFile(again, "Complete_LinkedInDataExport_12-16-2026.zip")));
-    expect((await ok<DataSummary>({ type: "dataSummary" })).contacts).toBe(10);
+    expect((await ok<DataSummary>({ type: "dataSummary", today: "2026-12-20" })).contacts).toBe(10);
     expect(await ok<boolean>({ type: "undelete", profileUrl: link })).toBe(false);
     expect(await code({ type: "undelete", profileUrl: "<img src=x>" })).toBe("NOT_A_PROFILE_LINK");
   });
@@ -807,7 +812,9 @@ describe("web handler", () => {
     await ok({ type: "open" });
     await ok(importZip(fixtureZip()));
     expect(await ok<{ empty: boolean }>({ type: "backup" })).toMatchObject({ empty: true });
-    expect((await ok<DataSummary>({ type: "dataSummary" })).lastBackupAt).toBeNull();
+    expect(
+      (await ok<DataSummary>({ type: "dataSummary", today: "2026-12-20" })).lastBackupAt,
+    ).toBeNull();
     await ok({ type: "setOutreach", contactId: 1, stage: "contacted", today: TODAY });
     expect(await ok<{ empty: boolean }>({ type: "backup" })).toMatchObject({
       empty: false,
@@ -816,12 +823,14 @@ describe("web handler", () => {
       targets: 0,
       added: 0,
     });
-    expect((await ok<DataSummary>({ type: "dataSummary" })).lastBackupAt).toMatch(/^\d{4}-/);
+    expect(
+      (await ok<DataSummary>({ type: "dataSummary", today: "2026-12-20" })).lastBackupAt,
+    ).toMatch(/^\d{4}-/);
   });
 
   test("sample allows dataSummary and undelete", async () => {
     const { ok, code } = setup();
-    const s = await ok<DataSummary>({ type: "dataSummary" }, "sample");
+    const s = await ok<DataSummary>({ type: "dataSummary", today: "2026-12-20" }, "sample");
     expect(s.contacts).toBeGreaterThan(0);
     expect(
       await ok<boolean>(
@@ -974,7 +983,9 @@ describe("web client", () => {
     expect(
       (await ok<ApplicationRow[]>({ type: "applicationsFor", contactId })).map((a) => a.id),
     ).toEqual([app.id]);
-    expect((await ok<DataSummary>({ type: "dataSummary" })).applications).toBe(1);
+    expect((await ok<DataSummary>({ type: "dataSummary", today: "2026-12-20" })).applications).toBe(
+      1,
+    );
 
     const unlinked = await ok<Application>({
       type: "unlinkApplicationPerson",
@@ -1061,6 +1072,47 @@ describe("web client", () => {
     await ok({ type: "setPitch", pitch: "" }, "sample");
     expect((await ok<OutreachList>({ type: "outreach", today: TODAY })).total).toBe(1);
     expect(await ok({ type: "pitch" })).toBe("I lead teams.");
+  });
+
+  test("reconnect, skipReconnect and unskipAllReconnect round trip; sample has reasons and stays separate", async () => {
+    const { ok, code, importZip } = setup();
+    await ok({ type: "open" });
+    await ok(importZip(fixtureZip()));
+    await ok({ type: "addTarget", company: "Globex" });
+    const list = await ok<ReconnectList>({ type: "reconnect", today: TODAY });
+    expect(list).toMatchObject({ today: TODAY, skipped: 0, more: 0 });
+    const eve = list.people.find((p) => p.name === "Eve Demo");
+    expect(eve?.reasons).toEqual([{ kind: "target_current", company: "Globex" }]);
+    const id = eve?.id as number;
+    expect(await ok({ type: "skipReconnect", contactId: id, today: TODAY })).toEqual({
+      untilDay: "2026-12-28",
+    });
+    const after = await ok<ReconnectList>({ type: "reconnect", today: TODAY });
+    expect(after.people.map((p) => p.id)).not.toContain(id);
+    expect(after.skipped).toBe(1);
+    expect((await ok<DataSummary>({ type: "dataSummary", today: TODAY })).reconnectSkips).toBe(1);
+    expect(await ok({ type: "skipReconnect", contactId: id, today: TODAY, undo: true })).toEqual({
+      untilDay: null,
+    });
+    await ok({ type: "skipReconnect", contactId: id, today: TODAY });
+    expect(await ok({ type: "unskipAllReconnect", today: TODAY })).toBe(1);
+    expect((await ok<ReconnectList>({ type: "reconnect", today: TODAY })).skipped).toBe(0);
+    expect(await code({ type: "skipReconnect", contactId: 9999, today: TODAY })).toBe(
+      "CONTACT_NOT_FOUND",
+    );
+    expect(await code({ type: "reconnect", today: "2026-02-30" })).toBe("BAD_DATE");
+    expect(await ok<ReconnectList>({ type: "reconnect", today: TODAY, limit: 1 })).toMatchObject({
+      people: { length: 1 },
+    });
+
+    // The sample has targets, so someone has a reason; skipping there stays in the sample.
+    const today = localDay(new Date());
+    const sample = await ok<ReconnectList>({ type: "reconnect", today }, "sample");
+    expect(sample.people.length).toBeGreaterThan(0);
+    const first = sample.people[0]?.id as number;
+    await ok({ type: "skipReconnect", contactId: first, today }, "sample");
+    expect((await ok<ReconnectList>({ type: "reconnect", today }, "sample")).skipped).toBe(1);
+    expect((await ok<ReconnectList>({ type: "reconnect", today: TODAY })).skipped).toBe(0);
   });
 
   test("open retries with a new Worker while the lock is held", async () => {

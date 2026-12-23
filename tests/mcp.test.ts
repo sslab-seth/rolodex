@@ -49,6 +49,7 @@ const READ_TOOLS = [
   "lost_touch",
   "network_stats",
   "outreach_list",
+  "reconnect_list",
   "show_contact",
   "where_people_work",
   "who_at",
@@ -65,6 +66,7 @@ const CHANGE_TOOLS = [
   "set_role",
   "set_search_role",
   "set_strength",
+  "skip_reconnect",
   "update_application",
 ];
 
@@ -111,17 +113,17 @@ const ids = (rows: { id: number }[]) => rows.map((r) => r.id);
 const onlyId = (db: SqlDatabase, name: string) => (show(db, name) as { id: number }).id;
 
 describe("tool list", () => {
-  test("ten read-only tools by default, twenty-one when changes are allowed", async () => {
+  test("eleven read-only tools by default, twenty-three when changes are allowed", async () => {
     const db = await fixtureDb();
     const read = (await (await connect({ db })).listTools()).tools;
-    expect(read).toHaveLength(10);
+    expect(read).toHaveLength(11);
     expect(read.map((t) => t.name).sort()).toEqual(READ_TOOLS);
     for (const t of read) {
       expect(t.annotations).toMatchObject({ readOnlyHint: true, openWorldHint: false });
     }
 
     const all = (await (await connect({ db, allowChanges: true })).listTools()).tools;
-    expect(all).toHaveLength(21);
+    expect(all).toHaveLength(23);
     expect(all.map((t) => t.name).sort()).toEqual([...READ_TOOLS, ...CHANGE_TOOLS].sort());
     for (const t of all.filter((t) => CHANGE_TOOLS.includes(t.name))) {
       expect(t.annotations).toMatchObject({
@@ -278,7 +280,9 @@ describe("read tools", () => {
       await call(client, "add_target", { company: "Globex" }),
       await call(client, "remove_target", { company: "Globex" }),
       await call(client, "outreach_list"),
+      await call(client, "reconnect_list", { limit: 25 }),
       await call(client, "set_outreach_stage", { id: ada, stage: "contacted" }),
+      await call(client, "skip_reconnect", { id: onlyId(db, "Ben") }),
       await call(client, "your_data"),
     ];
     const one = await call(client, "show_contact", { id: ada });
@@ -833,6 +837,74 @@ describe("people", () => {
       expect(r.text).not.toContain("SECRET");
     }
     expect(getOutreach(db, ada)?.stage).toBe("replied");
+  });
+
+  test("reconnect_list: allowlisted fields and reasons, never an email, note or pitch", async () => {
+    const db = await fixtureDb(
+      withPeople([
+        "Zebulon,Mailer,https://www.linkedin.com/in/test-zebulon,zebulon@example.com,Acme Corp,Engineer,01 Jun 2020",
+      ]),
+    );
+    const zeb = onlyId(db, "Zebulon Mailer");
+    setNote(db, zeb, { note: "SENTINEL-NOTE", strength: 4 });
+    setPitch(db, "SENTINEL-PITCH");
+    addTarget(db, "Acme");
+    const client = await connect({ db });
+    const res = await call(client, "reconnect_list", { limit: 25 });
+    expect(res.error).toBe(false);
+    for (const s of ["@", "SENTINEL-NOTE", "SENTINEL-PITCH", "email"]) {
+      expect(res.text).not.toContain(s);
+    }
+    const list = JSON.parse(res.text);
+    expect(list.today).toMatch(/^\d{4}-\d\d-\d\d$/);
+    expect(list).toMatchObject({ skippedThisWeek: 0, more: 0 });
+    expect(list.shown).toBe(list.people.length);
+    const row = list.people.find((p: { id: number }) => p.id === zeb);
+    expect(Object.keys(row).sort()).toEqual([
+      "company",
+      "daysSince",
+      "id",
+      "lastInteraction",
+      "name",
+      "profileUrl",
+      "reasons",
+      "strength",
+      "title",
+    ]);
+    expect(row).toMatchObject({
+      name: "Zebulon Mailer",
+      company: "Acme Corp",
+      strength: { value: 4, source: "set by user" },
+      daysSince: null,
+    });
+    expect(row.reasons[0]).toEqual({ kind: "target_current", company: "Acme Corp" });
+    expect(list.people[0].id).toBe(zeb); // strength 4 beats every estimate
+    const bad = await call(client, "reconnect_list", { limit: 26 });
+    expect(bad.error).toBe(true);
+  });
+
+  test("skip_reconnect (changes allowed only): skip, undo, unknown id", async () => {
+    const db = await fixtureDb();
+    addTarget(db, "Globex");
+    const eve = onlyId(db, "Eve Demo");
+    const readOnly = await connect({ db });
+    const refused = await call(readOnly, "skip_reconnect", { id: eve }).catch(() => "refused");
+    if (refused !== "refused") expect((refused as { error: boolean }).error).toBe(true);
+    const listed = async () =>
+      (await ask(readOnly, "reconnect_list")).people.map((p: { id: number }) => p.id);
+    expect(await listed()).toContain(eve);
+
+    const client = await connect({ db, allowChanges: true });
+    const skipped = await ask(client, "skip_reconnect", { id: eve });
+    expect(skipped).toMatchObject({ saved: true, id: eve, name: "Eve Demo", skipped: true });
+    expect(skipped.showsAgainOn).toMatch(/^\d{4}-\d\d-\d\d$/);
+    expect(await listed()).not.toContain(eve);
+    expect((await ask(readOnly, "reconnect_list")).skippedThisWeek).toBe(1);
+    const undone = await ask(client, "skip_reconnect", { id: eve, undo: true });
+    expect(undone).toMatchObject({ skipped: false, wasSkipped: true });
+    expect(await listed()).toContain(eve);
+    const unknown = await call(client, "skip_reconnect", { id: 9999 });
+    expect(unknown.error).toBe(true);
   });
 
   test("merge and delete are not tools", async () => {

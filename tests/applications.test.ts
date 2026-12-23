@@ -249,7 +249,7 @@ describe("lists and the report", () => {
     const a = add({ company: "A", people: [{ contactId: ada, part: "recruiter" }] });
     add({ company: "B" });
     expect(applicationsFor(db, ada).map((r) => r.id)).toEqual([a.id]);
-    expect(dataSummary(db).applications).toBe(2);
+    expect(dataSummary(db, "2026-12-20").applications).toBe(2);
   });
 });
 
@@ -318,6 +318,7 @@ describe("backup", () => {
     expect(restoreBackup(other, text, T3)).toMatchObject({
       applicationsRestored: 1,
       applicationsKept: 0,
+      reconnectSkipsRestored: 0,
       notFound: ["linkedin.com/in/test-ada"],
     });
     expect(listApplications(other).applications[0]).toMatchObject({
@@ -333,6 +334,7 @@ describe("backup", () => {
     expect(restoreBackup(db, text, T3)).toMatchObject({
       applicationsRestored: 0,
       applicationsKept: 1,
+      reconnectSkipsRestored: 0,
     });
     const after = getApplication(db, b.id);
     expect(after?.stage).toBe("rejected");

@@ -1,5 +1,6 @@
 // What rolodex holds about the user's network (F-218): counts, size and the last backup.
 // Each interface adds where the data lives; the core only knows the database.
+import { activeSkipCount } from "./reconnect";
 import type { SqlDatabase } from "./sql";
 
 export interface DataSummary {
@@ -17,6 +18,8 @@ export interface DataSummary {
   outreach: number;
   /** Job applications recorded. */
   applications: number;
+  /** People skipped on the reconnect list whose skip is still active today. */
+  reconnectSkips: number;
   /** Deletions remembered as one-way hashes. */
   deletedPeople: number;
   /** Pairs the user said are not the same person. */
@@ -36,8 +39,11 @@ export interface DataSummary {
 const meta = (db: SqlDatabase, key: string): string | null =>
   db.get<{ value: string }>("SELECT value FROM meta WHERE key = $key", { key })?.value ?? null;
 
-/** What is stored, in counts and flags. A pure read, so it works under `query_only`. */
-export function dataSummary(db: SqlDatabase): DataSummary {
+/**
+ * What is stored, in counts and flags. `today` is the user's own day (`localDay`), for which
+ * skips count as active. A pure read, so it works under `query_only`.
+ */
+export function dataSummary(db: SqlDatabase, today: string): DataSummary {
   const n = (sql: string) => (db.get<{ n: number }>(sql) as { n: number }).n;
   return {
     contacts: n("SELECT COUNT(*) AS n FROM contacts"),
@@ -49,6 +55,7 @@ export function dataSummary(db: SqlDatabase): DataSummary {
     targets: n("SELECT COUNT(*) AS n FROM targets"),
     outreach: n("SELECT COUNT(*) AS n FROM outreach"),
     applications: n("SELECT COUNT(*) AS n FROM applications"),
+    reconnectSkips: activeSkipCount(db, today),
     deletedPeople: n("SELECT COUNT(*) AS n FROM deleted_people"),
     notSame: n("SELECT COUNT(*) AS n FROM merge_dismissed"),
     imports: n("SELECT COUNT(*) AS n FROM imports"),

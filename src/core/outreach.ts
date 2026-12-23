@@ -123,6 +123,19 @@ export function addBusinessDays(day: string, n: number): string {
   return d.toISOString().slice(0, 10);
 }
 
+/** The day `n` calendar days after `day` (before it when `n` is negative). */
+export function addDays(day: string, n: number): string {
+  const d = new Date(`${cleanDay(day)}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+}
+
+/** Whole days from `from` to `to` (both `YYYY-MM-DD`); negative when `to` is earlier. */
+export function daysBetween(from: string, to: string): number {
+  const ms = (day: string) => Date.parse(`${cleanDay(day)}T00:00:00Z`);
+  return Math.round((ms(to) - ms(from)) / 86_400_000);
+}
+
 type OutreachDbRow = {
   stage: OutreachStage;
   company: string | null;

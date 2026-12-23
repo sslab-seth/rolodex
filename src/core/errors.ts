@@ -64,3 +64,14 @@ export class PersonExistsError extends RolodexError {
     this.contactId = contactId;
   }
 }
+
+/** No contact has that id. Carries the id; never a name or link. */
+export class ContactNotFoundError extends RolodexError {
+  readonly contactId: number;
+
+  constructor(contactId: number) {
+    super("no such contact", "CONTACT_NOT_FOUND");
+    this.name = "ContactNotFoundError";
+    this.contactId = contactId;
+  }
+}

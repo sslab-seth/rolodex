@@ -18,7 +18,7 @@ Version 1.0 is the complete local tool: everything works on your own device, wit
 
 ## Where it stands today
 
-The website and the web app are live; the Claude extension is a preview download (0.9.1); notes and target companies are built and in final testing.
+The website and the web app are live; the Claude extension is a preview download (0.9.2); notes and target companies are built and in final testing.
 
 | Part | What it does | State |
 | --- | --- | --- |
@@ -26,7 +26,7 @@ The website and the web app are live; the Claude extension is a preview download
 | Website at [rolodex.sethwatson.ai](https://rolodex.sethwatson.ai) | Explains what LinkedIn removed and how to download what's left | Live |
 | Command-line tool | The same import and queries, with JSON output for scripting | Built |
 | Notes, strength and target companies | A note and a 1 to 5 strength per contact, a list of target companies with your best paths into each, and a backup file | Built, in final testing |
-| Claude extension | Ask Claude about your network through a local server; read-only by default, with answers going to the AI provider. macOS and Windows | Published as a preview download (0.9.1); 1.0 on release |
+| Claude extension | Ask Claude about your network through a local server; read-only by default, with answers going to the AI provider. macOS and Windows | Published as a preview download (0.9.2); 1.0 on release |
 | Company and title by hand | For a thin export: enter a person's company and title, in the web app, the command line and the Claude extension; a fill-in list puts the people who matter most first, and the dashboard says what already works | Built |
 
 ## Toward 1.0: make a thin export useful
@@ -54,7 +54,7 @@ Next comes one loop for the search itself: find the right person, reach out, and
 1. **Who to ask, and why.** For each target company, rank who to ask by how well you know them, how recently you talked and how close their role is to the job, with the reason shown for each.
 2. **Outreach with follow-ups.** Track each person from contacted to replied, meeting, referral and applied, with a reminder to follow up after 5 to 7 business days, and a short intro blurb a contact can forward.
 3. **Built: applications linked to people.** Link each application to the person who referred you, the recruiter and your conversations, and see which channel, whether referral, warm intro or cold application, actually leads to interviews.
-4. **A weekly reconnect list.** A short list of people you haven't talked to in months, each with a reason to get in touch.
+4. **Built: a weekly reconnect list.** A short list of people you haven't talked to in 90 days or more, each with a reason to get in touch now: they work at a target company or used to, changed jobs, your connection anniversary is this week, or you used to talk often. Skip someone for a week, or start outreach from the list.
 
 ## 1.0: release
 

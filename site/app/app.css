@@ -623,3 +623,42 @@ button.small {
 .application > .actions {
   margin-top: 1.5rem;
 }
+
+/* Reconnect this week (F-213): one short block per person, the reasons under the name. */
+.reconnect-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.reconnect-list li {
+  padding: 0.75rem 0;
+  border-top: 1px solid var(--line);
+}
+
+.reconnect-list li:first-child {
+  border-top: 0;
+}
+
+.reconnect-list .who,
+.reconnect-list .why,
+.reconnect-list .actions {
+  margin: 0.25rem 0;
+}
+
+.reconnect-list .who .sub,
+.reconnect-list .why {
+  color: var(--ink-soft);
+}
+
+.reconnect-list .actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  align-items: center;
+}
+
+.reconnect-list .button,
+.reconnect .skipped .button {
+  padding: 0.25rem 0.75rem;
+}
