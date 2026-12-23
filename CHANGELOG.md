@@ -44,6 +44,7 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ### Changed
 
+- Version 0.9.1: the Claude extension can list, record and update job applications. A new version number, so the 0.9.0 download keeps its own checksum.
 - The website leads with contacts you own instead of LinkedIn's export: "A job-search network you build as you go", with a "Missed the deadline?" path for people who only have a thin export (F-208).
 - "Project Rolodex" is shown as a working name: in the website and web app headers, page titles, and the Claude extension's display name ("Project Rolodex (preview)"). The `rolodex` command, data folder and file formats are unchanged.
 - Version 0.9.0, the first published preview.

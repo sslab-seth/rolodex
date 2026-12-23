@@ -18,7 +18,7 @@ Version 1.0 is the complete local tool: everything works on your own device, wit
 
 ## Where it stands today
 
-The website and the web app are live; the Claude extension is a preview download (0.9.0); notes and target companies are built and in final testing.
+The website and the web app are live; the Claude extension is a preview download (0.9.1); notes and target companies are built and in final testing.
 
 | Part | What it does | State |
 | --- | --- | --- |
@@ -26,7 +26,7 @@ The website and the web app are live; the Claude extension is a preview download
 | Website at [rolodex.sethwatson.ai](https://rolodex.sethwatson.ai) | Explains what LinkedIn removed and how to download what's left | Live |
 | Command-line tool | The same import and queries, with JSON output for scripting | Built |
 | Notes, strength and target companies | A note and a 1 to 5 strength per contact, a list of target companies with your best paths into each, and a backup file | Built, in final testing |
-| Claude extension | Ask Claude about your network through a local server; read-only by default, with answers going to the AI provider. macOS and Windows | Published as a preview download (0.9.0); 1.0 on release |
+| Claude extension | Ask Claude about your network through a local server; read-only by default, with answers going to the AI provider. macOS and Windows | Published as a preview download (0.9.1); 1.0 on release |
 | Company and title by hand | For a thin export: enter a person's company and title, in the web app, the command line and the Claude extension; a fill-in list puts the people who matter most first, and the dashboard says what already works | Built |
 
 ## Toward 1.0: make a thin export useful
