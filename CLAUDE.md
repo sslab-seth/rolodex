@@ -16,6 +16,7 @@ Start with `README.md` and `docs/ARCHITECTURE.md`. Run `bun run check` before co
 - The web app words errors by `code` only (`errorText`, `src/web/views.ts`). An error the page must explain needs its own code; never match on a message.
 - `printTable` (`src/cli/format.ts`) cuts cells at 40 characters. Put long text (reasons, notes) on lines under the table, not in a column.
 - A web request payload (`src/web/protocol.ts`) never has a field named `id`: every request already carries its own message `id`, which wins. Name it `contactId`, `targetId` and so on.
+- Colours and fonts come from the Rolodex design system artifact (source in `rolodex-vault/design-system/`). A new colour token needs a contrast pair in `tests/site.test.ts`, and `app.css` uses tokens only. Vermilion (`accent`, the `.button.accent` class) marks at most one element per view.
 - In the web app, `hashchange` clears the status line. To navigate and then show a message, use `goAndSay()` (`src/web/main.ts`), not `go()` followed by `notify()`. This includes actions that can run from more than one page (download, delete): `go()` then `notify()` only works when the address doesn't change. `goAndSay` takes an optional `kind` for error lines.
 
 ## Tests

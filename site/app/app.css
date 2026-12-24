@@ -1,4 +1,4 @@
-/* rolodex web app. Loaded after /styles.css and uses its colour tokens only, so
+/* rolodex web app. Loaded after /styles.css and uses its tokens only (no literal colours), so
    the contrast checks in tests/site.test.ts cover this page too. */
 
 .app {
@@ -6,7 +6,9 @@
 }
 
 .app h1 {
-  font-size: clamp(1.75rem, 5vw, 2.5rem);
+  font-size: 1.75rem;
+  line-height: 1.18;
+  letter-spacing: -0.02em;
   overflow-wrap: anywhere;
 }
 
@@ -26,32 +28,33 @@
 /* Buttons */
 
 button.button {
-  border: 2px solid var(--accent);
   font: inherit;
-  font-weight: 700;
-  line-height: 1.6;
-  padding: 0.5rem 1.25rem;
+  font-weight: 600;
+  line-height: 1.2;
   cursor: pointer;
 }
 
 button.secondary {
   background: var(--paper);
-  color: var(--accent);
+  border-color: var(--line-strong);
+  color: var(--ink);
 }
 
 button.secondary:hover {
-  background: var(--tint);
-  color: var(--accent);
-}
-
-button.danger {
   background: var(--paper);
   border-color: var(--ink);
   color: var(--ink);
 }
 
+button.danger {
+  background: var(--paper);
+  border-color: var(--error);
+  color: var(--error);
+}
+
 button.danger:hover {
-  background: var(--ink);
+  background: var(--error);
+  border-color: var(--error);
   color: var(--paper);
 }
 
@@ -65,8 +68,9 @@ button.danger:hover {
   gap: 0.75rem 1.5rem;
   margin-bottom: 1.5rem;
   padding: 0.75rem 1.25rem;
-  background: var(--badge);
-  border-radius: var(--radius);
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
 }
 
 .banner p,
@@ -80,12 +84,15 @@ button.danger:hover {
   margin-bottom: 1.5rem;
   padding: 0.75rem 1.25rem;
   background: var(--tint);
-  border-left: 4px solid var(--accent);
+  border: 1px solid var(--tint);
+  border-radius: var(--radius-sm);
 }
 
 .status.error {
-  border-left-color: var(--ink);
-  font-weight: 700;
+  color: var(--error);
+  background: var(--paper);
+  border-color: var(--error);
+  font-weight: 600;
 }
 
 /* Import */
@@ -94,12 +101,12 @@ button.danger:hover {
   margin: 1.5rem 0;
   padding: 2rem 1.5rem;
   background: var(--tint);
-  border: 2px dashed var(--ink-soft);
+  border: 1.5px dashed var(--line-strong);
   border-radius: var(--radius);
 }
 
 .drop.over {
-  border-color: var(--accent);
+  border-color: var(--ink);
   border-style: solid;
 }
 
@@ -111,18 +118,35 @@ button.danger:hover {
 .app label {
   display: block;
   margin-bottom: 0.25rem;
-  font-weight: 700;
+  font-weight: 600;
 }
 
 input,
+select,
 textarea {
   max-width: 100%;
   padding: 0.5rem 0.75rem;
   font: inherit;
   color: var(--ink);
-  background: var(--paper);
-  border: 2px solid var(--ink-soft);
-  border-radius: var(--radius);
+  background: var(--tint);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+}
+
+input:not([type="checkbox"], [type="radio"]),
+select {
+  min-height: 44px;
+}
+
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  border-color: var(--ink);
+}
+
+::placeholder {
+  color: var(--ink-soft);
+  opacity: 1;
 }
 
 /* Search */
@@ -225,7 +249,7 @@ textarea {
   width: 1.25rem;
   height: 1.25rem;
   margin: 0;
-  accent-color: var(--accent);
+  accent-color: var(--ink);
 }
 
 button[aria-disabled="true"] {
@@ -239,7 +263,6 @@ button[aria-disabled="true"] {
   margin: 1.5rem 0;
   padding: 1.25rem 1.5rem;
   background: var(--tint);
-  border-left: 4px solid var(--accent);
   border-radius: var(--radius);
 }
 
@@ -293,8 +316,10 @@ button[aria-disabled="true"] {
 
 .totals dd {
   margin: 0;
+  font-family: var(--font-serif);
   font-size: 1.75rem;
-  font-weight: 800;
+  font-weight: 600;
+  line-height: 1.18;
 }
 
 .facts dd {
@@ -324,8 +349,13 @@ td {
 
 th {
   color: var(--ink-soft);
-  font-size: 0.9375rem;
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
   white-space: nowrap;
+  border-bottom-color: var(--line-strong);
 }
 
 td {
@@ -352,8 +382,7 @@ td {
   margin: 1rem 0;
   padding: 0 1rem;
   background: var(--tint);
-  border-left: 4px solid var(--accent);
-  border-radius: var(--radius);
+  border-radius: var(--radius-sm);
 }
 
 .notice .button,
@@ -420,12 +449,12 @@ dialog {
   padding: 1.5rem;
   color: var(--ink);
   background: var(--paper);
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-strong);
   border-radius: var(--radius);
 }
 
 dialog::backdrop {
-  background: rgb(23 33 46 / 60%);
+  background: var(--scrim);
 }
 
 @media (min-width: 40em) {
@@ -445,16 +474,6 @@ dialog::backdrop {
 }
 
 /* Outreach: stages, follow-ups, the pitch and drafts (F-211) */
-
-select {
-  max-width: 100%;
-  padding: 0.5rem 0.75rem;
-  font: inherit;
-  color: var(--ink);
-  background: var(--paper);
-  border: 2px solid var(--ink-soft);
-  border-radius: var(--radius);
-}
 
 .outreach-form input,
 .outreach-form select {
@@ -500,8 +519,8 @@ select {
 }
 
 .due {
-  color: var(--accent);
-  font-weight: 700;
+  color: var(--brass);
+  font-weight: 600;
 }
 
 .outreach h3 {
@@ -616,6 +635,7 @@ select {
 }
 
 button.small {
+  min-height: 36px;
   padding: 0.125rem 0.75rem;
   font-size: 0.9375rem;
 }

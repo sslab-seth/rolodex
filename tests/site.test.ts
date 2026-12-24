@@ -253,11 +253,23 @@ describe("site", () => {
       ["accent", "paper"],
       ["paper", "accent"],
       ["paper", "accent-dark"],
-      ["accent", "tint"],
-      ["ink", "badge"],
+      ["paper", "ink"],
+      ["paper", "ink-soft"],
+      ["error", "paper"],
+      ["error", "tint"],
+      ["paper", "error"],
+      ["forest", "paper"],
+      ["forest", "tint"],
+      ["brass", "paper"],
+      ["brass", "tint"],
+      ["brass", "badge"],
     ];
     for (const [fg, bg] of pairs) {
       expect(contrast(t(fg), t(bg)), `${fg} on ${bg}`).toBeGreaterThanOrEqual(4.5);
+    }
+    // Control edges (WCAG 1.4.11): inputs on tint, secondary buttons on paper.
+    for (const bg of ["paper", "tint"]) {
+      expect(contrast(t("line-strong"), t(bg)), `line-strong on ${bg}`).toBeGreaterThanOrEqual(3);
     }
   });
 
@@ -271,7 +283,15 @@ describe("site", () => {
         expect(existsSync(join(SITE, rel)), rel).toBe(true);
       }
     }
-    expect(existsSync(join(SITE, "fonts", "Roboto-OFL.txt"))).toBe(true);
+    for (const licence of [
+      "Newsreader-OFL.txt",
+      "PlusJakartaSans-OFL.txt",
+      "IBMPlexMono-OFL.txt",
+    ]) {
+      expect(existsSync(join(SITE, "fonts", licence)), licence).toBe(true);
+    }
+    expect(readdirSync(join(SITE, "fonts")).filter((f) => /roboto/i.test(f))).toEqual([]);
+    expect(css).not.toMatch(/roboto/i);
   });
 
   test("deadline facts match LinkedIn's help page", () => {

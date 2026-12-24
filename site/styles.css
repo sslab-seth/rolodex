@@ -1,34 +1,75 @@
-/* rolodex: save-your-export page
-   Calm and plain: navy ink on white, one blue accent for links and the main
-   button, an amber badge for the one date that matters.
-   Every text/background pair below meets WCAG AA (4.5:1); tests/site.test.ts
-   checks them: ink/paper, ink-soft/paper, ink/tint, ink-soft/tint,
-   accent/paper, paper/accent, paper/accent-dark.
-   Font: Roboto, self-hosted (OFL, see fonts/) so the CSP stays self-only.
+/* rolodex: site and web app tokens
+   The light theme ("Morning desk") of the Rolodex design system artifact,
+   whose source is in rolodex-vault/design-system/ (tokens.json). Cotton paper
+   and archival ink, letterpress vermilion as the one accent on a view, forest
+   and brass for states, and a separate error colour.
+   Every text/background pair used meets WCAG AA (4.5:1), and control edges
+   (line-strong) reach 3:1; tests/site.test.ts checks them on these values, so
+   a new colour token needs a pair there. app.css uses these tokens only.
+   Fonts: Newsreader (headings), Plus Jakarta Sans (text) and IBM Plex Mono
+   (metadata), self-hosted (OFL, see fonts/) so the CSP stays self-only.
    The CSP forbids inline styles, so all styling lives here. */
 
 @font-face {
-  font-family: "Roboto";
-  src: url("fonts/roboto-latin-wght-normal.woff2") format("woff2");
-  font-weight: 100 900;
+  font-family: "Newsreader";
+  src: url("fonts/newsreader-latin-wght-normal.woff2") format("woff2");
+  font-weight: 200 800;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Newsreader";
+  src: url("fonts/newsreader-latin-wght-italic.woff2") format("woff2");
+  font-weight: 200 800;
+  font-style: italic;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Plus Jakarta Sans";
+  src: url("fonts/plus-jakarta-sans-latin-wght-normal.woff2") format("woff2");
+  font-weight: 200 800;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "IBM Plex Mono";
+  src: url("fonts/ibm-plex-mono-latin-400-normal.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "IBM Plex Mono";
+  src: url("fonts/ibm-plex-mono-latin-500-normal.woff2") format("woff2");
+  font-weight: 500;
   font-style: normal;
   font-display: swap;
 }
 
 :root {
-  --ink: #17212e; /* text and headings */
-  --ink-soft: #4a5563; /* secondary text */
-  --paper: #ffffff; /* page background */
-  --tint: #f2f5f8; /* alternate sections */
-  --accent: #1e5a8c; /* links, main button */
-  --accent-dark: #153f63; /* button hover */
-  --line: #d9e0e7; /* borders */
-  --badge: #fdf1d8; /* deadline badge background (ink text) */
+  --paper: #f6f2e9; /* page background, cards and dialogs */
+  --tint: #ebe4d5; /* "well": alternate sections, inputs, the status line */
+  --ink: #1e1c1a; /* text, headings, the main button */
+  --ink-soft: #5e5850; /* secondary text */
+  --line: #cfc6b6; /* hairlines; never a control's edge */
+  --line-strong: #7a7064; /* the edge of inputs and secondary buttons */
+  --accent: #b84028; /* vermilion: one highlight per view; never text on tint */
+  --accent-dark: #963220; /* "accent-strong": accent hover */
+  --badge: #f6f2e9; /* paper stamp with a brass edge */
+  --error: #8f1d33; /* error lines; always with words */
+  --forest: #2f5d50; /* settled, good news */
+  --brass: #7d5410; /* waiting on a date */
+  --scrim: rgba(30, 28, 26, 0.55); /* behind an open dialog */
 
-  --font:
-    "Roboto", ui-sans-serif, system-ui, -apple-system, "Segoe UI", "Helvetica Neue", Arial,
-    sans-serif;
-  --radius: 10px;
+  --font-serif: "Newsreader", Georgia, "Iowan Old Style", serif;
+  --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  --radius-sm: 8px; /* controls */
+  --radius: 12px; /* cards, panels, dialogs */
   --wrap: 1080px;
   --narrow: 680px;
 }
@@ -45,9 +86,9 @@ html {
 
 body {
   margin: 0;
-  font-family: var(--font);
-  font-size: 1.0625rem;
-  line-height: 1.6;
+  font-family: var(--font-sans);
+  font-size: 1rem;
+  line-height: 1.55;
   color: var(--ink);
   background: var(--paper);
 }
@@ -61,24 +102,27 @@ svg {
 h1,
 h2,
 h3 {
-  line-height: 1.2;
   margin: 0 0 0.6em;
+  font-family: var(--font-serif);
+  font-weight: 600;
 }
 
 h1 {
-  font-size: clamp(2rem, 6vw, 3.25rem);
-  font-weight: 800;
-  letter-spacing: -0.01em;
+  font-size: clamp(2rem, 6vw, 2.5rem);
+  line-height: 1.12;
+  letter-spacing: -0.025em;
 }
 
 h2 {
-  font-size: clamp(1.5rem, 4vw, 2rem);
-  font-weight: 700;
+  font-size: clamp(1.375rem, 4vw, 1.75rem);
+  line-height: 1.2;
+  letter-spacing: -0.015em;
 }
 
 h3 {
   font-size: 1.125rem;
-  font-weight: 700;
+  line-height: 1.3;
+  letter-spacing: -0.01em;
 }
 
 p {
@@ -86,18 +130,20 @@ p {
 }
 
 a {
-  color: var(--accent);
-  text-underline-offset: 2px;
+  color: var(--ink);
+  text-decoration-color: var(--line-strong);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.2em;
 }
 
 a:hover {
-  color: var(--accent-dark);
+  color: var(--ink);
+  text-decoration-color: var(--ink);
 }
 
 :focus-visible {
-  outline: 3px solid var(--accent);
-  outline-offset: 3px;
-  border-radius: 4px;
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
 }
 
 .visually-hidden {
@@ -139,9 +185,9 @@ section.alt {
   left: 1rem;
   top: -3rem;
   padding: 0.5rem 1rem;
-  background: var(--accent);
+  background: var(--ink);
   color: var(--paper);
-  border-radius: var(--radius);
+  border-radius: var(--radius-sm);
   z-index: 10;
 }
 
@@ -158,15 +204,18 @@ section.alt {
 }
 
 .wordmark {
-  font-weight: 800;
-  font-size: 1.25rem;
+  font-family: var(--font-serif);
+  font-weight: 600;
+  font-size: 1.375rem;
   color: var(--ink);
   text-decoration: none;
-  letter-spacing: -0.01em;
+  letter-spacing: -0.015em;
 }
 
 .wordmark:hover {
-  color: var(--accent);
+  color: var(--ink);
+  text-decoration: underline;
+  text-decoration-color: var(--line-strong);
 }
 
 .working-name {
@@ -196,13 +245,16 @@ section.alt {
 .badge {
   display: inline-block;
   margin: 0 0 1rem;
-  padding: 0.25rem 0.75rem;
+  padding: 0.25rem 0.5rem;
   background: var(--badge);
-  color: var(--ink);
-  border: 1px solid #e8c77a;
-  border-radius: 999px;
-  font-weight: 700;
-  font-size: 0.9375rem;
+  color: var(--brass);
+  border: 1px solid var(--brass);
+  border-radius: 4px;
+  font-family: var(--font-mono);
+  font-weight: 500;
+  font-size: 0.8125rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
 }
 
 .sub {
@@ -220,18 +272,36 @@ section.alt {
 }
 
 .button {
-  display: inline-block;
-  padding: 0.875rem 1.5rem;
-  background: var(--accent);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 0.5rem 1.25rem;
+  background: var(--ink);
   color: var(--paper);
-  border-radius: var(--radius);
-  font-weight: 700;
+  border: 1px solid var(--ink);
+  border-radius: var(--radius-sm);
+  font-family: var(--font-sans);
+  font-weight: 600;
+  line-height: 1.2;
   text-decoration: none;
 }
 
 .button:hover {
-  background: var(--accent-dark);
+  background: var(--ink-soft);
+  border-color: var(--ink-soft);
   color: var(--paper);
+}
+
+/* The one vermilion element on a view. */
+.button.accent {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.button.accent:hover {
+  background: var(--accent-dark);
+  border-color: var(--accent-dark);
 }
 
 /* What changes */
@@ -285,9 +355,10 @@ section.alt {
   width: 2rem;
   height: 2rem;
   border-radius: 50%;
-  background: var(--accent);
+  background: var(--ink);
   color: var(--paper);
-  font-weight: 700;
+  font-family: var(--font-mono);
+  font-weight: 500;
   text-align: center;
   line-height: 2rem;
 }
@@ -298,7 +369,7 @@ section.alt {
 }
 
 .note {
-  border-left: 4px solid var(--accent);
+  border-left: 4px solid var(--ink);
   padding: 0.25rem 0 0.25rem 1rem;
 }
 

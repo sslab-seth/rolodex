@@ -2586,7 +2586,8 @@ export function outreachSection(
   };
   const initial = outreachInput(c);
   fill(initial);
-  const save = el("button", { type: "submit", class: "button" }, "Save");
+  // Until outreach starts, this Save starts it: the page's one vermilion element.
+  const save = el("button", { type: "submit", class: o ? "button" : "button accent" }, "Save");
   const form = el(
     "form",
     { class: "outreach-form" },
