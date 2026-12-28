@@ -1465,10 +1465,11 @@ window.addEventListener("drop", (e) => {
   if (items && view.querySelector(".importer")) void importFrom(() => readDrop([...items]));
 });
 
-// The address hash holds the route, so the skip link can't use it.
+// The address hash holds the route, so the skip link can't use it. It skips the navigation
+// bar too, landing on the view (F-223).
 document.querySelector(".skip-link")?.addEventListener("click", (e) => {
   e.preventDefault();
-  byId("main").focus();
+  view.focus();
 });
 
 void render();

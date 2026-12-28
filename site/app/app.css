@@ -13,6 +13,7 @@
 }
 
 .app:focus,
+#view:focus,
 .app h1:focus {
   outline: none;
 }
