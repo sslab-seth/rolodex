@@ -47,6 +47,8 @@ coverage/
 /site/app/worker.js
 /site/app/sqlite3.wasm
 /site/download/
+# Screenshots and the report written by `bun run visual`
+/visual-output/
 .bun/
 *.log
 npm-debug.log*

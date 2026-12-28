@@ -128,7 +128,8 @@ macOS and Windows. Tested in Claude Desktop on macOS; on Windows, the extension'
 ## Development
 
 ```sh
-bun run check          # typecheck, lint, tests, site and extension checks
+bun run check          # typecheck, lint, app build, tests (weight budget included), site and extension checks
+bun run visual         # the main journeys in headless Chromium: design rules and screenshots (CI runs it)
 bun run mcpb:build     # builds the Claude Desktop extension, dist/rolodex.mcpb
 bun test --coverage
 ```

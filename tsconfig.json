@@ -9,6 +9,7 @@
     "types": ["bun"],
     "skipLibCheck": true,
     "resolveJsonModule": true,
+    "allowImportingTsExtensions": true,
     "noEmit": true
   },
   "include": ["src", "tests", "scripts"]

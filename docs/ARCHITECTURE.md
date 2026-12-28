@@ -34,7 +34,7 @@ flowchart TB
 | Queries | Who do I know at X, who have I lost touch with, where do my connections work, target-list matching, notes and relationship strength. |
 | Intro logic | Builds and tracks intro requests and responses; expires them after 30 days. |
 | Spaces adapter | AT Protocol OAuth sign-in, Space creation and membership, pull-based sync, optional app-level encryption. Isolated so changes to the Spaces beta touch one module. |
-| Web app | Runs in the browser. The core runs client-side, with SQLite WASM stored in OPFS (the browser's private file storage), so the export is never uploaded. Served as static files by a Cloudflare Worker at rolodex.sethwatson.ai; the same build is the public demo with synthetic data. Plain TypeScript and DOM calls, no UI framework. |
+| Web app | Runs in the browser. The core runs client-side, with SQLite WASM stored in OPFS (the browser's private file storage), so the export is never uploaded. Served as static files by a Cloudflare Worker at rolodex.sethwatson.ai; the same build is the public demo with synthetic data. Plain TypeScript and DOM calls, no UI framework. A visual check (`scripts/visual-check.ts`, `.github/workflows/visual.yml`) walks its main journeys in headless Chromium on every push and fails on a design rule (one accent, no sideways scroll, focus ring, fonts within budget). |
 | CLI | Import, queries and scripting, with JSON output. |
 | MCP server | stdio. Eleven read-only tools; twelve change tools behind an explicit setting. Run by `rolodex mcp`, and packaged as a `.mcpb` extension for Claude Desktop. Every deploy builds it into `site/download/` (not committed) with a SHA-256 checksum, as a download on the website; the same contents always pack to the same bytes, so a version's checksum changes only when the extension does; a release build refuses a prerelease version. A GitHub Actions job runs the packed server on Node 22.13 and 24 on macOS and Windows (`.github/workflows/extension.yml`). |
 
@@ -47,7 +47,7 @@ flowchart TB
 | Storage | `bun:sqlite` on Bun; `node:sqlite` on Node (22.13 or later); SQLite WASM in OPFS (`opfs-sahpool`) in the browser, behind one storage adapter |
 | AT Protocol | `@atproto` packages, OAuth client, Spaces SDK |
 | MCP | Official MCP TypeScript SDK v2 over stdio, Zod 4 for tool inputs |
-| Tests | `bun test`, synthetic fixtures only |
+| Tests | `bun test`, synthetic fixtures only; Playwright (Chromium) for the visual check in CI |
 | Hosting (website) | Cloudflare Workers static assets (`wrangler.jsonc`, `site/`); see [DEPLOY.md](DEPLOY.md) |
 
 ## Core modules (v0.1)

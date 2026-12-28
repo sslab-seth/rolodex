@@ -1,0 +1,38 @@
+# The kept visual check (scripts/visual-check.ts): the web app's main journeys in headless
+# Chromium at 1280 and 375px, against `wrangler dev`. Fails on a design rule; uploads the
+# screenshots either way. Not part of `bun run check`, so a commit never needs a browser.
+name: Visual check
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: visual-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  visual:
+    name: Journeys at 1280 and 375px
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24.24.0"
+      - run: bun install --frozen-lockfile
+      - run: bunx playwright install --with-deps chromium
+      - run: bun run visual
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: visual-check
+          path: visual-output/
+          retention-days: 14

@@ -14,6 +14,8 @@ Thanks for your interest. Rolodex is pre-alpha, so the best contributions right 
 2. Run `bun install`.
 3. Run `bun run check` for the typecheck, lint (Biome) and tests. The tests run on `bun:sqlite`; `bun run test:wasm` (part of `check`) repeats the import and query tests on SQLite WASM. `bun run format` fixes formatting.
 
+4. Run `bun run visual` when a page changes. It builds the app, starts `wrangler dev`, walks the main journeys in headless Chromium (Playwright under Node) at 1280 and 375px, and fails on a design rule: console errors, sideways scroll, more than one vermilion accent, fonts over budget, a missing focus ring, corners over 16px, or long IBM Plex Mono text. Screenshots and a report go to `visual-output/`. It needs Chromium (`bunx playwright install chromium`) and isn't part of `check`; the "Visual check" GitHub Actions job runs it on every push. `node scripts/visual-check.ts --url <base>` checks a running site, such as a branch preview.
+
 Everything runs on Bun: package scripts run TypeScript and Biome as `bun --bun tsc` and `bun --bun biome`. The toolchain pins Node only to run Wrangler (`bun run site:dev`, `bun run site:check`), because `wrangler dev` doesn't work under Bun.
 
 ## Website

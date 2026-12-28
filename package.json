@@ -16,8 +16,9 @@
     "format": "bun --bun biome format --write .",
     "test": "bun test",
     "test:wasm": "ROLODEX_TEST_ADAPTER=wasm bun test tests/import.test.ts tests/queries.test.ts tests/notes.test.ts tests/targets.test.ts tests/backup.test.ts tests/roles.test.ts tests/applications.test.ts tests/people.test.ts tests/outreach.test.ts tests/yourdata.test.ts tests/fillcompany.test.ts tests/reconnect.test.ts",
-    "check": "bun run typecheck && bun run lint && bun test && bun run test:wasm && bun run site:check && bun run mcpb:check",
+    "check": "bun run typecheck && bun run lint && bun run app:build && bun test && bun run test:wasm && bun run site:check && bun run mcpb:check",
     "app:build": "bun scripts/build-app.ts",
+    "visual": "bun run app:build && node scripts/visual-check.ts",
     "site:build": "bun run app:build && bun scripts/build-mcpb.ts --site",
     "mcpb:build": "bun scripts/build-mcpb.ts",
     "mcpb:check": "bun --bun mcpb validate mcpb/manifest.json && bun run mcpb:build",
@@ -38,6 +39,7 @@
     "@modelcontextprotocol/client": "2.6.0",
     "@types/bun": "1.4.5",
     "html-validate": "11.29.0",
+    "playwright": "1.66.1",
     "typescript": "7.0.2",
     "wrangler": "4.176.0"
   }
