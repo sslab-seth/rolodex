@@ -21,7 +21,11 @@ import {
   hashFor,
   lastBackupText,
   linkedInPeopleSearch,
+  NAV_ITEMS,
+  type NavItem,
+  navSection,
   nextStep,
+  type Page,
   parseRoute,
   pathStageText,
   profileHref,
@@ -498,5 +502,48 @@ describe("web routes and wording", () => {
     expect(linkedInPeopleSearch("A&B Co")).toBe(
       "https://www.linkedin.com/search/results/people/?network=%5B%22F%22%5D&keywords=A%26B%20Co",
     );
+  });
+});
+
+describe("navigation", () => {
+  const sections: [Page, NavItem | null][] = [
+    [{ name: "home" }, "home"],
+    [{ name: "fill" }, "home"],
+    [{ name: "fillCompany", company: "Acme" }, "home"],
+    [{ name: "targets" }, "targets"],
+    [{ name: "outreach" }, "outreach"],
+    [{ name: "applications" }, "applications"],
+    [{ name: "application", id: 7 }, "applications"],
+    [{ name: "data" }, "data"],
+    [{ name: "add", text: "" }, "add"],
+    [{ name: "add", text: "Zoë Ñandú" }, "add"],
+    [{ name: "contact", contactId: 42 }, null],
+    [{ name: "company", company: "Acme" }, null],
+    [{ name: "search", text: "sample" }, null],
+  ];
+
+  test("every page belongs to one bar item, or none", () => {
+    for (const [page, section] of sections) {
+      expect(navSection(page), page.name).toBe(section);
+    }
+  });
+
+  test("every page survives a round trip, in both sources", () => {
+    for (const source of ["mine", "sample"] as const) {
+      for (const [page] of sections) {
+        expect(parseRoute(hashFor(source, page))).toEqual({ source, page });
+      }
+    }
+  });
+
+  test("the bar lists the brief's items in order, Add a person last", () => {
+    expect(NAV_ITEMS.map(([item, label]) => [item, label])).toEqual([
+      ["home", "Your network"],
+      ["targets", "Targets"],
+      ["outreach", "Outreach"],
+      ["applications", "Applications"],
+      ["data", "Your data"],
+      ["add", "Add a person"],
+    ]);
   });
 });

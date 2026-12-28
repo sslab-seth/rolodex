@@ -3,7 +3,8 @@
 // the design rules a unit test can't see:
 //   console errors; sideways scroll; the one accent each screen spec names (06); fonts within
 //   budget (02 §2); the ink focus ring on the five main pages; corners over 16px (circles
-//   exempt); IBM Plex Mono text over 40 characters.
+//   exempt); IBM Plex Mono text over 40 characters; the navigation bar (F-223): present on
+//   every app page but the first run, marking the right item, never the accent.
 // It saves a screenshot of every page and a report to visual-output/ (gitignored).
 //
 //   bun run visual                 builds the app, starts `wrangler dev`, checks, stops it
@@ -145,7 +146,14 @@ const exactH1 = (p: Page, name: string) =>
 async function rules(
   tab: Tab,
   name: string,
-  opts: { scope: string; accent?: string | null; fontBudget: number; pageBudget?: number },
+  opts: {
+    scope: string;
+    accent?: string | null;
+    fontBudget: number;
+    pageBudget?: number;
+    /** The bar item marked current, null for none, false for no bar (the first run). */
+    nav?: string | null | false;
+  },
 ): Promise<void> {
   const p = tab.page;
   where = `${name} ${width(p)}`;
@@ -182,6 +190,8 @@ async function rules(
     );
   }
 
+  if (opts.nav !== undefined) await navRule(p, opts.nav);
+
   const round = await corners(p);
   check("corners", round.length === 0, round.slice(0, 5).join(", "));
 
@@ -208,6 +218,36 @@ async function rules(
 }
 
 const APP = { scope: "#view", fontBudget: BUDGET.appFonts };
+const NAV = 'nav[aria-label="Main"]';
+
+/** The bar: there (or not), at most one current item, the one wanted, and no accent in it. */
+async function navRule(p: Page, want: string | null | false): Promise<void> {
+  const bars = await p.locator(NAV).count();
+  if (want === false) {
+    check("nav", bars === 0, `${bars} bars on a page with none`);
+    return;
+  }
+  check("nav", bars === 1, `${bars} bars`);
+  const current = await p
+    .locator(`${NAV} a[aria-current]`)
+    .evaluateAll((links) => links.map((a) => (a.textContent ?? "").trim()));
+  const wanted = want === null ? [] : [want];
+  check(
+    "nav",
+    current.length === wanted.length && current.every((t, i) => t === wanted[i]),
+    `want ${want === null ? "none" : `"${want}"`} current, found ${current.map((t) => `"${t}"`).join(", ") || "none"}`,
+  );
+  const lit = await accents(p, NAV);
+  check(
+    "nav",
+    lit.length === 0,
+    `${lit.length} accents in the bar${lit.length ? `: ${lit.join(", ")}` : ""}`,
+  );
+}
+
+/** Follows one of the bar's links: a hash change in the same document. */
+const viaBar = (p: Page, label: string) =>
+  p.locator(NAV).getByRole("link", { name: label, exact: true }).click();
 
 // --- Rules run in the page ----------------------------------------------------------------
 
@@ -388,7 +428,7 @@ async function walk(browser: Browser, base: string, w: number): Promise<void> {
   await step("first-run", p, async () => {
     await p.goto(app);
     await exactH1(p, "See who you know, and where");
-    await rules(tab, "first-run", { ...APP, accent: "Choose zip" });
+    await rules(tab, "first-run", { ...APP, accent: "Choose zip", nav: false });
     if (main) await focusWalk(tab);
   });
 
@@ -396,7 +436,9 @@ async function walk(browser: Browser, base: string, w: number): Promise<void> {
   await step("dashboard", p, async () => {
     await p.goto(`${app}#/sample/`);
     await exactH1(p, "Your network");
-    await rules(tab, "dashboard", { ...APP, accent: null });
+    await rules(tab, "dashboard", { ...APP, accent: null, nav: "Your network" });
+    const mark = await p.locator(".wordmark").getAttribute("href");
+    check("wordmark", mark === "#/sample/", `href ${mark}`);
     if (main) await focusWalk(tab);
   });
   await step("company", p, async () => {
@@ -410,7 +452,7 @@ async function walk(browser: Browser, base: string, w: number): Promise<void> {
     const company = (await link.innerText()).trim();
     await link.click();
     await exactH1(p, company);
-    await rules(tab, "company", APP);
+    await rules(tab, "company", { ...APP, nav: null });
     if (main) await focusWalk(tab);
   });
 
@@ -429,7 +471,7 @@ async function walk(browser: Browser, base: string, w: number): Promise<void> {
         (await p.locator("#view h1").innerText()).length < 30;
     }
     if (!found) throw new Error("no sample contact outside outreach in ids 1 to 60");
-    await rules(tab, "contact-start", { ...APP, accent: "Start outreach" });
+    await rules(tab, "contact-start", { ...APP, accent: "Start outreach", nav: null });
     if (main) {
       await focusWalk(tab);
       await p.evaluate(() => {
@@ -445,31 +487,34 @@ async function walk(browser: Browser, base: string, w: number): Promise<void> {
     await p.locator(".outreach-form button[type=submit]").click();
     await p.locator("#status").getByText("Saved:").waitFor();
     await p.locator(".next-step .button.accent").waitFor();
-    await rules(tab, "contact-followup", { ...APP, accent: "Record follow-up" });
+    await rules(tab, "contact-followup", { ...APP, accent: "Record follow-up", nav: null });
 
     await p.locator("#outreach-follow-up").fill(day(7));
     await p.locator(".outreach-form button[type=submit]").click();
     await p.locator(".next-step").waitFor({ state: "hidden" });
-    await rules(tab, "contact-later", { ...APP, accent: null });
+    await rules(tab, "contact-later", { ...APP, accent: null, nav: null });
 
     // Leave the sample as it was.
     await p.getByRole("button", { name: "Stop tracking" }).click();
     await p.locator(".next-step .button").waitFor();
   });
 
-  // Journeys 4 and 5: targets, fill in companies, outreach, your data, applications.
+  // Journeys 4 and 5: targets, fill in companies, outreach, your data, applications, each
+  // reached through the bar. Fill in companies isn't in the bar (the sample isn't thin, so
+  // the dashboard doesn't link it either): it's opened by address, and marks Your network.
   const pages: [string, string, string][] = [
-    ["targets", "targets", "Your target companies"],
-    ["fill", "fill", "Fill in companies"],
-    ["outreach", "outreach", "Outreach"],
-    ["data", "data", "Your data"],
-    ["applications", "applications", "Applications"],
+    ["targets", "Targets", "Your target companies"],
+    ["fill", "", "Fill in companies"],
+    ["outreach", "Outreach", "Outreach"],
+    ["data", "Your data", "Your data"],
+    ["applications", "Applications", "Applications"],
   ];
-  for (const [name, path, h1] of pages) {
+  for (const [name, label, h1] of pages) {
     await step(name, p, async () => {
-      await p.goto(`${app}#/sample/${path}`);
+      if (label) await viaBar(p, label);
+      else await p.goto(`${app}#/sample/${name}`);
       await exactH1(p, h1);
-      await rules(tab, name, APP);
+      await rules(tab, name, { ...APP, nav: label || "Your network" });
     });
   }
   await step("application", p, async () => {
@@ -477,7 +522,14 @@ async function walk(browser: Browser, base: string, w: number): Promise<void> {
     await p.locator("#app-title").fill("Designer");
     await p.getByRole("button", { name: "Record application", exact: true }).click();
     await p.locator(".application h1").waitFor({ timeout: 20_000 });
-    await rules(tab, "application", APP);
+    await rules(tab, "application", { ...APP, nav: "Applications" });
+  });
+
+  // Journey 6: add a person, from the bar.
+  await step("add", p, async () => {
+    await viaBar(p, "Add a person");
+    await exactH1(p, "Add a person");
+    await rules(tab, "add", { ...APP, nav: "Add a person" });
   });
 
   await ctx.close();
@@ -496,7 +548,7 @@ async function phone(browser: Browser, base: string): Promise<void> {
   await step("phone-first-run", p, async () => {
     await p.goto(`${base}/app/`);
     await exactH1(p, "See who you know, and where");
-    await rules(tab, "phone-first-run", { ...APP, accent: "Choose zip" });
+    await rules(tab, "phone-first-run", { ...APP, accent: "Choose zip", nav: false });
     check(
       "phone: Choose folder hidden",
       !(await p.getByRole("button", { name: "Choose folder" }).isVisible()),

@@ -426,9 +426,6 @@ const contactLink = (source: Source, row: { id: number; name: string }) =>
 const companyLink = (source: Source, company: string) =>
   el("a", { href: hashFor(source, { name: "company", company }) }, company);
 
-const backLink = (source: Source) =>
-  el("p", {}, el("a", { href: hashFor(source, { name: "home" }) }, "Back to your network"));
-
 const targetsLink = (source: Source, text: string) =>
   el("a", { href: hashFor(source, { name: "targets" }) }, text);
 
@@ -453,6 +450,75 @@ const addLink = (source: Source, text: string, label: string) =>
 const outreachLink = (source: Source, text: string) =>
   el("a", { href: hashFor(source, { name: "outreach" }) }, text);
 
+// --- Navigation (F-223) ---
+
+export type NavItem = "home" | "targets" | "outreach" | "applications" | "data" | "add";
+
+/** The bar's items, in the design brief's order (03-structure §2). Add a person sits last. */
+export const NAV_ITEMS: readonly (readonly [NavItem, string])[] = [
+  ["home", "Your network"],
+  ["targets", "Targets"],
+  ["outreach", "Outreach"],
+  ["applications", "Applications"],
+  ["data", "Your data"],
+  ["add", "Add a person"],
+];
+
+/** The bar item a page belongs to, or null for pages reached from content (contact, company, search). */
+export function navSection(page: Page): NavItem | null {
+  switch (page.name) {
+    case "home":
+    case "fill":
+    case "fillCompany":
+      return "home";
+    case "targets":
+    case "outreach":
+    case "applications":
+    case "data":
+    case "add":
+      return page.name;
+    case "application":
+      return "applications";
+    case "contact":
+    case "company":
+    case "search":
+      return null;
+  }
+}
+
+const navPage = (item: NavItem): Page =>
+  item === "add" ? { name: "add", text: "" } : { name: item };
+
+/**
+ * The app's navigation bar, drawn by `render()` into `#nav` (never inside a view). The
+ * current item is ink and underlined, never the accent.
+ */
+export function navBar(source: Source, page: Page): HTMLElement {
+  const current = navSection(page);
+  return el(
+    "nav",
+    { "aria-label": "Main" },
+    el(
+      "ul",
+      { class: "nav" },
+      ...NAV_ITEMS.map(([item, label]) =>
+        el(
+          "li",
+          {},
+          el(
+            "a",
+            {
+              href: hashFor(source, navPage(item)),
+              ...(item === current ? { "aria-current": "page" } : {}),
+            },
+            label,
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
 // --- Views ---
 
 export function loadingView(): HTMLElement {
@@ -462,7 +528,7 @@ export function loadingView(): HTMLElement {
 export function startView(importer: HTMLElement): HTMLElement {
   return el(
     "div",
-    {},
+    { "data-first-run": "" },
     heading("See who you know, and where"),
     el(
       "p",
@@ -773,7 +839,6 @@ export function targetsView(
   return el(
     "div",
     { class: "targets" },
-    backLink(source),
     heading("Your target companies"),
     roleWantedForm("search-role", "Role you're after", ROLE_HINT, searchRole, (role) =>
       on.setSearchRole(role),
@@ -911,14 +976,6 @@ export function dashboardView(
     heading("Your network"),
     thinPanel(source, stats, data.fill),
     searchForm(source, ""),
-    el(
-      "p",
-      { class: "add-link" },
-      addLink(source, "", "Add a person"),
-      ...(data.followUps > 0 ? [] : [" · ", outreachLink(source, "Outreach")]),
-      " · ",
-      applicationsLink(source, "Applications"),
-    ),
     data.followUps > 0
       ? section(
           "Follow-ups",
@@ -1266,7 +1323,6 @@ export function dataView(
     "div",
     { class: "your-data" },
     heading("Your data"),
-    backLink(source),
     section(
       "What rolodex stores",
       el(
@@ -1361,7 +1417,6 @@ export function companyView(
   return el(
     "div",
     {},
-    backLink(source),
     heading(company),
     target,
     el("p", {}, fillCompanyLink(source, company)),
@@ -1664,7 +1719,6 @@ export function contactView(
     return el(
       "div",
       {},
-      backLink(source),
       heading("Contact not found"),
       el(
         "p",
@@ -1676,7 +1730,6 @@ export function contactView(
   return el(
     "div",
     {},
-    backLink(source),
     heading(c.name),
     contactRoleLine(c),
     parts.next,
@@ -1733,7 +1786,6 @@ export function searchView(
   return el(
     "div",
     {},
-    backLink(source),
     heading(`Results for “${text}”`),
     searchForm(source, text),
     section(
@@ -1793,7 +1845,6 @@ export function fillView(source: Source, list: FillInList, on: FillActions): HTM
   return el(
     "div",
     { class: "fill" },
-    backLink(source),
     heading("Fill in companies"),
     el(
       "p",
@@ -2105,7 +2156,7 @@ export function addPersonView(
     howKnown: how.value,
   });
   trackForm(form, save, read, async (v) => ((await onSave(v)) ? v : null));
-  return el("div", {}, backLink(source), heading("Add a person"), form);
+  return el("div", {}, heading("Add a person"), form);
 }
 
 /**
@@ -2537,7 +2588,6 @@ export function outreachView(
   return el(
     "div",
     { class: "outreach" },
-    backLink(source),
     heading("Outreach"),
     el(
       "p",
@@ -2859,7 +2909,6 @@ export function applicationsView(
   return el(
     "div",
     { class: "applications" },
-    backLink(source),
     heading("Applications"),
     el(
       "p",
@@ -2973,12 +3022,10 @@ export function applicationView(
   a: Application | null,
   on: ApplicationActions,
 ): HTMLElement {
-  const back = el("p", {}, applicationsLink(source, "Back to applications"));
   if (!a) {
     return el(
       "div",
       {},
-      back,
       heading("Application not found"),
       el("p", {}, "This application isn't in your rolodex. It may have been removed."),
     );
@@ -2986,7 +3033,6 @@ export function applicationView(
   return el(
     "div",
     { class: "application" },
-    back,
     heading(applicationTitle(a)),
     el(
       "p",
@@ -3425,7 +3471,6 @@ export function fillCompanyView(
   return el(
     "div",
     { class: "fill-company" },
-    backLink(source),
     heading(`Who works at ${company}?`),
     section(
       "Paste from LinkedIn",

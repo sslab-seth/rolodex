@@ -56,6 +56,7 @@ import {
   type NameInput,
   type NoteInput,
   nameForm,
+  navBar,
   nextStep,
   nextStepButton,
   noteForm,
@@ -89,6 +90,8 @@ const byId = (id: string): HTMLElement => {
 const view = byId("view");
 const banner = byId("banner");
 const status = byId("status");
+const nav = byId("nav");
+const wordmark = document.querySelector<HTMLAnchorElement>(".wordmark");
 
 const client = new Client(
   () => new Worker(new URL("./worker.js", import.meta.url), { type: "module" }),
@@ -158,6 +161,19 @@ function showBanner(source: Source): void {
         ),
       ),
     );
+  }
+}
+
+/**
+ * The navigation bar (F-223): on every page but the first run, blocked storage and errors.
+ * In the app, the wordmark goes to the dashboard of the data on screen.
+ */
+function showNav(source: Source, page: Page, shown: boolean): void {
+  if (shown) nav.replaceChildren(navBar(source, page));
+  else nav.replaceChildren();
+  if (wordmark) {
+    wordmark.href = hashFor(source, { name: "home" });
+    wordmark.setAttribute("aria-label", "Project Rolodex, your network");
   }
 }
 
@@ -359,8 +375,10 @@ async function render(): Promise<void> {
   const { source, page } = parseRoute(location.hash);
   showBanner(source);
   let next: HTMLElement;
+  let bar = true;
   try {
     if (source === "mine" && storage === null) {
+      showNav(source, page, false);
       view.replaceChildren(loadingView());
       await ensureOpen();
       memoryLost = false;
@@ -368,6 +386,7 @@ async function render(): Promise<void> {
     next = await pageView(source, page);
   } catch (e) {
     if (isCode(e, "WORKER_FAILED")) workerLost();
+    bar = false;
     if (mineTurn !== turn) return;
     if (isCode(e, "STORAGE_UNAVAILABLE")) {
       next = blockedView({ retry, memory: () => void continueInMemory() });
@@ -377,6 +396,7 @@ async function render(): Promise<void> {
   }
   if (mineTurn !== turn) return;
   showBanner(source);
+  showNav(source, page, bar && !next.hasAttribute("data-first-run"));
   showView(next);
 }
 
