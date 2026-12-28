@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import {
   type CompanyCandidate,
+  type Outreach,
+  type OutreachStage,
   openExportBytes,
   openExportFiles,
   type PathReason,
@@ -19,6 +21,7 @@ import {
   hashFor,
   lastBackupText,
   linkedInPeopleSearch,
+  nextStep,
   parseRoute,
   pathStageText,
   profileHref,
@@ -325,7 +328,14 @@ describe("web routes and wording", () => {
       ),
     ).toEqual(["Contacted", "Replied", "Meeting", "Referral", "Applied", "Closed"]);
     expect(followUpText("2026-12-22", "2026-12-22")).toBe("today");
-    expect(followUpText("2026-12-26", "2026-12-28")).toBe("overdue since Dec 26");
+    expect(followUpText("2026-12-26", "2026-12-28")).toBe("due since Dec 26");
+    for (const [day, now] of [
+      ["2026-12-26", "2026-12-28"],
+      ["2026-12-28", "2026-12-28"],
+      ["2026-12-30", "2026-12-28"],
+    ] as const) {
+      expect(followUpText(day, now)).not.toContain("overdue");
+    }
     expect(followUpText("2026-12-28", "2026-12-22")).toBe("Dec 28");
     expect(followUpText(null, "2026-12-22")).toBe("None");
     expect(pathStageText({ stage: "contacted", followUpOn: "2026-12-28", due: false })).toBe(
@@ -335,6 +345,25 @@ describe("web routes and wording", () => {
       "Contacted · follow up today",
     );
     expect(pathStageText({ stage: "meeting", followUpOn: null, due: false })).toBe("Meeting");
+  });
+
+  test("nextStep: start, follow up or nothing", () => {
+    const today = "2026-12-28";
+    const o = (stage: OutreachStage, followUpOn: string | null): Outreach => ({
+      stage,
+      company: null,
+      startedOn: "2026-12-20",
+      stageOn: "2026-12-20",
+      followUpOn,
+      updatedAt: "2026-12-20T00:00:00.000Z",
+      events: [],
+    });
+    expect(nextStep(null, today)).toBe("start");
+    expect(nextStep(o("contacted", today), today)).toBe("followUp");
+    expect(nextStep(o("contacted", "2026-12-26"), today)).toBe("followUp");
+    expect(nextStep(o("contacted", "2027-01-04"), today)).toBeNull();
+    expect(nextStep(o("replied", null), today)).toBeNull();
+    expect(nextStep(o("closed", null), today)).toBeNull();
   });
 
   test("errorText covers BAD_STAGE, BAD_DATE, PITCH_TOO_LONG, NO_OUTREACH", () => {

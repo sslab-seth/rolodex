@@ -46,6 +46,7 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ### Changed
 
+- One primary action per screen (F-222). A person's page shows their next step under their name, as its one vermilion button: *Start outreach*, or *Record follow-up* when a follow-up is due. Outreach and your notes come higher up; job history, and fixing their name, their link, download and delete (under **Manage**), are folded away. The first-run page highlights *Choose zip*, and on a phone offers only the zip. The dashboard puts follow-ups, the reconnect list and possible duplicates first. Follow-ups past their day read "due since", not "overdue since", in the web app and on the command line.
 - A new look for the website and web app (F-220), from the Rolodex design system's light theme: cotton paper and archival ink, with letterpress vermilion kept for one element per view (the home page's "Open rolodex" and, on a person's page, the Save that starts outreach). Buttons and links are ink, errors have their own colour, and follow-up dates are brass. Headings are set in Newsreader, text in Plus Jakarta Sans and table headers in IBM Plex Mono, all self-hosted under the SIL Open Font License; Roboto is gone. Body text is 16px. No words, pages or behaviour changed.
 - Version 0.9.2: the Claude extension can suggest who to reconnect with this week, and skip someone for a week.
 - Version 0.9.1: the Claude extension can list, record and update job applications. A new version number, so the 0.9.0 download keeps its own checksum.

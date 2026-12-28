@@ -396,7 +396,7 @@ describe("cli", () => {
     expect((await run("target", "add", "Acme")).code).toBe(0);
     await run("reach", "Ada Example", "--follow-up", "2026-01-20");
     expect((await run("target", "list")).out).toContain(
-      "  Why Ada Example (contacted, follow-up overdue since Jan 20): ",
+      "  Why Ada Example (contacted, follow-up due since Jan 20): ",
     );
 
     expect((await run("pitch")).out).toContain("No pitch yet.");

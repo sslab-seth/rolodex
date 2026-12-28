@@ -429,12 +429,12 @@ const SHORT_DAY = new Intl.DateTimeFormat("en-US", {
 /** "Dec 28" for 2026-12-28. */
 export const shortDay = (day: string) => SHORT_DAY.format(Date.parse(`${day}T00:00:00Z`));
 
-/** "follow up today", "follow-up overdue since Dec 28" or "follow up Dec 28". */
+/** "follow up today", "follow-up due since Dec 28" or "follow up Dec 28". */
 export function followUpWords(followUpOn: string | null, today: string): string {
   if (followUpOn === null) return "";
   if (followUpOn === today) return "follow up today";
   return followUpOn < today
-    ? `follow-up overdue since ${shortDay(followUpOn)}`
+    ? `follow-up due since ${shortDay(followUpOn)}`
     : `follow up ${shortDay(followUpOn)}`;
 }
 

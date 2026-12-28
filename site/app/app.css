@@ -682,3 +682,49 @@ button.small {
 .reconnect .skipped .button {
   padding: 0.25rem 0.75rem;
 }
+
+/* One primary action per screen (F-222) */
+
+.next-step {
+  margin: 0.75rem 0 1.25rem;
+}
+
+/* Folded sections: a hairline above, no box. The h2 sits in the summary, so the heading
+   outline stays; the summary keeps its disclosure marker and the ink focus ring. */
+.app .fold {
+  border-top: 1px solid var(--line);
+  border-bottom: 0;
+  padding: 1rem 0;
+}
+
+.fold > summary {
+  font-weight: inherit;
+}
+
+.fold > summary h2 {
+  display: inline;
+  margin: 0;
+}
+
+.fold[open] > summary {
+  margin-bottom: 1rem;
+}
+
+.fold-part + .fold-part {
+  margin-top: 1.5rem;
+}
+
+/* Phones get the zip only: a folder can't be picked there, nor a file dropped. */
+.app .pointer-coarse {
+  display: none;
+}
+
+@media (pointer: coarse) {
+  .app .pointer-fine {
+    display: none;
+  }
+
+  .app .pointer-coarse {
+    display: block;
+  }
+}

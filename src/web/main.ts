@@ -56,6 +56,8 @@ import {
   type NameInput,
   type NoteInput,
   nameForm,
+  nextStep,
+  nextStepButton,
   noteForm,
   type OutreachInput,
   outreachSection,
@@ -217,15 +219,12 @@ async function pageView(source: Source, page: Page): Promise<HTMLElement> {
         client.request("applicationsFor", source, { contactId }),
         client.request("applications", source, {}),
       ]);
-      if (!contact) return contactView(source, null, null, null);
-      const role = roleForm(source, contact, (v) => saveRole(source, contact, v));
-      const form = noteForm(source, contact, (v) => saveNote(source, contact, v));
-      return contactView(
-        source,
-        contact,
-        role,
-        form,
-        {
+      if (!contact) return contactView(source, null);
+      return contactView(source, contact, {
+        role: roleForm(source, contact, (v) => saveRole(source, contact, v)),
+        note: noteForm(source, contact, (v) => saveNote(source, contact, v)),
+        next: nextStepFor(contact),
+        people: {
           name: nameForm(source, contact, (v) => saveName(source, contact, v)),
           person: contact.addedByYou
             ? personForm(source, contact, (v) => savePersonDetails(source, contact, v))
@@ -238,15 +237,15 @@ async function pageView(source: Source, page: Page): Promise<HTMLElement> {
           ),
           actions: actionsFor(source, contact),
         },
-        outreachFor(source, contact),
-        contactApplicationsSection(
+        outreach: outreachFor(source, contact),
+        applications: contactApplicationsSection(
           source,
           linked,
           apps.list.applications,
           contactId,
           (id, part) => void linkFromContact(source, contact, id, part),
         ),
-      );
+      });
     }
     case "applications":
       return applicationsView(source, await client.request("applications", source, {}), {
@@ -327,7 +326,7 @@ async function pageView(source: Source, page: Page): Promise<HTMLElement> {
           client.request("dataSummary", source, { today: today() }),
           client.request("reconnect", source, { today: day, limit: 7 }),
         ]);
-      if (source === "mine" && stats.imports.length === 0) return startView(importer());
+      if (source === "mine" && stats.imports.length === 0) return startView(importer(true));
       const thin = isThin(stats);
       const fill = thin ? await client.request("fillInList", source, { limit: 5 }) : null;
       return dashboardView(
@@ -512,11 +511,31 @@ function outreachFor(source: Source, contact: ContactDetail): HTMLElement {
   );
 }
 
-/** Put a saved contact's outreach section in place of the old one, leaving the rest alone. */
+/** The next-step button under a contact's name (F-222). */
+function nextStepFor(contact: ContactDetail): HTMLElement {
+  return nextStepButton(nextStep(contact.outreach, today()), focusOutreach);
+}
+
+/** Bring the outreach field for a next step into view and focus it. */
+function focusOutreach(step: "start" | "followUp"): void {
+  const field = view.querySelector<HTMLElement>(
+    step === "start" ? "#outreach-stage" : "#outreach-follow-up",
+  );
+  if (!field) return;
+  // No smooth scrolling, so reduced motion is honoured.
+  field.scrollIntoView({ block: "center" });
+  field.focus({ preventScroll: true });
+}
+
+/**
+ * Put a saved contact's outreach section and next step in place of the old ones, leaving
+ * the rest alone. Only the stage field takes focus, never the new button.
+ */
 function redrawOutreach(source: Source, saved: ContactDetail, shown: number): void {
   if (shown !== turn) return;
   const node = outreachFor(source, saved);
   view.querySelector(".outreach-section")?.replaceWith(node);
+  view.querySelector(".next-step")?.replaceWith(nextStepFor(saved));
   node.querySelector<HTMLElement>("#outreach-stage")?.focus();
 }
 
@@ -556,9 +575,7 @@ async function saveOutreach(
     if (!saved?.outreach) return null;
     const o = saved.outreach;
     notify([
-      `Saved: ${contact.name}, ${stageText(o.stage).toLowerCase()}${
-        o.followUpOn ? `, follow up ${followUpText(o.followUpOn, today())}` : ""
-      }.`,
+      `Saved: ${contact.name}, ${stageText(o.stage).toLowerCase()}${followUpNote(o.followUpOn)}.`,
     ]);
     redrawOutreach(source, saved, shown);
     return saved;
@@ -566,6 +583,15 @@ async function saveOutreach(
     fail(e);
     return null;
   }
+}
+
+/** ", follow up Dec 28", ", follow up today" or ", follow-up due since Dec 26"; "" with none. */
+function followUpNote(followUpOn: string | null): string {
+  if (followUpOn === null) return "";
+  const day = today();
+  return followUpOn < day
+    ? `, follow-up ${followUpText(followUpOn, day)}`
+    : `, follow up ${followUpText(followUpOn, day)}`;
 }
 
 async function stopOutreach(source: Source, contact: ContactDetail): Promise<void> {
@@ -1280,10 +1306,11 @@ async function downloadPerson(source: Source, contactId: number): Promise<void> 
 
 // --- Import ---
 
-function importer(): HTMLElement {
+/** The importer; `primary` on the first run only, where *Choose zip* is the accent. */
+function importer(primary = false): HTMLElement {
   const slot = el("div");
   slot.className = "importer";
-  slot.append(importerView((files) => void importFrom(() => readPick(files))));
+  slot.append(importerView((files) => void importFrom(() => readPick(files)), primary));
   return slot;
 }
 
@@ -1297,12 +1324,14 @@ const today = () => {
 function askDate(input: ImportInput): void {
   const slot = view.querySelector(".importer");
   if (!slot) return;
+  // Cancel puts back the same importer: with the accent on the first run only.
+  const primary = slot.querySelector(".button.accent") !== null;
   const form = dateView(
     today(),
     (date) => void importFrom(() => input, date),
     () => {
       notify([]);
-      slot.replaceWith(importer());
+      slot.replaceWith(importer(primary));
     },
   );
   slot.replaceChildren(form);

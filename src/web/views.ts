@@ -341,11 +341,20 @@ const dayFormat = new Intl.DateTimeFormat("en-US", {
 });
 const shortDay = (day: string) => dayFormat.format(Date.parse(`${day}T00:00:00Z`));
 
-/** When to follow up: "today", "overdue since Dec 26" or "Dec 28"; "None" when not set. */
+/** When to follow up: "today", "due since Dec 26" or "Dec 28"; "None" when not set. */
 export function followUpText(followUpOn: string | null, today: string): string {
   if (followUpOn === null) return "None";
   if (followUpOn === today) return "today";
-  return followUpOn < today ? `overdue since ${shortDay(followUpOn)}` : shortDay(followUpOn);
+  return followUpOn < today ? `due since ${shortDay(followUpOn)}` : shortDay(followUpOn);
+}
+
+/** The contact page's next step (F-222): start outreach, record a follow-up that is due, or none. */
+export type NextStep = "start" | "followUp" | null;
+
+/** "start" with no outreach; "followUp" when a follow-up is due today or earlier; else null. */
+export function nextStep(o: ContactDetail["outreach"], today: string): NextStep {
+  if (!o) return "start";
+  return o.followUpOn !== null && o.followUpOn <= today ? "followUp" : null;
 }
 
 /** Beside a path into a target: "Contacted · follow up Dec 28", or "… follow up today" when due. */
@@ -508,8 +517,12 @@ export function errorView(e: unknown, retry: () => void): HTMLElement {
   );
 }
 
-/** Drop zone and pickers. Dropping also works anywhere on the page (main.ts). */
-export function importerView(onPick: (files: File[]) => void): HTMLElement {
+/**
+ * Drop zone and pickers. Dropping also works anywhere on the page (main.ts). With `primary`
+ * (the first run only), *Choose zip* is the page's accent. On a touch phone CSS hides the
+ * folder button and the drop line (`.pointer-fine`) and shows the phone line instead.
+ */
+export function importerView(onPick: (files: File[]) => void, primary = false): HTMLElement {
   const picker = (attrs: Record<string, string>) => {
     const input = el("input", { type: "file", hidden: "", ...attrs });
     input.addEventListener("change", () => {
@@ -524,12 +537,18 @@ export function importerView(onPick: (files: File[]) => void): HTMLElement {
   return el(
     "div",
     { class: "drop" },
-    el("p", {}, el("strong", {}, "Drop your LinkedIn export here"), ", as a zip or a folder"),
+    el(
+      "p",
+      { class: "pointer-fine" },
+      el("strong", {}, "Drop your LinkedIn export here"),
+      ", as a zip or a folder",
+    ),
+    el("p", { class: "pointer-coarse" }, "On a phone, choose the zip LinkedIn emailed you."),
     el(
       "div",
       { class: "actions" },
-      button("Choose zip", () => zip.click()),
-      button("Choose folder", () => folder.click(), "button secondary"),
+      button("Choose zip", () => zip.click(), primary ? "button accent" : "button"),
+      button("Choose folder", () => folder.click(), "button secondary pointer-fine"),
     ),
     zip,
     folder,
@@ -911,7 +930,9 @@ export function dashboardView(
           ),
         )
       : null,
+    data.reconnect,
     data.duplicates,
+    data.targets,
     el(
       "dl",
       { class: "totals" },
@@ -919,7 +940,6 @@ export function dashboardView(
       total(stats.contacts, "People in total"),
       total(where.unknown, "Connections with no known company"),
     ),
-    data.targets,
     section(
       "Where your connections work",
       where.companies.length === 0
@@ -936,7 +956,6 @@ export function dashboardView(
             ]),
           ),
     ),
-    data.reconnect,
     section(
       "People you've lost touch with",
       lostTouch.length === 0
@@ -1542,10 +1561,15 @@ export function contactRoleLine(c: ContactDetail): HTMLElement {
   return line;
 }
 
-/** A contact's job history, newest first; the hand-entered role reads "You, {date}". */
+/**
+ * A contact's job history, newest first; the hand-entered role reads "You, {date}". It has
+ * no heading of its own: it sits in the "Job history" fold, and saveRole (main.ts) replaces
+ * `.history` in place, so an open fold stays open.
+ */
 export function historySection(source: Source, c: ContactDetail): HTMLElement {
-  const node = section(
-    "Job history",
+  return el(
+    "div",
+    { class: "history" },
     c.history.length === 0
       ? el("p", {}, "Your exports don't list a job for this person.")
       : table(
@@ -1558,8 +1582,46 @@ export function historySection(source: Source, c: ContactDetail): HTMLElement {
           ]),
         ),
   );
-  node.classList.add("history");
-  return node;
+}
+
+/**
+ * A rarely used section, folded away: `<details>` with the h2 inside its summary, so the
+ * heading outline stays. Starts closed.
+ */
+function fold(title: string, className: string, ...children: Child[]): HTMLElement {
+  return el(
+    "details",
+    { class: `fold ${className}` },
+    el("summary", {}, el("h2", {}, title)),
+    ...children,
+  );
+}
+
+/** A titled part inside a fold. */
+const foldPart = (title: string, ...children: Child[]) =>
+  el("div", { class: "fold-part" }, el("h3", {}, title), ...children);
+
+/**
+ * The contact page's next step under the name (F-222): the page's one vermilion element.
+ * With no step the wrapper is empty and hidden, so main.ts can always replace `.next-step`.
+ */
+export function nextStepButton(
+  step: NextStep,
+  onClick: (step: "start" | "followUp") => void,
+): HTMLElement {
+  const wrap = el("div", { class: "next-step" });
+  if (step === null) {
+    wrap.hidden = true;
+    return wrap;
+  }
+  const b = button(
+    step === "start" ? "Start outreach" : "Record follow-up",
+    () => onClick(step),
+    "button accent",
+  );
+  b.setAttribute("aria-describedby", "outreach-hint");
+  wrap.append(b);
+  return wrap;
 }
 
 /** The contact page's people parts (F-217), built by main.ts. */
@@ -1574,16 +1636,31 @@ export interface PersonParts {
   actions: HTMLElement;
 }
 
+/** The contact page's parts, built by main.ts. */
+export interface ContactParts {
+  /** `roleForm` */
+  role: HTMLElement;
+  /** `noteForm` */
+  note: HTMLElement;
+  people: PersonParts;
+  /** `nextStepButton` */
+  next: HTMLElement;
+  /** `outreachSection` */
+  outreach: HTMLElement;
+  /** `contactApplicationsSection` */
+  applications: HTMLElement;
+}
+
+/**
+ * A person's page: the next step first, then outreach and notes, with job history and the
+ * corrections (name, link, download, delete) folded away (F-222).
+ */
 export function contactView(
   source: Source,
   c: ContactDetail | null,
-  role: HTMLElement | null,
-  note: HTMLElement | null,
-  people: PersonParts | null = null,
-  outreach: HTMLElement | null = null,
-  applications: HTMLElement | null = null,
+  parts: ContactParts | null = null,
 ): HTMLElement {
-  if (!c) {
+  if (!c || !parts) {
     return el(
       "div",
       {},
@@ -1602,16 +1679,23 @@ export function contactView(
     backLink(source),
     heading(c.name),
     contactRoleLine(c),
-    people?.notice ?? null,
+    parts.next,
+    parts.people.notice,
     contactFacts(source, c),
-    role && section("Where they work now", role),
-    outreach,
-    applications,
-    note && section("Your notes", note),
-    historySection(source, c),
-    people && section("Their name", people.name),
-    people?.person ? section("Their link and how you know them", people.person) : null,
-    people && section("Download or delete", people.actions),
+    parts.outreach,
+    section("Your notes", parts.note),
+    section("Where they work now", parts.role),
+    parts.applications,
+    fold("Job history", "history-fold", historySection(source, c)),
+    fold(
+      "Manage",
+      "manage-fold",
+      foldPart("Their name", parts.people.name),
+      parts.people.person
+        ? foldPart("Their link and how you know them", parts.people.person)
+        : null,
+      foldPart("Download or delete", parts.people.actions),
+    ),
   );
 }
 
@@ -2586,8 +2670,7 @@ export function outreachSection(
   };
   const initial = outreachInput(c);
   fill(initial);
-  // Until outreach starts, this Save starts it: the page's one vermilion element.
-  const save = el("button", { type: "submit", class: o ? "button" : "button accent" }, "Save");
+  const save = el("button", { type: "submit", class: "button" }, "Save");
   const form = el(
     "form",
     { class: "outreach-form" },
