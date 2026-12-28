@@ -18,6 +18,7 @@ Start with `README.md` and `docs/ARCHITECTURE.md`. Run `bun run check` before co
 - A web request payload (`src/web/protocol.ts`) never has a field named `id`: every request already carries its own message `id`, which wins. Name it `contactId`, `targetId` and so on.
 - Colours and fonts come from the Rolodex design system artifact (source in `rolodex-vault/design-system/`). A new colour token needs a contrast pair in `tests/site.test.ts`, and `app.css` uses tokens only. Vermilion (`accent`, the `.button.accent` class) marks at most one element per view.
 - In the web app, `hashchange` clears the status line. To navigate and then show a message, use `goAndSay()` (`src/web/main.ts`), not `go()` followed by `notify()`. This includes actions that can run from more than one page (download, delete): `go()` then `notify()` only works when the address doesn't change. `goAndSay` takes an optional `kind` for error lines.
+- The contact page's Job history and Manage are `<details class="fold">` with the h2 in the summary (F-222). `.history` sits inside its fold so `saveRole` replaces it without closing it; Manage's parts are h3s, not `section.panel`s. The next-step button (`.next-step`, the page's one accent) is rebuilt by `redrawOutreach` and never takes focus. Phone-only and pointer-only content uses the `.pointer-coarse` and `.pointer-fine` classes, never `hidden`.
 
 ## Tests
 
@@ -35,3 +36,4 @@ Start with `README.md` and `docs/ARCHITECTURE.md`. Run `bun run check` before co
 - The packed extension depends only on its contents (`scripts/reproducible-zip.ts`, run after `packExtension`): fixed 2020-01-01 local time, mode 0644, sorted names. `tests/reproducible-zip.test.ts` builds twice and compares bytes, so anything that puts a time, path or machine detail into the bundle fails it.
 - `tests/mcp-bundle.test.ts` and `tests/paths.test.ts` also run in GitHub Actions on macOS and Windows (`.github/workflows/extension.yml`). Don't assume POSIX paths or file modes there. Start child processes with `startMcp`, which passes the variables Node needs on Windows.
 - Sample data (`generateExport`) reuses a small pool of first and last names, so most full names are shared. Pick people with a unique name when a test or sample feature needs one name to mean one person.
+- Sample data has no possible duplicates. A browser check that needs them imports a fixture or adds a person by hand.
