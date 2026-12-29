@@ -519,3 +519,28 @@ section.alt {
 details {
   border-bottom: 2px solid var(--ink);
 }
+
+/* On wide screens the page is a centered sheet on an ink desk. Phones and narrow
+   windows keep the full-width page: the edges only show once there's room. */
+@media (min-width: 720px) {
+  html {
+    background: var(--ink);
+  }
+
+  body {
+    max-width: calc(var(--wrap) + 5rem);
+    min-height: 100vh;
+    margin: 0 auto;
+    background: var(--paper);
+  }
+}
+
+@media print {
+  html {
+    background: var(--paper);
+  }
+
+  body {
+    max-width: none;
+  }
+}
