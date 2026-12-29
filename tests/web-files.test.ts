@@ -7,12 +7,15 @@ import {
   autoTick,
   backupCounts,
   bucketOf,
+  bucketWords,
   candidateNote,
   daysApart,
   errorText,
+  everyoneShowing,
   fileSlug,
   foundText,
   hashFor,
+  howHere,
   lastBackupText,
   lastInTouchText,
   linkedInPeopleSearch,
@@ -307,6 +310,21 @@ describe("web routes and wording", () => {
     );
   });
 
+  test("time apart wording: under 30 days and the cumulative buckets (F-232)", () => {
+    expect(bucketWords(0)).toEqual({
+      choice: "Under 30 days",
+      label: "Under 30 days apart",
+      caption: "People in touch in the last 30 days",
+      empty: "No one in the last 30 days.",
+    });
+    expect(bucketWords(90)).toEqual({
+      choice: "90+ days",
+      label: "90 days or more apart",
+      caption: "People 90 days or more apart",
+      empty: "No one at 90 days or more.",
+    });
+  });
+
   test("restoreSummary: last-in-touch days, and one line for the job-search records (F-230)", () => {
     const r = {
       restored: 0,
@@ -448,6 +466,9 @@ describe("navigation", () => {
     [{ name: "contact", contactId: 42 }, null],
     [{ name: "company", company: "Acme" }, null],
     [{ name: "search", text: "sample" }, null],
+    [{ name: "people", page: 1, filter: "" }, "data"],
+    [{ name: "people", page: 3, filter: "" }, "data"],
+    [{ name: "people", page: 2, filter: "Zoë / Ñandú & Co" }, "data"],
   ];
 
   test("every page belongs to one bar item, or none", () => {
@@ -470,5 +491,37 @@ describe("navigation", () => {
       ["data", "Your data"],
       ["add", "Add a person"],
     ]);
+  });
+});
+
+describe("everyone (F-235)", () => {
+  test("routes: #/people, #/people/<page> and #/people/<page>/<filter>", () => {
+    const people = (page: number, filter = "") => ({ name: "people" as const, page, filter });
+    expect(parseRoute("#/people").page).toEqual(people(1));
+    expect(parseRoute("#/people/").page).toEqual(people(1));
+    expect(parseRoute("#/sample/people/4")).toEqual({ source: "sample", page: people(4) });
+    expect(parseRoute("#/people/2/acme").page).toEqual(people(2, "acme"));
+    expect(hashFor("mine", people(1))).toBe("#/people");
+    expect(hashFor("sample", people(2))).toBe("#/sample/people/2");
+    expect(hashFor("mine", people(1, "Zoë"))).toBe("#/people/1/Zo%C3%AB");
+    for (const bad of [
+      "#/people/0",
+      "#/people/-1",
+      "#/people/x",
+      "#/people/1/a/b",
+      "#/people/1/%E0%A4%A",
+      "#/people//acme",
+    ]) {
+      expect(parseRoute(bad).page, bad).toEqual({ name: "home" });
+    }
+  });
+
+  test("wording: showing, and how someone is here", () => {
+    expect(everyoneShowing(100, 100, 1234)).toBe("Showing 101 to 200 of 1,234.");
+    expect(everyoneShowing(0, 3, 3)).toBe("Showing 1 to 3 of 3.");
+    expect(everyoneShowing(500, 0, 3)).toBe("Showing none of 3.");
+    expect(howHere({ isConnection: true, addedByYou: null })).toBe("Connection");
+    expect(howHere({ isConnection: false, addedByYou: "2026-12-01" })).toBe("Added by you");
+    expect(howHere({ isConnection: false, addedByYou: null })).toBe("In your exports");
   });
 });

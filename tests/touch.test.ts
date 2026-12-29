@@ -128,8 +128,9 @@ describe("merge and delete", () => {
 });
 
 describe("timeApart", () => {
-  test("cumulative buckets and counts at 29, 30, 89, 90 and 365 days", () => {
+  test("buckets and counts at 0, 29, 30, 89, 90 and 365 days", () => {
     const at: Record<string, number> = {
+      Zeroday: 0,
       Twentynine: 29,
       Thirty: 30,
       Eightynine: 89,
@@ -142,8 +143,9 @@ describe("timeApart", () => {
     const none = timeApart(db, { today: TODAY });
     expect(none.minDays).toBeNull();
     expect(none.people).toEqual([]);
-    expect(none.known).toBe(5);
+    expect(none.known).toBe(6);
     expect(none.counts).toEqual([
+      { minDays: 0, count: 2 },
       { minDays: 30, count: 4 },
       { minDays: 90, count: 2 },
       { minDays: 180, count: 1 },
@@ -152,6 +154,7 @@ describe("timeApart", () => {
 
     const names = (minDays: number) =>
       timeApart(db, { today: TODAY, minDays }).people.map((p) => p.name.split(" ")[0]);
+    expect(names(0)).toEqual(["Zeroday", "Twentynine"]);
     expect(names(30)).toEqual(["Thirty", "Eightynine", "Ninety", "Yearlong"]);
     expect(names(90)).toEqual(["Ninety", "Yearlong"]);
     expect(names(180)).toEqual(["Yearlong"]);
@@ -168,7 +171,15 @@ describe("timeApart", () => {
     setLastInTouch(db, id, ago(10), TODAY, NOW);
     const after = timeApart(db, { today: TODAY, minDays: 90 });
     expect(after.total).toBe(0);
-    expect(after.counts.every((c) => c.count === 0)).toBe(true);
+    expect(after.counts.map((c) => c.count)).toEqual([1, 0, 0, 0, 0]);
+    expect(timeApart(db, { today: TODAY, minDays: 0 }).people.map((p) => p.id)).toEqual([id]);
+  });
+
+  test("a day after today, from an odd export date, is in no bucket", () => {
+    talked(person("Tomorrow"), addDays(TODAY, 1));
+    const r = timeApart(db, { today: TODAY, minDays: 0 });
+    expect(r.people).toEqual([]);
+    expect(r.counts.every((c) => c.count === 0)).toBe(true);
   });
 
   test("the limit caps the list, not the total; a bad bucket is refused", () => {

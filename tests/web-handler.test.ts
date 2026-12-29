@@ -5,6 +5,7 @@ import type {
   CompanyCandidate,
   ContactDetail,
   DataSummary,
+  Everyone,
   FillInList,
   ImportResult,
   LastInTouch,
@@ -75,7 +76,7 @@ describe("web handler", () => {
     expect((await ok<Stats>({ type: "stats" })).contacts).toBe(10);
     expect((await ok<WhereResult>({ type: "where" })).companies[0]?.company).toBe("Globex");
     const apart = await ok<TimeApart>({ type: "timeApart", today: "2027-06-30" });
-    expect(apart.counts.map((c) => c.minDays)).toEqual([30, 90, 180, 365]);
+    expect(apart.counts.map((c) => c.minDays)).toEqual([0, 30, 90, 180, 365]);
     expect(apart.people).toEqual([]);
 
     const exact = await ok<PersonAt[]>({ type: "whoAt", company: "Acme, Inc.", exact: true });
@@ -266,6 +267,16 @@ describe("web handler", () => {
       (await ok<TimeApart>({ type: "timeApart", today: TODAY }, "sample")).known,
     ).toBeGreaterThan(0);
     expect(opens).toBe(0);
+  });
+
+  test("the sample is dated from the user's today: every time-apart bucket has people (F-234)", async () => {
+    const day = "2027-03-15";
+    const { ok } = setup({ today: () => day });
+    const t = await ok<TimeApart>({ type: "timeApart", today: day }, "sample");
+    expect(t.counts.map((c) => c.minDays)).toEqual([0, 30, 90, 180, 365]);
+    for (const c of t.counts) expect(c.count, `bucket ${c.minDays}`).toBeGreaterThan(0);
+    expect(t.counts[4]?.count ?? 0).toBeLessThan(t.known);
+    expect((await ok<Stats>({ type: "stats" }, "sample")).imports[0]?.exportDate).toBe(day);
   });
 
   test("blocked storage returns STORAGE_UNAVAILABLE until memory is allowed", async () => {
@@ -917,6 +928,10 @@ describe("web client", () => {
     const after = await ok<TimeApart>({ type: "timeApart", today, minDays: 90 });
     expect(after.people.map((p) => p.id)).not.toContain(ada);
     expect(after.total).toBe(at90.total - 1);
+    const recent = await ok<TimeApart>({ type: "timeApart", today, minDays: 0 });
+    expect(recent.minDays).toBe(0);
+    expect(recent.people.map((p) => p.id)).toEqual([ada]);
+    expect(recent.counts[0]).toEqual({ minDays: 0, count: 1 });
     expect(
       (await ok<PersonAt[]>({ type: "whoAt", company: "Acme, Inc.", exact: true }))[0]?.lastInTouch,
     ).toBe("2027-03-20");
@@ -977,5 +992,35 @@ describe("web client", () => {
     }
     expect((await client.request("stats", "sample", {})).contacts).toBeGreaterThan(0);
     expect(workers).toHaveLength(2);
+  });
+});
+
+describe("everyone (F-235)", () => {
+  test("pages, filter and the CSV download, for mine and the sample", async () => {
+    const { ok, importZip } = setup({ today: () => "2027-03-15" });
+    await ok({ type: "open" });
+    await ok(importZip(fixtureZip()));
+    const all = await ok<Everyone>({ type: "everyone" });
+    expect(all.total).toBe(10);
+    expect(all.people.map((p) => p.name)).toEqual(
+      [...all.people.map((p) => p.name)].sort((a, b) => a.localeCompare(b)),
+    );
+    const page = await ok<Everyone>({ type: "everyone", offset: 2, limit: 3 });
+    expect(page.people.map((p) => p.id)).toEqual(all.people.slice(2, 5).map((p) => p.id));
+    const acme = await ok<Everyone>({ type: "everyone", filter: "acme" });
+    expect(acme.people.map((p) => p.name)).toEqual(["Ada Example", "Ben Sample"]);
+    expect(acme.people[0]?.lastInTouch).toBe("2026-12-11");
+
+    const csv = await ok<{ text: string; count: number }>({ type: "everyoneCsv" });
+    expect(csv.count).toBe(10);
+    expect(csv.text.startsWith("\uFEFFFirst name,Last name,Company,")).toBe(true);
+    expect(csv.text).toContain("ada@example.com");
+    expect(csv.text.split("\r\n")).toHaveLength(12); // header, 10 people, final line end
+
+    const sample = await ok<Everyone>({ type: "everyone", limit: 200 }, "sample");
+    expect(sample.total).toBe(180);
+    expect(sample.people).toHaveLength(180);
+    expect((await ok<{ count: number }>({ type: "everyoneCsv" }, "sample")).count).toBe(180);
+    expect((await ok<Everyone>({ type: "everyone" })).total).toBe(10);
   });
 });

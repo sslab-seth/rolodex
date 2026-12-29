@@ -27,9 +27,11 @@ import {
   deletePersonDialog,
   duplicateNotice,
   duplicatesSection,
+  EVERYONE_PAGE,
   el,
   errorText,
   errorView,
+  everyoneView,
   existsNotice,
   type FillActions,
   fileSlug,
@@ -54,6 +56,7 @@ import {
   parseRoute,
   personActions,
   personForm,
+  plural,
   type RoleInput,
   restoreSummary,
   roleForm,
@@ -261,6 +264,14 @@ async function pageView(source: Source, page: Page): Promise<HTMLElement> {
         findNames: (text) => findNames(source, text),
         save: (ids) => saveCompanyFor(source, company, ids),
       });
+    }
+    case "people": {
+      const list = await client.request("everyone", source, {
+        offset: (page.page - 1) * EVERYONE_PAGE,
+        limit: EVERYONE_PAGE,
+        filter: page.filter,
+      });
+      return everyoneView(source, page, list, () => void downloadEveryone(source));
     }
     case "fill":
       return fillPage(source, await client.request("fillInList", source, { limit: FILL_BATCH }));
@@ -655,8 +666,8 @@ function goAndSay(
 }
 
 /** Save a file the user asked for. */
-function saveFile(text: string, name: string): void {
-  const url = URL.createObjectURL(new Blob([text], { type: "application/json" }));
+function saveFile(text: string, name: string, type = "application/json"): void {
+  const url = URL.createObjectURL(new Blob([text], { type }));
   const a = el("a", { href: url, download: name, hidden: "" });
   document.body.append(a);
   a.click();
@@ -834,6 +845,20 @@ async function deletePersonNow(source: Source, c: ContactDetail): Promise<void> 
     busy = false;
   }
   if (lines) goAndSay(source, { name: "home" }, lines);
+}
+
+/** Everyone as a CSV file (F-235). The address doesn't change, so `notify` is enough. */
+async function downloadEveryone(source: Source): Promise<void> {
+  try {
+    await ensureSameData(source);
+    const { text, count } = await client.request("everyoneCsv", source, {});
+    saveFile(text, `rolodex-everyone-${today()}.csv`, "text/csv");
+    notify([
+      `Downloading ${plural(count, "person", "people")}. The file isn't encrypted, and it includes email addresses.`,
+    ]);
+  } catch (e) {
+    fail(e);
+  }
 }
 
 async function downloadPerson(source: Source, contactId: number): Promise<void> {

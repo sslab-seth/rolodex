@@ -19,6 +19,8 @@ import {
   dismissMerge,
   draftMessage,
   editPerson,
+  everyone,
+  everyoneCsv,
   fillInList,
   findTarget,
   formatBytes,
@@ -132,6 +134,7 @@ Usage:
   rolodex undelete <profile-url>
   rolodex merge [<id> <id> [--yes | --not-same]]
   rolodex export-person <who> [file.json]
+  rolodex everyone [--filter "..."] [--limit N] [--offset N] | --csv [file.csv [--yes]]
   rolodex stats
   rolodex data [--open]
   rolodex note <name|profile-url> --text "..." | --clear
@@ -204,6 +207,11 @@ moves it on: applied, screening, interview, offer, accepted, rejected, withdrawn
 no_reply. "rolodex applications --report" shows which way of applying gets you
 interviews. Rolodex keeps stages, dates and links, never the job ad or messages.
 
+"rolodex everyone" lists every person by name, 100 at a time (--limit up to 200,
+--offset to page on), filtered by name or current company. --csv writes everyone to a
+spreadsheet file, whatever the filter, with email addresses where rolodex has them; with
+no file it goes to standard output. Anyone who has the file can read it.
+
 "rolodex data" shows what rolodex stores about your network, where the file is, its
 size and when you last backed it up; --open opens its folder.
 
@@ -254,6 +262,9 @@ const OPTIONS = {
   unlink: { type: "string" },
   remove: { type: "boolean" },
   report: { type: "boolean" },
+  filter: { type: "string" },
+  offset: { type: "string" },
+  csv: { type: "boolean" },
 } as const;
 
 /** Which command-specific flags each command accepts. */
@@ -280,6 +291,7 @@ const COMMAND_FLAGS: Record<string, string[]> = {
   undelete: [],
   merge: ["yes", "not-same"],
   "export-person": [],
+  everyone: ["filter", "limit", "offset", "csv", "yes"],
   reach: ["stage", "on", "company", "follow-up", "no-follow-up", "clear"],
   outreach: ["due", "limit"],
   reconnect: ["limit"],
@@ -290,6 +302,11 @@ const COMMAND_FLAGS: Record<string, string[]> = {
   applications: ["open", "report", "limit"],
 };
 const GLOBAL_FLAGS = new Set(["db", "json", "help", "version"]);
+
+function wholeNumber(value: string, flag: string): number {
+  if (!/^\d+$/.test(value)) throw new UsageError(`--${flag} must be a whole number`);
+  return Number(value);
+}
 
 function positiveInt(value: string | undefined, flag: string): number | undefined {
   if (value === undefined) return undefined;
@@ -1512,6 +1529,61 @@ export async function main(argv: string[], io: Io = defaultIo): Promise<number> 
             `Saved everything rolodex holds about ${person.name} to ${file}.\n` +
             "Anyone who has this file can read it.\n",
         );
+        return 0;
+      }
+      case "everyone": {
+        if (values.csv) {
+          // Everyone, whatever the filter: paging and filtering don't apply to the file.
+          for (const f of ["filter", "limit", "offset"] as const) {
+            if (values[f] !== undefined) throw new UsageError(`--${f} does not apply to --csv`);
+          }
+          const [file, ...extra] = args;
+          if (extra.length > 0 || (file !== undefined && !/\.csv$/i.test(file))) {
+            throw new UsageError("usage: rolodex everyone --csv [file.csv] [--yes]");
+          }
+          db = openDb(dbPath);
+          const { text, count } = everyoneCsv(db);
+          if (file === undefined) {
+            if (json) throw new UsageError("--json does not apply to --csv without a file");
+            io.stdout(text);
+            return 0;
+          }
+          writeBackupFile(file, text, values.yes === true);
+          out(
+            { file, count },
+            () =>
+              `Saved ${count} ${count === 1 ? "person" : "people"} to ${file}.\n` +
+              "It includes email addresses where rolodex has them. Anyone who has this file can read it.\n",
+          );
+          return 0;
+        }
+        if (args.length > 0) throw new UsageError("everyone takes no arguments; use --filter");
+        if (values.yes) throw new UsageError("--yes applies only to --csv with a file");
+        const offset = values.offset === undefined ? 0 : wholeNumber(values.offset, "offset");
+        const limit = positiveInt(values.limit, "limit");
+        if (limit !== undefined && limit > 200) throw new UsageError("--limit can be at most 200");
+        db = openDb(dbPath);
+        const res = everyone(db, { filter: values.filter, offset, limit });
+        out(res, () => {
+          if (res.people.length === 0 && res.offset > 0 && res.total > 0) {
+            return `Showing none of ${res.total.toLocaleString("en-US")}: --offset is past the end.\n`;
+          }
+          if (res.total === 0) {
+            return values.filter ? "No one's name or company has that in it.\n" : "No one yet.\n";
+          }
+          const n = (v: number) => v.toLocaleString("en-US");
+          const showing = `Showing ${n(res.offset + 1)} to ${n(res.offset + res.people.length)} of ${n(res.total)}.`;
+          const next =
+            res.offset + res.people.length < res.total
+              ? ` Next: --offset ${res.offset + res.people.length}`
+              : "";
+          return `${printTable(res.people as unknown as Record<string, unknown>[], [
+            { key: "name", header: "Name" },
+            { key: "company", header: "Company" },
+            { key: "title", header: "Title" },
+            { key: "lastInTouch", header: "Last in touch" },
+          ])}\n${showing}${next}\n`;
+        });
         return 0;
       }
       case "mcp": {

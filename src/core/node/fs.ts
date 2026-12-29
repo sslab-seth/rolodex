@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   allowedName,
@@ -57,10 +57,14 @@ export async function openExport(
   return buildSource(contents.files, sourceName, exportDate, contents.names);
 }
 
-/** Write a new notes file that only the user can read (0600). Never overwrites one. */
-export function writeBackupFile(path: string, text: string): void {
+/**
+ * Write a new file that only the user can read (0600): a notes file, a person's record or the
+ * Everyone CSV. Never overwrites one unless `overwrite` (the command line's --yes).
+ */
+export function writeBackupFile(path: string, text: string, overwrite = false): void {
   try {
-    writeFileSync(path, text, { flag: "wx", mode: 0o600 });
+    writeFileSync(path, text, { flag: overwrite ? "w" : "wx", mode: 0o600 });
+    if (overwrite) chmodSync(path, 0o600); // the mode applies only to a new file
   } catch (e) {
     const code = (e as NodeJS.ErrnoException).code;
     if (code === "EEXIST") throw new UsageError(`file already exists: ${path}`);

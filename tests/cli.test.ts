@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import pkg from "../package.json" with { type: "json" };
 import { main } from "../src/cli/main";
@@ -823,8 +823,8 @@ describe("cli", () => {
     expect(await main(IMPORT, t.io)).toBe(0);
     const cli = ["bun", join(import.meta.dir, "..", "src", "cli", "main.ts"), "mcp"];
     for (const [flags, tools] of [
-      [[], 11],
-      [["--allow-changes"], 23],
+      [[], 12],
+      [["--allow-changes"], 24],
     ] as const) {
       const p = startMcp([...cli, ...flags, "--db", t.dbPath], {});
       await p.initialize();
@@ -892,3 +892,64 @@ async function idOf(
 ): Promise<number> {
   return JSON.parse((await run("show", name, "--json")).out).id;
 }
+
+describe("cli everyone (F-235)", () => {
+  test("text, JSON, paging, filter and the CSV file", async () => {
+    const t = makeIo();
+    await main(IMPORT, t.io);
+    const run = async (...argv: string[]) => {
+      const r = makeIo();
+      r.io.env = t.io.env;
+      const code = await main(argv, r.io);
+      return { code, out: r.out(), err: r.err() };
+    };
+    const text = await run("everyone", "--limit", "3");
+    expect(text.code).toBe(0);
+    expect(text.out).toContain("Name");
+    expect(text.out).toContain("Last in touch");
+    expect(text.out).toContain("Showing 1 to 3 of 10. Next: --offset 3\n");
+
+    const all = JSON.parse((await run("everyone", "--json")).out);
+    expect(all).toMatchObject({ total: 10, offset: 0, limit: 100 });
+    const names = all.people.map((p: { name: string }) => p.name);
+    expect(names).toEqual([...names].sort((a: string, b: string) => a.localeCompare(b)));
+    expect(JSON.stringify(all)).not.toContain("@example.com");
+    const page = JSON.parse((await run("everyone", "--json", "--offset", "8", "--limit", "5")).out);
+    expect(page.people.map((p: { id: number }) => p.id)).toEqual(
+      all.people.slice(8).map((p: { id: number }) => p.id),
+    );
+    const acme = JSON.parse((await run("everyone", "--json", "--filter", "acme")).out);
+    expect(acme.people.map((p: { name: string }) => p.name)).toEqual(["Ada Example", "Ben Sample"]);
+    expect((await run("everyone", "--filter", "nobody here")).out).toBe(
+      "No one's name or company has that in it.\n",
+    );
+    expect((await run("everyone", "--offset", "50")).out).toContain("past the end");
+
+    expect((await run("everyone", "--limit", "201")).code).toBe(2);
+    expect((await run("everyone", "--offset", "-1")).code).toBe(2);
+    expect((await run("everyone", "Ada")).code).toBe(2);
+    expect((await run("everyone", "--yes")).code).toBe(2);
+    expect((await run("everyone", "--csv", "--filter", "acme")).code).toBe(2);
+    expect((await run("everyone", "--csv", "out.txt")).code).toBe(2);
+
+    const stdout = await run("everyone", "--csv");
+    expect(stdout.out.startsWith("\uFEFFFirst name,Last name,Company,Title,Connection,")).toBe(
+      true,
+    );
+    expect(stdout.out).toContain("ada@example.com");
+    expect(stdout.out.split("\r\n")).toHaveLength(12);
+
+    const file = join(tmpDir(), "everyone.csv");
+    const saved = await run("everyone", "--csv", file);
+    expect(saved.out).toBe(
+      `Saved 10 people to ${file}.\nIt includes email addresses where rolodex has them. Anyone who has this file can read it.\n`,
+    );
+    expect(readFileSync(file, "utf8")).toBe(stdout.out);
+    if (process.platform !== "win32") expect(statSync(file).mode & 0o777).toBe(0o600);
+    expect((await run("everyone", "--csv", file)).code).toBe(2); // never overwrites
+    expect(JSON.parse((await run("everyone", "--csv", file, "--yes", "--json")).out)).toEqual({
+      file,
+      count: 10,
+    });
+  });
+});

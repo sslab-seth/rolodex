@@ -40,6 +40,10 @@
       "description": "Companies where your connections work now"
     },
     {
+      "name": "list_everyone",
+      "description": "Everyone in your rolodex by name, filtered by name or company"
+    },
+    {
       "name": "show_contact",
       "description": "One person's job history, contact history, and your note about them"
     },

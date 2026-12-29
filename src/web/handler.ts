@@ -11,12 +11,15 @@ import {
   dismissMerge,
   type ExportSource,
   editPerson,
+  everyone,
+  everyoneCsv,
   fillInList,
   findNamesInText,
   importExport,
   isEmptyBackup,
   lastInTouch,
   lastInTouchById,
+  localDay,
   mergePeople,
   mergeSuggestions,
   openExportBytes,
@@ -42,7 +45,7 @@ import {
   where,
   whoAt,
 } from "../core/index";
-import { generateExport, toZip } from "../sample/generate";
+import { exportNameDay, generateExport, toZip } from "../sample/generate";
 import type {
   Api,
   ApiType,
@@ -59,10 +62,13 @@ export interface HandlerDeps {
   openMine(opts: { memory: boolean }): Promise<BrowserDb>;
   /** Open an empty in-memory database for the sample data. */
   openSample(): Promise<BrowserDb>;
+  /** The user's own day, `YYYY-MM-DD`: the sample is dated from it (F-234). Defaults to `localDay(new Date())`. */
+  today?: () => string;
 }
 
 const SAMPLE = { seed: 203, connections: 180, messages: 700 };
-const SAMPLE_NAME = "Complete_LinkedInDataExport_12-15-2026.zip";
+/** The sample zip's name, which carries its export date: the user's today (F-234). */
+const sampleName = (day: string) => `Complete_LinkedInDataExport_${exportNameDay(day)}.zip`;
 /** Only rolodex's own messages are safe to show; anything else could quote user data. */
 function toReplyError(e: unknown): ReplyError {
   if (e instanceof PersonExistsError) {
@@ -132,8 +138,9 @@ export function createHandler(deps: HandlerDeps): (req: Request) => Promise<Repl
   async function ensureSample(): Promise<BrowserDb> {
     if (sample) return sample;
     const opened = await deps.openSample();
-    const zip = toZip(generateExport(SAMPLE));
-    importExport(opened.db, await openExportBytes(zip, SAMPLE_NAME));
+    const day = (deps.today ?? (() => localDay(new Date())))();
+    const zip = toZip(generateExport({ ...SAMPLE, anchor: day }));
+    importExport(opened.db, await openExportBytes(zip, sampleName(day)));
     sample = opened;
     return opened;
   }
@@ -250,6 +257,10 @@ export function createHandler(deps: HandlerDeps): (req: Request) => Promise<Repl
           record && { text: `${JSON.stringify(record, null, 2)}\n`, name: record.contact.name }
         );
       }
+      case "everyone":
+        return everyone(db, { offset: req.offset, limit: req.limit, filter: req.filter });
+      case "everyoneCsv":
+        return everyoneCsv(db);
     }
   }
 

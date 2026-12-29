@@ -104,12 +104,14 @@ button.danger:hover {
 .drop {
   margin: 1.5rem 0;
   padding: 2rem 1.5rem;
-  background: var(--highlight);
+  background: var(--tint);
   border: 3px dashed var(--ink);
   border-radius: var(--radius);
 }
 
+/* While a file is over it: what is happening now, the highlight's job (F-233). */
 .drop.over {
+  background: var(--highlight);
   border-color: var(--ink);
   border-style: solid;
 }
@@ -164,6 +166,20 @@ textarea:focus-visible {
 .search-row input {
   flex: 1 1 14rem;
   min-width: 0;
+}
+
+/* Everyone: the page count and Previous / Next (F-235) */
+
+.pages {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.5rem 1.5rem;
+  margin: 1rem 0;
+}
+
+.pages p {
+  margin: 0;
 }
 
 /* Role and fill-in fields */

@@ -6,6 +6,7 @@ import type {
   CompanyCandidate,
   ContactDetail,
   DataSummary,
+  Everyone,
   FillInList,
   FillInRow,
   ImportResult,
@@ -36,7 +37,9 @@ export type Page =
   | { name: "company"; company: string }
   | { name: "contact"; contactId: number }
   | { name: "search"; text: string }
-  | { name: "add"; text: string };
+  | { name: "add"; text: string }
+  /** Everyone (F-235): 1-based page, and the filter ("" for none). */
+  | { name: "people"; page: number; filter: string };
 
 export interface Route {
   source: Source;
@@ -45,7 +48,8 @@ export interface Route {
 
 /**
  * `#/`, `#/fill`, `#/fill/<company>`, `#/data`, `#/company/<name>`, `#/contact/<id>`, `#/search/<text>`,
- * `#/add` and `#/add/<name>` (the name prefilled), each also under `#/sample/`. The source
+ * `#/add` and `#/add/<name>` (the name prefilled), `#/people`, `#/people/<page>` and
+ * `#/people/<page>/<filter>` (F-235), each also under `#/sample/`. The source
  * is in the address because contact ids differ between the two databases: Back and reload
  * must not open the wrong person. Anything else, such as an old `#/targets`, `#/outreach` or
  * `#/application/<id>` (F-230), is that source's dashboard, so a bookmark still opens.
@@ -58,6 +62,7 @@ export function parseRoute(hash: string): Route {
   const [name, raw] = parts;
   if ((name === "fill" || name === "data") && !raw) return { source, page: { name } };
   if (name === "add" && !raw && parts.length <= 2) return { source, page: { name, text: "" } };
+  if (name === "people") return peopleRoute(source, parts.slice(1)) ?? home;
   if (parts.length !== 2 || !raw) return home;
   let value: string;
   try {
@@ -74,6 +79,22 @@ export function parseRoute(hash: string): Route {
     return { source, page: { name, contactId: Number(value) } };
   }
   return home;
+}
+
+/** `#/people[/<page>[/<filter>]]`: the page a whole number from 1, the filter any text. */
+function peopleRoute(source: Source, rest: string[]): Route | null {
+  const [p, f, ...extra] = rest;
+  if (extra.length > 0) return null;
+  if (p === undefined || p === "")
+    return f === undefined ? { source, page: { name: "people", page: 1, filter: "" } } : null;
+  if (!/^[1-9]\d{0,6}$/.test(p)) return null;
+  let filter = "";
+  try {
+    filter = f === undefined ? "" : decodeURIComponent(f).trim();
+  } catch {
+    return null;
+  }
+  return { source, page: { name: "people", page: Number(p), filter } };
 }
 
 export function hashFor(source: Source, page: Page): string {
@@ -95,6 +116,10 @@ export function hashFor(source: Source, page: Page): string {
       return `${base}search/${encodeURIComponent(page.text)}`;
     case "add":
       return page.text === "" ? `${base}add` : `${base}add/${encodeURIComponent(page.text)}`;
+    case "people":
+      if (page.filter !== "")
+        return `${base}people/${page.page}/${encodeURIComponent(page.filter)}`;
+      return page.page === 1 ? `${base}people` : `${base}people/${page.page}`;
   }
 }
 
@@ -151,7 +176,7 @@ export function formatDate(iso: string | null): string {
   return Number.isNaN(ms) ? "Unknown" : dateFormat.format(ms);
 }
 
-const plural = (n: number, one: string, many = `${one}s`) =>
+export const plural = (n: number, one: string, many = `${one}s`) =>
   `${number.format(n)} ${n === 1 ? one : many}`;
 
 /** What an import did, as separate lines. */
@@ -332,6 +357,8 @@ export function navSection(page: Page): NavItem | null {
     case "data":
     case "add":
       return page.name;
+    case "people":
+      return "data"; // reached from Your data (F-235)
     case "contact":
     case "company":
     case "search":
@@ -687,11 +714,34 @@ export function lastInTouchText(t: LastInTouch, today: string): string {
   return b === null ? formatDate(t.day) : `${formatDate(t.day)} · ${b}+ days`;
 }
 
+/** The words for one time-apart bucket: 0 is "under 30 days" (F-232), the rest "N+ days". */
+export function bucketWords(minDays: TimeApartBucket): {
+  choice: string;
+  label: string;
+  caption: string;
+  empty: string;
+} {
+  if (minDays === 0) {
+    return {
+      choice: "Under 30 days",
+      label: "Under 30 days apart",
+      caption: "People in touch in the last 30 days",
+      empty: "No one in the last 30 days.",
+    };
+  }
+  return {
+    choice: `${minDays}+ days`,
+    label: `${minDays} days or more apart`,
+    caption: `People ${minDays} days or more apart`,
+    empty: `No one at ${minDays} days or more.`,
+  };
+}
+
 const NO_DATES =
   "No dates yet. They come from message dates in LinkedIn's larger archive, or from a date you set on a person's page.";
 
 /**
- * The dashboard's "Time apart": four cumulative buckets with their counts, none picked when the
+ * The dashboard's "Time apart": under 30 days and four cumulative buckets, with their counts, none picked when the
  * page opens. Picking one lists its people; main.ts redraws `.time-apart` with the answer.
  */
 export function timeApartSection(
@@ -700,25 +750,23 @@ export function timeApartSection(
   onPick: (minDays: TimeApartBucket) => void,
 ): HTMLElement {
   const choices = t.counts.map(({ minDays, count }) => {
+    const w = bucketWords(minDays);
     const b = button(
-      `${minDays}+ days · ${number.format(count)}`,
+      `${w.choice} · ${number.format(count)}`,
       () => onPick(minDays),
       "button secondary choice",
     );
     b.dataset.days = String(minDays);
     b.setAttribute("aria-pressed", String(t.minDays === minDays));
-    b.setAttribute(
-      "aria-label",
-      `${minDays} days or more apart: ${plural(count, "person", "people")}`,
-    );
+    b.setAttribute("aria-label", `${w.label}: ${plural(count, "person", "people")}`);
     return b;
   });
   let list: Child = null;
   if (t.minDays !== null) {
-    const caption = `People ${t.minDays} days or more apart`;
+    const { caption, empty } = bucketWords(t.minDays);
     list =
       t.people.length === 0
-        ? el("p", {}, `No one at ${t.minDays} days or more.`)
+        ? el("p", {}, empty)
         : el(
             "div",
             {},
@@ -997,6 +1045,12 @@ export function dataView(
         item("Deletions remembered", n(s.deletedPeople)),
         item("Imports", n(s.imports)),
       ),
+      el(
+        "p",
+        {},
+        el("a", { href: hashFor(source, { name: "people", page: 1, filter: "" }) }, "See everyone"),
+        " by name, and download them as a spreadsheet.",
+      ),
       s.latestExport ? el("p", {}, `Latest export: ${formatDate(s.latestExport)}.`) : null,
       jobSearch
         ? el(
@@ -1019,6 +1073,13 @@ export function dataView(
             : "Keep your export file, so you can import it again, and download your notes before you close this tab.",
         ),
         el("p", {}, BACKUP_TEXT),
+        el(
+          "p",
+          {},
+          "Notes have their own file. To keep names and details in a spreadsheet, download everyone as CSV from ",
+          el("a", { href: hashFor(source, { name: "people", page: 1, filter: "" }) }, "Everyone"),
+          ".",
+        ),
         el(
           "div",
           { class: "actions" },
@@ -1047,6 +1108,103 @@ export function dataView(
         ),
         el("div", { class: "actions" }, button("Delete my data", on.onDelete, "button danger")),
       ),
+  );
+}
+
+// --- Everyone (F-235) ---
+
+/** People on one page of Everyone. */
+export const EVERYONE_PAGE = 100;
+
+/** "Showing 101 to 200 of 1,234." */
+export function everyoneShowing(offset: number, shown: number, total: number): string {
+  if (shown === 0) return `Showing none of ${number.format(total)}.`;
+  return `Showing ${number.format(offset + 1)} to ${number.format(offset + shown)} of ${number.format(total)}.`;
+}
+
+/** How someone came to be in the rolodex. */
+export const howHere = (p: { isConnection: boolean; addedByYou: string | null }): string =>
+  p.isConnection ? "Connection" : p.addedByYou !== null ? "Added by you" : "In your exports";
+
+/**
+ * Everyone by name (F-235), 100 to a page, with a filter by name or company. The filter and
+ * page are in the address, so Back works. No accent: the download is secondary.
+ */
+export function everyoneView(
+  source: Source,
+  route: { page: number; filter: string },
+  list: Everyone,
+  onDownload: () => void,
+): HTMLElement {
+  const { page, filter } = route;
+  const input = el("input", { type: "search", id: "everyone-filter", autocomplete: "off" });
+  input.value = filter;
+  const form = el(
+    "form",
+    { class: "search", role: "search" },
+    el("label", { for: "everyone-filter" }, "Filter by name or company"),
+    el(
+      "div",
+      { class: "search-row" },
+      input,
+      el("button", { type: "submit", class: "button secondary" }, "Filter"),
+    ),
+  );
+  form.addEventListener("submit", (e) => {
+    e.preventDefault();
+    location.hash = hashFor(source, { name: "people", page: 1, filter: input.value.trim() });
+  });
+  const pages = Math.max(1, Math.ceil(list.total / EVERYONE_PAGE));
+  const pageLink = (to: number, label: string, rel: string) =>
+    el("a", { href: hashFor(source, { name: "people", page: to, filter }), rel }, label);
+  const caption = filter === "" ? "Everyone in your rolodex" : `People matching ${filter}`;
+  return el(
+    "div",
+    { class: "everyone" },
+    heading("Everyone in your rolodex"),
+    el("p", {}, plural(list.total, "person", "people")),
+    form,
+    list.people.length === 0
+      ? el(
+          "p",
+          {},
+          filter !== ""
+            ? "No one's name or company has that in it."
+            : list.total > 0
+              ? "This page is past the end of the list."
+              : "No one yet.",
+        )
+      : table(
+          caption,
+          ["Name", "Company", "Title", "How they're here", "Last in touch"],
+          list.people.map((p) => [
+            contactLink(source, p),
+            p.company ?? "",
+            p.title ?? "",
+            howHere(p),
+            p.lastInTouch === null ? "" : formatDate(p.lastInTouch),
+          ]),
+        ),
+    el(
+      "nav",
+      { class: "pages", "aria-label": "Pages" },
+      el("p", {}, everyoneShowing(list.offset, list.people.length, list.total)),
+      page > 1 ? pageLink(Math.min(page - 1, pages), "Previous", "prev") : null,
+      page < pages ? pageLink(page + 1, "Next", "next") : null,
+    ),
+    section(
+      "Download everyone",
+      el(
+        "p",
+        {},
+        "A spreadsheet (CSV) of everyone, whatever the filter: names, companies, titles, dates, strengths, profile links and email addresses. Notes stay in the notes file.",
+      ),
+      el(
+        "div",
+        { class: "actions" },
+        button("Download everyone (CSV)", onDownload, "button secondary"),
+      ),
+    ),
   );
 }
 

@@ -4,6 +4,7 @@ import type {
   ContactDetail,
   ContactMatch,
   DataSummary,
+  Everyone,
   FillInList,
   ImportResult,
   LastInTouch,
@@ -50,7 +51,7 @@ export interface Api {
   contact: { payload: { contactId: number }; data: ContactDetail | null };
   /**
    * Time apart (F-231) for `today`, the user's own day: every bucket's count, and the people in
-   * `minDays` (30, 90, 180 or 365) when one is picked.
+   * `minDays` (0 for under 30 days, 30, 90, 180 or 365) when one is picked.
    */
   timeApart: { payload: { today: string; minDays?: number; limit?: number }; data: TimeApart };
   /** When the user was last in touch with someone, or null when unknown. */
@@ -140,6 +141,10 @@ export interface Api {
   dismissMerge: { payload: { aId: number; bId: number }; data: null };
   /** Everything rolodex holds about one person, as JSON text, or null if they aren't there. */
   personRecord: { payload: { contactId: number }; data: { text: string; name: string } | null };
+  /** Everyone (F-235), sorted by name: a page of them, filtered by name or current company. */
+  everyone: { payload: { offset?: number; limit?: number; filter?: string }; data: Everyone };
+  /** Everyone as CSV text for a download, whatever the filter, and how many people it holds. */
+  everyoneCsv: { payload: Record<never, never>; data: { text: string; count: number } };
 }
 
 export type ApiType = keyof Api;

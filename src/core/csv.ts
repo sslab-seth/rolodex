@@ -138,3 +138,25 @@ export function readTable(
   }
   return { headers, rows };
 }
+
+/**
+ * One CSV cell for a file the user opens in a spreadsheet. Export text is untrusted: a cell that
+ * starts with `=`, `+`, `-`, `@`, a tab or a carriage return gets a leading `'`, so a
+ * spreadsheet shows it as text and never runs it as a formula. Then RFC 4180 quoting: quotes
+ * around a cell with a comma, a quote or a line break, and quotes doubled.
+ */
+export function csvCell(value: string | number | null): string {
+  if (value === null) return "";
+  let s = String(value);
+  if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
+  return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+}
+
+/**
+ * A CSV file: a UTF-8 byte order mark (so Excel reads accents), a header row, CRLF line ends.
+ * Every cell goes through `csvCell`.
+ */
+export function toCsv(header: string[], rows: (string | number | null)[][]): string {
+  const line = (cells: (string | number | null)[]) => cells.map(csvCell).join(",");
+  return `\uFEFF${[line(header), ...rows.map(line)].join("\r\n")}\r\n`;
+}

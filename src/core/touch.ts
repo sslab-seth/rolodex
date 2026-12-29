@@ -6,8 +6,13 @@ import { displayName } from "./normalize";
 import { cleanDay, daysBetween } from "./outreach";
 import type { SqlDatabase } from "./sql";
 
-/** The time-apart buckets, in days. Cumulative: "90+" includes everyone at 180+ and 365+. */
-export const TIME_APART_BUCKETS = [30, 90, 180, 365] as const;
+/**
+ * The time-apart buckets, in days. 0 means "under 30 days" (0 to 29, F-232) and is the only
+ * bucket that isn't cumulative. The rest are: "90+" includes everyone at 180+ and 365+.
+ */
+export const TIME_APART_BUCKETS = [0, 30, 90, 180, 365] as const;
+/** The top of the "under 30 days" bucket (bucket 0), exclusive. */
+export const RECENT_DAYS = 30;
 export type TimeApartBucket = (typeof TIME_APART_BUCKETS)[number];
 export const MAX_TIME_APART = 500;
 
@@ -43,15 +48,19 @@ export interface TimeApart {
   today: string;
   /** The bucket listed, or null when none was asked for. */
   minDays: TimeApartBucket | null;
-  /** At or over `minDays`, the most recent drift first; empty when `minDays` is null. */
+  /** In the bucket picked (under 30 days for 0, else at or over `minDays`), the most recent drift first; empty when `minDays` is null. */
   people: TimeApartRow[];
   /** How many people the list had before the limit. */
   total: number;
-  /** People at or over each bucket, in `TIME_APART_BUCKETS` order. */
+  /** People in each bucket, in `TIME_APART_BUCKETS` order (0: under 30 days; else at or over). */
   counts: { minDays: TimeApartBucket; count: number }[];
   /** People with any known day: with none, no bucket can fill. */
   known: number;
 }
+
+/** Whether someone `days` apart is in a bucket: under 30 for 0, else at or over it. */
+const inBucket = (days: number, bucket: number): boolean =>
+  bucket === 0 ? days < RECENT_DAYS : days >= bucket;
 
 /** The later of two days, the hand-set one winning a tie. */
 function later(exported: string | null, mine: string | null): LastInTouch | null {
@@ -179,8 +188,9 @@ export function timeApart(
       continue; // not a day: never stored by rolodex, but a damaged file shouldn't break the list
     }
     known++;
-    for (const c of counts) if (days >= c.minDays) c.count++;
-    if (minDays === null || days < minDays) continue;
+    if (days < 0) continue; // after today, from an odd export date: in no bucket
+    for (const c of counts) if (inBucket(days, c.minDays)) c.count++;
+    if (minDays === null || !inBucket(days, minDays)) continue;
     people.push({
       id: r.id,
       name: displayName(r.first_name, r.last_name, r.profile_url),

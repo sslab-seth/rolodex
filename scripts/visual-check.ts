@@ -429,6 +429,17 @@ async function walk(browser: Browser, base: string, w: number): Promise<void> {
     await p.goto(app);
     await exactH1(p, "See who you know, and where");
     await rules(tab, "first-run", { ...APP, accent: "Choose zip", nav: false });
+    // The drop zone is quiet `tint` until a file is over it (F-233).
+    const drop = await p.evaluate(() => {
+      const probe = document.createElement("div");
+      probe.style.background = "var(--tint)";
+      document.body.append(probe);
+      const tint = getComputedStyle(probe).backgroundColor;
+      probe.remove();
+      const zone = document.querySelector(".drop");
+      return { tint, zone: zone ? getComputedStyle(zone).backgroundColor : "none" };
+    });
+    check("drop", drop.zone === drop.tint, `drop zone ${drop.zone}, tint ${drop.tint}`);
     if (main) await focusWalk(tab);
   });
 
@@ -498,8 +509,28 @@ async function walk(browser: Browser, base: string, w: number): Promise<void> {
     });
   }
 
+  // Everyone (F-235): from Your data's link, marked Your data in the bar, no accent. Filter by a
+  // company, then clear it and page on.
+  await step("everyone", p, async () => {
+    await p.locator("#view a", { hasText: "See everyone" }).first().click();
+    await exactH1(p, "Everyone in your rolodex");
+    await p.locator("#view .everyone table").waitFor();
+    await rules(tab, "everyone", { ...APP, accent: null, nav: "Your data" });
+    if (main) await focusWalk(tab);
+    await p.locator("#everyone-filter").fill("Acme");
+    await p.locator("#everyone-filter").press("Enter");
+    await p.waitForURL(/#\/sample\/people\/1\/Acme$/);
+    await p.getByRole("region", { name: "People matching Acme", exact: true }).waitFor();
+    await p.goto(`${app}#/sample/people`);
+    await p.getByRole("region", { name: "Everyone in your rolodex", exact: true }).waitFor();
+    await p.locator("#view a[rel=next]").click();
+    await p.locator("#view .pages p", { hasText: "Showing 101 to" }).waitFor();
+    await rules(tab, "everyone-2", { ...APP, accent: null, nav: "Your data" });
+  });
+
   // Journey 5: time apart (F-231). Dashboard, pick 90+, a person, set a date, and back: they
-  // have left the 90+ list. Nothing is picked when the dashboard opens.
+  // have left the 90+ list and are under 30 days (F-232). Nothing is picked when the dashboard
+  // opens.
   let picked = "";
   await step("time-apart", p, async () => {
     await viaBar(p, "Your network");
@@ -535,6 +566,12 @@ async function walk(browser: Browser, base: string, w: number): Promise<void> {
     await section.locator("table, p:text-is('No one at 90 days or more.')").first().waitFor();
     const still = await section.locator(`a[href="${picked}"]`).count();
     check("time-apart", still === 0, `${picked} still listed at 90+ after a date was set`);
+    await section.locator('[data-days="0"]').click();
+    await section.locator("[data-days='0'][aria-pressed=true]").waitFor();
+    await section.locator("table").waitFor();
+    const recent = await section.locator(`a[href="${picked}"]`).count();
+    check("time-apart", recent === 1, `${picked} not listed under 30 days after a date was set`);
+    await rules(tab, "time-apart-recent", { ...APP, accent: null, nav: "Your network" });
   });
 
   // Journey 6: add a person, from the bar.

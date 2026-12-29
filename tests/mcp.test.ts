@@ -5,6 +5,7 @@ import { openExport } from "../src/core/bun";
 import {
   addTarget,
   deletePerson,
+  everyone,
   fillInList,
   getNote,
   getOutreach,
@@ -45,6 +46,7 @@ afterEach(async () => {
 const READ_TOOLS = [
   "fill_in_list",
   "list_applications",
+  "list_everyone",
   "list_targets",
   "lost_touch",
   "network_stats",
@@ -113,17 +115,17 @@ const ids = (rows: { id: number }[]) => rows.map((r) => r.id);
 const onlyId = (db: SqlDatabase, name: string) => (show(db, name) as { id: number }).id;
 
 describe("tool list", () => {
-  test("eleven read-only tools by default, twenty-three when changes are allowed", async () => {
+  test("twelve read-only tools by default, twenty-four when changes are allowed", async () => {
     const db = await fixtureDb();
     const read = (await (await connect({ db })).listTools()).tools;
-    expect(read).toHaveLength(11);
+    expect(read).toHaveLength(12);
     expect(read.map((t) => t.name).sort()).toEqual(READ_TOOLS);
     for (const t of read) {
       expect(t.annotations).toMatchObject({ readOnlyHint: true, openWorldHint: false });
     }
 
     const all = (await (await connect({ db, allowChanges: true })).listTools()).tools;
-    expect(all).toHaveLength(23);
+    expect(all).toHaveLength(24);
     expect(all.map((t) => t.name).sort()).toEqual([...READ_TOOLS, ...CHANGE_TOOLS].sort());
     for (const t of all.filter((t) => CHANGE_TOOLS.includes(t.name))) {
       expect(t.annotations).toMatchObject({
@@ -916,5 +918,61 @@ describe("people", () => {
     const roNames = (await ro.listTools()).tools.map((t) => t.name);
     expect(roNames).not.toContain("add_person");
     expect(roNames).not.toContain("edit_person");
+  });
+});
+
+describe("list_everyone (F-235)", () => {
+  test("the same list as the core and the command line, field by field, with no email, note or link", async () => {
+    const db = await fixtureDb();
+    const ada = onlyId(db, "Ada");
+    setNote(db, ada, { strength: 5, note: "private words" });
+    const client = await connect({ db });
+
+    const all = await ask(client, "list_everyone");
+    expect(all.total).toBe(10);
+    expect(all.offset).toBe(0);
+    expect(all.shown).toBe(10);
+    expect(ids(all.people)).toEqual(ids(everyone(db).people));
+    for (const p of all.people) {
+      expect(Object.keys(p).sort()).toEqual(
+        ["addedByYou", "company", "connection", "id", "lastInTouch", "name", "title"].sort(),
+      );
+    }
+    expect(JSON.stringify(all)).not.toContain("@");
+    expect(JSON.stringify(all)).not.toContain("private words");
+    expect(JSON.stringify(all)).not.toContain("linkedin.com");
+
+    const page = await ask(client, "list_everyone", { offset: 3, limit: 4 });
+    expect(ids(page.people)).toEqual(ids(all.people.slice(3, 7)));
+    expect(page).toMatchObject({ total: 10, offset: 3, shown: 4 });
+    const acme = await ask(client, "list_everyone", { filter: "acme" });
+    expect(acme.people.map((p: { name: string }) => p.name)).toEqual(["Ada Example", "Ben Sample"]);
+    expect(await ask(client, "list_everyone", { filter: "  " })).toMatchObject({ total: 10 });
+    expect(await ask(client, "list_everyone", { offset: 99 })).toMatchObject({
+      total: 10,
+      shown: 0,
+      people: [],
+    });
+    expect((await call(client, "list_everyone", { limit: 101 })).error).toBe(true);
+    expect((await call(client, "list_everyone", { offset: -1 })).error).toBe(true);
+  });
+
+  test("caps at 100, and says when no export lists companies", async () => {
+    const rows = Array.from(
+      { length: 120 },
+      (_, i) => `Cap,Person${i},https://www.linkedin.com/in/test-cap-${i},,,,01 Jan 2024`,
+    );
+    const db = await fixtureDb(withPeople(rows));
+    const client = await connect({ db });
+    const big = await ask(client, "list_everyone", { limit: 100 });
+    expect(big).toMatchObject({ total: 130, shown: 100 });
+    expect(big.problems ?? []).toEqual([]);
+
+    const thin = await fixtureDb(
+      generateExport({ seed: 7, connections: 20, messages: 5, thin: true }),
+    );
+    const t = await ask(await connect({ db: thin }), "list_everyone");
+    expect(t.total).toBe(20);
+    expect(t.problems?.length).toBe(1);
   });
 });

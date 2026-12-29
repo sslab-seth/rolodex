@@ -15,6 +15,7 @@ import {
   countByName,
   dataSummary,
   editPerson,
+  everyone,
   fillInList,
   findTarget,
   getNote,
@@ -385,6 +386,39 @@ export function createServer(ctx: ServerContext): McpServer {
         shown: companies.length,
         companies,
         connectionsWithoutCompany: all.unknown,
+        ...thinProblem(db),
+      };
+    },
+  );
+
+  tool(
+    "list_everyone",
+    "List everyone",
+    "Every person in the user's rolodex, sorted by name, a page at a time. Filter by part of a " +
+      "name or a current company. Page on with offset while offset + shown is less than total.",
+    {
+      filter: z.string().trim().max(200).default("").describe("Part of a name or a company"),
+      offset: z.number().int().min(0).max(10_000_000).default(0).describe("People to skip"),
+      limit: limit(50, 100),
+    },
+    READ,
+    (db, a) => {
+      const res = everyone(db, { filter: a.filter, offset: a.offset, limit: a.limit });
+      // Field by field: never an email address, a note or a profile link.
+      const people = res.people.map((p) => ({
+        id: p.id,
+        name: p.name,
+        company: p.company,
+        title: p.title,
+        connection: p.isConnection,
+        addedByYou: p.addedByYou,
+        lastInTouch: p.lastInTouch,
+      }));
+      return {
+        total: res.total,
+        offset: res.offset,
+        shown: people.length,
+        people,
         ...thinProblem(db),
       };
     },
