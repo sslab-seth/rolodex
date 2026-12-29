@@ -37,6 +37,7 @@ Start with `README.md` and `docs/ARCHITECTURE.md`. Run `bun run check` before co
 - Tests use synthetic data only.
 - In Playwright checks, after navigating, wait for an element unique to the new page before reading the h1 or any text: the old page stays on screen until the new one renders. The visual check's accent count is the rule: a second vermilion element fails CI.
 - Wait for headings with `exact: true`: a new page's h1 often contains the old one's text ("Who works at Acme?" contains "Acme"), so a loose match returns before the new page renders.
+- `exact: true` isn't enough when the old page has the same heading: the dashboard's Your data panel is an h2 "Your data". On the Your data page, wait for "Where it is".
 - `bun run site:build` (the deploy's build command) packs the Claude extension into `site/download/` with a SHA-256 checksum, and refuses a version that isn't plain `MAJOR.MINOR.PATCH`. Use `bun run mcpb:build` for a dev build.
 - The packed extension depends only on its contents (`scripts/reproducible-zip.ts`, run after `packExtension`): fixed 2020-01-01 local time, mode 0644, sorted names. `tests/reproducible-zip.test.ts` builds twice and compares bytes, so anything that puts a time, path or machine detail into the bundle fails it.
 - `tests/mcp-bundle.test.ts` and `tests/paths.test.ts` also run in GitHub Actions on macOS and Windows (`.github/workflows/extension.yml`). Don't assume POSIX paths or file modes there. Start child processes with `startMcp`, which passes the variables Node needs on Windows.
