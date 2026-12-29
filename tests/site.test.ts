@@ -262,7 +262,6 @@ describe("site", () => {
       ["forest", "tint"],
       ["brass", "paper"],
       ["brass", "tint"],
-      ["brass", "badge"],
       ["ink", "highlight"],
       ["ink-soft", "highlight"],
       ["error", "highlight"],
@@ -286,11 +285,7 @@ describe("site", () => {
         expect(existsSync(join(SITE, rel)), rel).toBe(true);
       }
     }
-    for (const licence of [
-      "Newsreader-OFL.txt",
-      "PlusJakartaSans-OFL.txt",
-      "IBMPlexMono-OFL.txt",
-    ]) {
+    for (const licence of ["PlusJakartaSans-OFL.txt", "IBMPlexMono-OFL.txt"]) {
       expect(existsSync(join(SITE, "fonts", licence)), licence).toBe(true);
     }
     expect(readdirSync(join(SITE, "fonts")).filter((f) => /roboto/i.test(f))).toEqual([]);

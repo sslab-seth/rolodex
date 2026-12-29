@@ -6,9 +6,9 @@
 }
 
 .app h1 {
-  font-size: 1.75rem;
-  line-height: 1.18;
-  letter-spacing: -0.02em;
+  font-size: clamp(2.25rem, 7vw, 3rem);
+  line-height: 1;
+  letter-spacing: -0.04em;
   overflow-wrap: anywhere;
 }
 
@@ -19,7 +19,7 @@
 }
 
 .app h2 {
-  font-size: 1.375rem;
+  font-size: 1.5rem;
 }
 
 .app .panel {
@@ -37,12 +37,12 @@ button.button {
 
 button.secondary {
   background: var(--paper);
-  border-color: var(--line-strong);
+  border-color: var(--ink);
   color: var(--ink);
 }
 
 button.secondary:hover {
-  background: var(--paper);
+  background: var(--highlight);
   border-color: var(--ink);
   color: var(--ink);
 }
@@ -51,6 +51,7 @@ button.danger {
   background: var(--paper);
   border-color: var(--error);
   color: var(--error);
+  box-shadow: 4px 4px 0 var(--error);
 }
 
 button.danger:hover {
@@ -70,8 +71,9 @@ button.danger:hover {
   margin-bottom: 1.5rem;
   padding: 0.75rem 1.25rem;
   background: var(--paper);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
+  border: 2px solid var(--ink);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
 }
 
 .banner p,
@@ -84,16 +86,17 @@ button.danger:hover {
   gap: 0.25rem;
   margin-bottom: 1.5rem;
   padding: 0.75rem 1.25rem;
-  background: var(--tint);
-  border: 1px solid var(--tint);
-  border-radius: var(--radius-sm);
+  background: var(--highlight);
+  border: 2px solid var(--ink);
+  border-radius: var(--radius);
+  font-weight: 600;
 }
 
 .status.error {
   color: var(--error);
   background: var(--paper);
   border-color: var(--error);
-  font-weight: 600;
+  box-shadow: 4px 4px 0 var(--error);
 }
 
 /* Import */
@@ -101,8 +104,8 @@ button.danger:hover {
 .drop {
   margin: 1.5rem 0;
   padding: 2rem 1.5rem;
-  background: var(--tint);
-  border: 1.5px dashed var(--line-strong);
+  background: var(--highlight);
+  border: 3px dashed var(--ink);
   border-radius: var(--radius);
 }
 
@@ -129,9 +132,9 @@ textarea {
   padding: 0.5rem 0.75rem;
   font: inherit;
   color: var(--ink);
-  background: var(--tint);
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-sm);
+  background: var(--paper);
+  border: 2px solid var(--ink);
+  border-radius: var(--radius);
 }
 
 input:not([type="checkbox"], [type="radio"]),
@@ -142,7 +145,7 @@ select {
 input:focus-visible,
 select:focus-visible,
 textarea:focus-visible {
-  border-color: var(--ink);
+  box-shadow: var(--shadow);
 }
 
 ::placeholder {
@@ -264,7 +267,9 @@ button[aria-disabled="true"] {
   margin: 1.5rem 0;
   padding: 1.25rem 1.5rem;
   background: var(--tint);
+  border: 2px solid var(--ink);
   border-radius: var(--radius);
+  box-shadow: var(--shadow);
 }
 
 .thin h2 {
@@ -278,8 +283,9 @@ button[aria-disabled="true"] {
 .fill-card {
   margin: 1.5rem 0;
   padding: 1.5rem;
-  border: 1px solid var(--line);
+  border: 2px solid var(--ink);
   border-radius: var(--radius);
+  box-shadow: var(--shadow);
 }
 
 .fill-card h2 {
@@ -305,22 +311,32 @@ button[aria-disabled="true"] {
 
 .totals > div {
   padding: 1rem 1.25rem;
-  border: 1px solid var(--line);
+  border: 2px solid var(--ink);
   border-radius: var(--radius);
+  box-shadow: var(--shadow);
+}
+
+.totals > div:first-child {
+  background: var(--highlight);
 }
 
 .totals dt,
 .facts dt {
-  color: var(--ink-soft);
-  font-size: 0.9375rem;
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
 }
 
 .totals dd {
   margin: 0;
-  font-family: var(--font-serif);
-  font-size: 1.75rem;
-  font-weight: 600;
-  line-height: 1.18;
+  font-family: var(--font-sans);
+  font-size: 2.75rem;
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: -0.04em;
 }
 
 .facts dd {
@@ -342,21 +358,22 @@ table {
 
 th,
 td {
-  padding: 0.5rem 1rem 0.5rem 0;
+  padding: 0.5rem 1rem 0.5rem 0.5rem;
   text-align: left;
   vertical-align: top;
-  border-bottom: 1px solid var(--line);
+  border-bottom: 2px solid var(--ink);
 }
 
 th {
-  color: var(--ink-soft);
+  color: var(--paper);
+  background: var(--ink);
   font-family: var(--font-mono);
   font-size: 0.75rem;
   font-weight: 500;
   letter-spacing: 0.06em;
   text-transform: uppercase;
   white-space: nowrap;
-  border-bottom-color: var(--line-strong);
+  border-bottom: 0;
 }
 
 td {
@@ -375,15 +392,15 @@ td {
   margin-top: 0.5rem;
 }
 
-/* The navigation bar (F-223). The current page is ink and underlined, never the accent. */
+/* The navigation bar (F-223). The current page is a highlight block, never the accent. */
 .nav {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.25rem 1.25rem;
+  gap: 0.5rem;
   list-style: none;
   margin: 0 0 1.5rem;
-  padding: 0 0 0.5rem;
-  border-bottom: 1px solid var(--line);
+  padding: 0 0 0.75rem;
+  border-bottom: 3px solid var(--ink);
 }
 
 .nav a {
@@ -392,23 +409,26 @@ td {
   min-height: 44px;
   color: var(--ink);
   text-decoration: none;
+  padding: 0 0.75rem;
+  border: 2px solid transparent;
+  font-weight: 700;
 }
 
 .nav a:hover {
-  text-decoration: underline;
+  border-color: var(--ink);
 }
 
 .nav a[aria-current="page"] {
-  font-weight: 600;
-  text-decoration: underline;
-  text-decoration-thickness: 2px;
+  background: var(--highlight);
+  border-color: var(--ink);
 }
 
 .notice {
   margin: 1rem 0;
   padding: 0 1rem;
   background: var(--tint);
-  border-radius: var(--radius-sm);
+  border: 2px solid var(--ink);
+  border-radius: var(--radius);
 }
 
 .notice .button,
@@ -437,8 +457,9 @@ td {
 
 .merge-side {
   padding: 1rem;
-  border: 1px solid var(--line);
+  border: 2px solid var(--ink);
   border-radius: var(--radius);
+  box-shadow: var(--shadow);
 }
 
 .merge-side h3 {
@@ -475,8 +496,9 @@ dialog {
   padding: 1.5rem;
   color: var(--ink);
   background: var(--paper);
-  border: 1px solid var(--line-strong);
+  border: 3px solid var(--ink);
   border-radius: var(--radius);
+  box-shadow: var(--shadow-lg);
 }
 
 dialog::backdrop {
@@ -625,7 +647,9 @@ dialog::backdrop {
   position: sticky;
   bottom: 1rem;
   margin-top: 0.5rem;
-  box-shadow: 0 0 0 0.25rem var(--paper);
+  box-shadow:
+    var(--shadow),
+    0 0 0 0.25rem var(--paper);
 }
 
 /* Applications (F-212): the same stacked fields as the outreach form. */
@@ -679,7 +703,7 @@ button.small {
 
 .reconnect-list li {
   padding: 0.75rem 0;
-  border-top: 1px solid var(--line);
+  border-top: 2px solid var(--ink);
 }
 
 .reconnect-list li:first-child {
@@ -715,10 +739,10 @@ button.small {
   margin: 0.75rem 0 1.25rem;
 }
 
-/* Folded sections: a hairline above, no box. The h2 sits in the summary, so the heading
+/* Folded sections: a heavy ink rule above, no box. The h2 sits in the summary, so the heading
    outline stays; the summary keeps its disclosure marker and the ink focus ring. */
 .app .fold {
-  border-top: 1px solid var(--line);
+  border-top: 3px solid var(--ink);
   border-bottom: 0;
   padding: 1rem 0;
 }
@@ -730,6 +754,8 @@ button.small {
 .fold > summary h2 {
   display: inline;
   margin: 0;
+  text-transform: uppercase;
+  letter-spacing: -0.01em;
 }
 
 .fold[open] > summary {
@@ -753,164 +779,4 @@ button.small {
   .app .pointer-coarse {
     display: block;
   }
-}
-
-/* ---------------------------------------------------------------------------
-   Option 2 (S1 spike): a neo-brutalist direction, see the end of styles.css.
-   --------------------------------------------------------------------------- */
-
-.app h1 {
-  font-size: clamp(2.25rem, 7vw, 3rem);
-  line-height: 1;
-  letter-spacing: -0.04em;
-}
-
-.app h2 {
-  font-size: 1.5rem;
-}
-
-button.secondary,
-button.danger {
-  border-width: 2px;
-}
-
-button.secondary {
-  border-color: var(--ink);
-}
-
-button.secondary:hover {
-  background: var(--highlight);
-  border-color: var(--ink);
-}
-
-button.danger {
-  box-shadow: 4px 4px 0 var(--error);
-}
-
-.banner,
-.fill-card,
-.merge-side,
-.totals > div {
-  border: 2px solid var(--ink);
-  box-shadow: var(--shadow);
-}
-
-.status {
-  background: var(--highlight);
-  border: 2px solid var(--ink);
-  font-weight: 600;
-}
-
-.status.error {
-  border-width: 2px;
-  box-shadow: 4px 4px 0 var(--error);
-}
-
-.drop {
-  background: var(--highlight);
-  border: 3px dashed var(--ink);
-}
-
-input,
-select,
-textarea {
-  background: var(--paper);
-  border: 2px solid var(--ink);
-}
-
-input:focus-visible,
-select:focus-visible,
-textarea:focus-visible {
-  box-shadow: var(--shadow);
-}
-
-.app .panel.thin {
-  border: 2px solid var(--ink);
-  box-shadow: var(--shadow);
-}
-
-.totals > div:first-child {
-  background: var(--highlight);
-}
-
-.totals dt,
-.facts dt {
-  color: var(--ink);
-  font-family: var(--font-mono);
-  font-size: 0.75rem;
-  font-weight: 500;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-}
-
-.totals dd {
-  font-family: var(--font-sans);
-  font-size: 2.75rem;
-  font-weight: 800;
-  line-height: 1;
-  letter-spacing: -0.04em;
-}
-
-th {
-  color: var(--paper);
-  background: var(--ink);
-  padding-left: 0.5rem;
-  border-bottom: 0;
-}
-
-td {
-  padding-left: 0.5rem;
-  border-bottom: 2px solid var(--ink);
-}
-
-/* The current page is a highlight block, never the accent. */
-.nav {
-  gap: 0.5rem;
-  padding-bottom: 0.75rem;
-  border-bottom: 3px solid var(--ink);
-}
-
-.nav a {
-  padding: 0 0.75rem;
-  border: 2px solid transparent;
-  font-weight: 700;
-}
-
-.nav a:hover {
-  border-color: var(--ink);
-  text-decoration: none;
-}
-
-.nav a[aria-current="page"] {
-  background: var(--highlight);
-  border-color: var(--ink);
-  text-decoration: none;
-}
-
-.notice {
-  border: 2px solid var(--ink);
-}
-
-.app .fold {
-  border-top: 3px solid var(--ink);
-}
-
-.fold > summary h2 {
-  text-transform: uppercase;
-  letter-spacing: -0.01em;
-}
-
-.reconnect-list li {
-  border-top: 2px solid var(--ink);
-}
-
-dialog {
-  border: 3px solid var(--ink);
-  box-shadow: var(--shadow-lg);
-}
-
-.fill-company-form .button {
-  box-shadow:
-    var(--shadow),
-    0 0 0 0.25rem var(--paper);
 }
