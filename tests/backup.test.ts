@@ -24,6 +24,7 @@ import {
   RolodexError,
   restoreBackup,
   type SqlDatabase,
+  setLastInTouch,
   setNote,
   setOutreach,
   setPitch,
@@ -81,6 +82,7 @@ test("round trip into an empty database, before and after importing", async () =
     applicationsRestored: 0,
     applicationsKept: 0,
     reconnectSkipsRestored: 0,
+    lastInTouchRestored: 0,
   });
   importExport(fresh, await openExport(FIXTURE_DIR, { exportDate: FIXTURE_DATE }), T3);
   expect(restoreBackup(fresh, text, T3)).toEqual({
@@ -101,6 +103,7 @@ test("round trip into an empty database, before and after importing", async () =
     applicationsRestored: 0,
     applicationsKept: 0,
     reconnectSkipsRestored: 0,
+    lastInTouchRestored: 0,
   });
   expect(JSON.stringify(createBackup(fresh, T2))).toBe(text);
   expect(listTargets(fresh, { now: T2 })).toEqual(listTargets(db, { now: T2 }));
@@ -171,6 +174,7 @@ test("version 1 files still restore", async () => {
     applicationsRestored: 0,
     applicationsKept: 0,
     reconnectSkipsRestored: 0,
+    lastInTouchRestored: 0,
   });
   expect(createBackup(other, T3).roles).toEqual([]);
 });
@@ -232,7 +236,7 @@ describe("untrusted files", () => {
   });
 
   test("refuses a newer version by its own code", () => {
-    expect(code(edit((b) => Object.assign(b, { version: 8 })))).toBe("BACKUP_TOO_NEW");
+    expect(code(edit((b) => Object.assign(b, { version: 9 })))).toBe("BACKUP_TOO_NEW");
   });
 
   test("checks every field", () => {
@@ -312,7 +316,7 @@ describe("version 3: people, names, deletions", () => {
     editPerson(db, idOf(db, "Hal Stub"), { first: "Harold" }, T2);
     deletePerson(db, idOf(db, "Eve Demo"), T2);
     const file = createBackup(db, T3);
-    expect(file.version).toBe(7);
+    expect(file.version).toBe(8);
     expect(file.people).toHaveLength(2);
     expect(file.names).toEqual([
       {
@@ -356,6 +360,7 @@ describe("version 3: people, names, deletions", () => {
       applicationsRestored: 0,
       applicationsKept: 0,
       reconnectSkipsRestored: 0,
+      lastInTouchRestored: 0,
     });
     expect((show(other, "Zoë") as ContactDetail).howKnown).toBe("changed here");
     expect(createBackup(other, T3)).toMatchObject({
@@ -435,7 +440,7 @@ describe("version 4: the roles wanted (F-210)", () => {
   test("v4 round trip keeps search role and target roles", async () => {
     const file = withRoles();
     const parsed = JSON.parse(file);
-    expect(parsed.version).toBe(7);
+    expect(parsed.version).toBe(8);
     expect(parsed.searchRole).toBe("Product Manager");
     expect(parsed.targets).toEqual([
       { name: "Acme, Inc.", createdAt: T1.toISOString(), role: "Staff Engineer" },
@@ -544,6 +549,7 @@ describe("version 5: outreach and the pitch (F-211)", () => {
       applicationsRestored: 0,
       applicationsKept: 0,
       reconnectSkipsRestored: 0,
+      lastInTouchRestored: 0,
     });
     expect(JSON.stringify(createBackup(other, T2))).toBe(file);
   });
@@ -561,6 +567,7 @@ describe("version 5: outreach and the pitch (F-211)", () => {
       applicationsRestored: 0,
       applicationsKept: 0,
       reconnectSkipsRestored: 0,
+      lastInTouchRestored: 0,
     });
     expect(getOutreach(other, idOf(other, "Ada Example"))).toBeNull();
     expect(getPitch(other)).toBeNull();
@@ -580,6 +587,7 @@ describe("version 5: outreach and the pitch (F-211)", () => {
       applicationsRestored: 0,
       applicationsKept: 0,
       reconnectSkipsRestored: 0,
+      lastInTouchRestored: 0,
     });
     expect(getPitch(other)).toBe("Mine.");
     expect(getOutreach(other, ada)).toMatchObject({
@@ -705,6 +713,72 @@ describe("version 7: reconnect skips (F-213)", () => {
   });
 });
 
+describe("version 8: last in touch (F-231)", () => {
+  const withDay = () => {
+    setLastInTouch(db, idOf(db, "Ada Example"), "2026-10-01", "2026-12-17", T2);
+    return JSON.stringify(createBackup(db, T2));
+  };
+  const handSet = (d: SqlDatabase) =>
+    d.get<{ day: string }>("SELECT day FROM last_in_touch WHERE contact_id = $id", {
+      id: idOf(d, "Ada Example"),
+    })?.day ?? null;
+
+  test("v8 round trip keeps the hand-set day", async () => {
+    const file = withDay();
+    expect(JSON.parse(file).lastInTouch).toEqual([
+      { profileKey: "linkedin.com/in/test-ada", day: "2026-10-01", updatedAt: T2.toISOString() },
+    ]);
+    const other = await imported();
+    expect(restoreBackup(other, file, T3).lastInTouchRestored).toBe(1);
+    expect(handSet(other)).toBe("2026-10-01");
+    expect(JSON.stringify(createBackup(other, T2))).toBe(file);
+  });
+
+  test("a v7 file restores with no days", async () => {
+    const v7 = JSON.parse(withDay());
+    v7.version = 7;
+    v7.lastInTouch = "ignored";
+    const other = await imported();
+    expect(restoreBackup(other, JSON.stringify(v7), T3).lastInTouchRestored).toBe(0);
+    expect(handSet(other)).toBeNull();
+  });
+
+  test("keeps the later day", async () => {
+    const file = withDay();
+    const later = await imported();
+    setLastInTouch(later, idOf(later, "Ada Example"), "2026-11-01", "2026-12-17", T1);
+    expect(restoreBackup(later, file, T3).lastInTouchRestored).toBe(0);
+    expect(handSet(later)).toBe("2026-11-01");
+    const earlier = await imported();
+    setLastInTouch(earlier, idOf(earlier, "Ada Example"), "2026-01-01", "2026-12-17", T3);
+    expect(restoreBackup(earlier, file, T3).lastInTouchRestored).toBe(1);
+    expect(handSet(earlier)).toBe("2026-10-01");
+  });
+
+  test("a bad day is BACKUP_ERROR without quoting it", () => {
+    const good = JSON.parse(withDay());
+    const bad = [
+      (b: typeof good) => (b.lastInTouch[0].profileKey = "SECRET"),
+      (b: typeof good) => (b.lastInTouch[0].day = "SECRET"),
+      (b: typeof good) => (b.lastInTouch[0].day = "2026-02-30"),
+      (b: typeof good) => (b.lastInTouch[0].updatedAt = "SECRET"),
+      (b: typeof good) => (b.lastInTouch = {}),
+    ];
+    for (const change of bad) {
+      const b = structuredClone(good);
+      change(b);
+      try {
+        parseBackup(JSON.stringify(b));
+        throw new Error("accepted");
+      } catch (e) {
+        expect(e).toBeInstanceOf(RolodexError);
+        expect((e as RolodexError).code).toBe("BACKUP_ERROR");
+        expect((e as Error).message).not.toContain("SECRET");
+      }
+    }
+  });
+});
+
 describe("isEmptyBackup", () => {
   test("true for a fresh database; false with only outreach, only a deletion, only a search role, only a pitch, or only a skip", async () => {
     expect(isEmptyBackup(createBackup(freshDb().db))).toBe(true);
@@ -723,5 +797,10 @@ describe("isEmptyBackup", () => {
     expect(await withOne((db) => skipReconnect(db, idOf(db, "Ada Example"), "2026-12-21"))).toBe(
       false,
     );
+    expect(
+      await withOne((db) =>
+        setLastInTouch(db, idOf(db, "Ada Example"), "2026-12-01", "2026-12-21"),
+      ),
+    ).toBe(false);
   });
 });

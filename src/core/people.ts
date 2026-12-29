@@ -11,6 +11,7 @@ import { type ContactDetail, showById } from "./queries";
 import { getReconnectSkip, putReconnectSkip, type ReconnectSkip } from "./reconnect";
 import { type ContactRole, cleanCompany, cleanTitle, getRole, oneLine, putRole } from "./roles";
 import type { SqlDatabase } from "./sql";
+import { getHandSetDay, type HandSetDay, putLastInTouch } from "./touch";
 
 export { nameKey } from "./normalize";
 
@@ -27,6 +28,7 @@ export const CONTACT_TABLES: readonly string[] = [
   "outreach_events",
   "application_people",
   "reconnect_skips",
+  "last_in_touch",
 ];
 
 /** Prefix of a hand-added person's `profile_key`. */
@@ -69,7 +71,7 @@ export type PersonApplication = Omit<ApplicationRow, "people" | "open"> & {
 
 export interface PersonRecord {
   format: "rolodex-person";
-  version: 4;
+  version: 5;
   exportedAt: string;
   contact: Omit<ContactDetail, "estimate" | "history" | "outreach">;
   /** Stages and dates of asking them for help (version 2). */
@@ -79,6 +81,8 @@ export interface PersonRecord {
   applications: PersonApplication[];
   /** Skipped on the reconnect list, as stored (version 4); it may have expired. */
   reconnectSkip: ReconnectSkip | null;
+  /** The day you set as last in touch, as stored (version 5). */
+  lastInTouch: HandSetDay | null;
   interactions: { kind: string; direction: string; occurredAt: string }[];
 }
 
@@ -506,6 +510,11 @@ export function mergePeople(
       (a, b) => (a === null ? b : b === null ? a : b.untilDay > a.untilDay ? b : a),
       null,
     );
+    const days = [getHandSetDay(db, kept.id), getHandSetDay(db, other.id)];
+    const touch = days.reduce<HandSetDay | null>(
+      (a, b) => (a === null ? b : b === null ? a : b.day > a.day ? b : a),
+      null,
+    );
     const how = [kept.how_known, other.how_known].filter((s): s is string => !!s).join("; ");
     if (how.length > MAX_HOW_KNOWN_CHARS)
       throw new UsageError("how you know them is too long", "HOW_KNOWN_TOO_LONG");
@@ -514,11 +523,13 @@ export function mergePeople(
     db.run("DELETE FROM contact_roles WHERE contact_id IN ($a, $b)", { a: kept.id, b: other.id });
     db.run("DELETE FROM outreach WHERE contact_id IN ($a, $b)", { a: kept.id, b: other.id });
     db.run("DELETE FROM reconnect_skips WHERE contact_id IN ($a, $b)", { a: kept.id, b: other.id });
+    db.run("DELETE FROM last_in_touch WHERE contact_id IN ($a, $b)", { a: kept.id, b: other.id });
     if (note) putNote(db, kept.id, note);
     if (role) putRole(db, kept.id, role);
     // The other person's events move with the loop below; the unique index drops duplicates.
     if (reach) putOutreach(db, kept.id, { ...reach, events: [] });
     if (skip) putReconnectSkip(db, kept.id, skip);
+    if (touch) putLastInTouch(db, kept.id, touch);
     for (const table of CONTACT_TABLES) {
       db.run(`UPDATE OR IGNORE ${table} SET contact_id = $k WHERE contact_id = $o`, {
         k: kept.id,
@@ -562,7 +573,7 @@ export function personRecord(
   const { estimate: _estimate, history, outreach, ...contact } = found;
   return {
     format: "rolodex-person",
-    version: 4,
+    version: 5,
     exportedAt: now.toISOString(),
     contact,
     history,
@@ -572,6 +583,7 @@ export function personRecord(
       parts: people.filter((p) => p.id === id).map((p) => p.part),
     })),
     reconnectSkip: getReconnectSkip(db, id),
+    lastInTouch: getHandSetDay(db, id),
     interactions: db.all<{ kind: string; direction: string; occurredAt: string }>(
       `SELECT kind, direction, occurred_at AS occurredAt FROM interactions
          WHERE contact_id = $id ORDER BY occurred_at, id`,

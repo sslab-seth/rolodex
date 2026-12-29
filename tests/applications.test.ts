@@ -319,6 +319,7 @@ describe("backup", () => {
       applicationsRestored: 1,
       applicationsKept: 0,
       reconnectSkipsRestored: 0,
+      lastInTouchRestored: 0,
       notFound: ["linkedin.com/in/test-ada"],
     });
     expect(listApplications(other).applications[0]).toMatchObject({
@@ -335,6 +336,7 @@ describe("backup", () => {
       applicationsRestored: 0,
       applicationsKept: 1,
       reconnectSkipsRestored: 0,
+      lastInTouchRestored: 0,
     });
     const after = getApplication(db, b.id);
     expect(after?.stage).toBe("rejected");

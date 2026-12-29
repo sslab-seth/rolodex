@@ -1,32 +1,22 @@
 // Page controller: reads the address, asks the Worker, shows a view.
 import type {
-  Application,
-  ApplicationPerson,
   ContactDetail,
-  Draft,
   FillInList,
+  LastInTouch,
   MergeSuggestion,
-  ReconnectList,
-  ReconnectRow,
+  TimeApartBucket,
 } from "../core/index";
 import { isThin } from "../core/queries";
 import { AppError, Client } from "./client";
 import { readDrop, readPick } from "./files";
 import type { Api, ImportInput, Source } from "./protocol";
 import {
-  type ApplicationEdit,
-  type ApplicationInput,
   addPersonView,
-  applicationsView,
-  applicationTitle,
-  applicationView,
-  appStageText,
   type BrowserStorage,
   backupCounts,
   blockedView,
   button,
   companyView,
-  contactApplicationsSection,
   contactFacts,
   contactRoleLine,
   contactView,
@@ -45,24 +35,19 @@ import {
   fileSlug,
   fillCompanyView,
   fillView,
-  followUpText,
   formatDate,
   hashFor,
   historySection,
   importerView,
   importSummary,
+  lastInTouchSection,
   loadingView,
   mergeDialog,
   type NameInput,
   type NoteInput,
   nameForm,
   navBar,
-  nextStep,
-  nextStepButton,
   noteForm,
-  type OutreachInput,
-  outreachSection,
-  outreachView,
   type Page,
   type PersonDetailsInput,
   type PersonInput,
@@ -70,16 +55,11 @@ import {
   personActions,
   personForm,
   type RoleInput,
-  reconnectSection,
   restoreSummary,
   roleForm,
   searchView,
-  stageText,
   startView,
-  type TargetActions,
-  targetControl,
-  targetsSection,
-  targetsView,
+  timeApartSection,
 } from "./views";
 
 const byId = (id: string): HTMLElement => {
@@ -108,8 +88,6 @@ let busy = false;
 /** Goes up with each render, so a slow reply can't replace a newer view. */
 let turn = 0;
 let firstRender = true;
-/** A selector to focus when the next view is shown, in place of its heading (one view only). */
-let focusNext: string | null = null;
 /** The address of the view on screen, to go back to if the user stays to save a note. */
 let shownHash = location.hash;
 
@@ -129,9 +107,7 @@ function showView(node: HTMLElement): void {
   document.title = `${h1?.textContent ?? "Your network"} | Project Rolodex`;
   // A form field marked for it takes the focus, even on page load. Otherwise leave
   // focus alone on page load, and move it to the heading when the view changes.
-  const wanted = focusNext ? node.querySelector<HTMLElement>(focusNext) : null;
-  focusNext = null;
-  const field = wanted ?? node.querySelector<HTMLElement>("[data-autofocus]");
+  const field = node.querySelector<HTMLElement>("[data-autofocus]");
   if (field) field.focus();
   else if (!firstRender) h1?.focus();
   firstRender = false;
@@ -216,30 +192,24 @@ async function pageView(source: Source, page: Page): Promise<HTMLElement> {
   switch (page.name) {
     case "company": {
       const { company } = page;
-      const [rows, target] = await Promise.all([
-        client.request("whoAt", source, { company, exact: true }),
-        client.request("findTarget", source, { company }),
-      ]);
-      const control = targetControl(
+      return companyView(
         source,
-        target !== null,
-        () => void addCompany(source, company, control),
+        company,
+        await client.request("whoAt", source, { company, exact: true }),
       );
-      return companyView(source, company, rows, control);
     }
     case "contact": {
       const { contactId } = page;
-      const [contact, suggestions, linked, apps] = await Promise.all([
+      const [contact, suggestions, touch] = await Promise.all([
         client.request("contact", source, { contactId }),
         client.request("mergeSuggestions", source, { contactId }),
-        client.request("applicationsFor", source, { contactId }),
-        client.request("applications", source, {}),
+        client.request("lastInTouch", source, { contactId }),
       ]);
       if (!contact) return contactView(source, null);
       return contactView(source, contact, {
         role: roleForm(source, contact, (v) => saveRole(source, contact, v)),
         note: noteForm(source, contact, (v) => saveNote(source, contact, v)),
-        next: nextStepFor(contact),
+        touch: touchFor(source, contact, touch),
         people: {
           name: nameForm(source, contact, (v) => saveName(source, contact, v)),
           person: contact.addedByYou
@@ -253,45 +223,10 @@ async function pageView(source: Source, page: Page): Promise<HTMLElement> {
           ),
           actions: actionsFor(source, contact),
         },
-        outreach: outreachFor(source, contact),
-        applications: contactApplicationsSection(
-          source,
-          linked,
-          apps.list.applications,
-          contactId,
-          (id, part) => void linkFromContact(source, contact, id, part),
-        ),
-      });
-    }
-    case "applications":
-      return applicationsView(source, await client.request("applications", source, {}), {
-        add: (v) => addApplicationFrom(source, v),
-      });
-    case "application": {
-      const app = await client.request("application", source, { applicationId: page.id });
-      return applicationView(source, app, applicationActions(source, app));
-    }
-    case "outreach": {
-      const day = today();
-      const [list, pitch] = await Promise.all([
-        client.request("outreach", source, { today: day }),
-        client.request("pitch", source, {}),
-      ]);
-      return outreachView(source, list, pitch, day, {
-        savePitch: (p) => savePitch(source, p),
       });
     }
     case "add":
       return addPersonView(source, page.text, (v) => savePerson(source, v));
-    case "targets": {
-      const [targets, stats, searchRole] = await Promise.all([
-        client.request("targets", source, { today: today() }),
-        client.request("stats", source, {}),
-        client.request("searchRole", source, {}),
-      ]);
-      const thin = isThin(stats);
-      return targetsView(source, targets, searchRole, targetActions(source, page, thin), thin);
-    }
     case "search": {
       const [found, stats] = await Promise.all([
         client.request("search", source, { text: page.text }),
@@ -331,17 +266,13 @@ async function pageView(source: Source, page: Page): Promise<HTMLElement> {
       return fillPage(source, await client.request("fillInList", source, { limit: FILL_BATCH }));
     case "home": {
       const day = today();
-      const [stats, where, lostTouch, targets, suggestions, outreach, summary, reconnect] =
-        await Promise.all([
-          client.request("stats", source, {}),
-          client.request("where", source, { limit: 25 }),
-          client.request("lostTouch", source, { limit: 10 }),
-          client.request("targets", source, { today: day }),
-          client.request("mergeSuggestions", source, {}),
-          client.request("outreach", source, { today: day, dueOnly: true }),
-          client.request("dataSummary", source, { today: today() }),
-          client.request("reconnect", source, { today: day, limit: 7 }),
-        ]);
+      const [stats, where, apart, suggestions, summary] = await Promise.all([
+        client.request("stats", source, {}),
+        client.request("where", source, { limit: 25 }),
+        client.request("timeApart", source, { today: day }),
+        client.request("mergeSuggestions", source, {}),
+        client.request("dataSummary", source, { today: day }),
+      ]);
       if (source === "mine" && stats.imports.length === 0) return startView(importer(true));
       const thin = isThin(stats);
       const fill = thin ? await client.request("fillInList", source, { limit: 5 }) : null;
@@ -350,12 +281,9 @@ async function pageView(source: Source, page: Page): Promise<HTMLElement> {
         {
           stats,
           where,
-          lostTouch,
-          targets: targetsSection(source, targets, targetActions(source, page, thin)),
+          timeApart: timeApartSection(source, apart, (b) => void pickTimeApart(source, b)),
           fill,
           duplicates: duplicatesSection(source, suggestions, (s) => void reviewMerge(source, s)),
-          followUps: outreach.due,
-          reconnect: reconnectFor(source, reconnect, targets.length > 0),
           summary,
         },
         source === "mine"
@@ -417,7 +345,7 @@ async function continueInMemory(): Promise<void> {
   await render();
 }
 
-// --- Notes and targets ---
+// --- Notes ---
 
 /** Show an error without leaving the view, so nothing typed is lost. */
 function fail(e: unknown): void {
@@ -467,200 +395,58 @@ async function saveRole(
   }
 }
 
-// --- Reconnect this week (F-213) ---
+// --- Time apart (F-231) ---
 
-/** The dashboard's "Reconnect this week" card, wired to skip, undo and start outreach. */
-function reconnectFor(source: Source, list: ReconnectList, hasTargets: boolean): HTMLElement {
-  return reconnectSection(source, list, hasTargets, {
-    onSkip: (row) => void skipReconnect(source, row),
-    onUndo: () => void undoSkips(source),
-    // The person's page opens with the outreach form's first field focused.
-    onStart: () => {
-      focusNext = "#outreach-stage";
-    },
+/**
+ * List one bucket on the dashboard: redraw only the time-apart section, keep the focus on the
+ * button picked, and leave the address alone (the choice isn't stored).
+ */
+async function pickTimeApart(source: Source, minDays: TimeApartBucket): Promise<void> {
+  const shown = turn;
+  try {
+    await ensureSameData(source);
+    const apart = await client.request("timeApart", source, { today: today(), minDays, limit: 50 });
+    if (shown !== turn) return;
+    const node = timeApartSection(source, apart, (b) => void pickTimeApart(source, b));
+    view.querySelector(".time-apart")?.replaceWith(node);
+    node.querySelector<HTMLElement>(`[data-days="${minDays}"]`)?.focus();
+  } catch (e) {
+    fail(e);
+  }
+}
+
+/** The contact page's "Last in touch" section, wired to save and clear. */
+function touchFor(source: Source, contact: ContactDetail, t: LastInTouch | null): HTMLElement {
+  return lastInTouchSection(source, t, today(), {
+    save: (day) => saveLastInTouch(source, contact, day),
+    clear: () => saveLastInTouch(source, contact, null),
   });
 }
 
-/** Skip someone for this week, then redraw the dashboard (same address) and say so. */
-async function skipReconnect(source: Source, row: ReconnectRow): Promise<void> {
-  try {
-    await ensureSameData(source);
-    const { untilDay } = await client.request("skipReconnect", source, {
-      contactId: row.id,
-      today: today(),
-    });
-    await render();
-    notify([
-      `Skipped ${row.name} for this week.${untilDay ? ` They can show again on ${formatDate(untilDay)}.` : ""}`,
-    ]);
-  } catch (e) {
-    fail(e);
-  }
-}
-
-/** Bring back everyone skipped this week. */
-async function undoSkips(source: Source): Promise<void> {
-  try {
-    await ensureSameData(source);
-    const n = await client.request("unskipAllReconnect", source, { today: today() });
-    await render();
-    notify([
-      n === 1
-        ? "1 person is back on the reconnect list."
-        : `${n} people are back on the reconnect list.`,
-    ]);
-  } catch (e) {
-    fail(e);
-  }
-}
-
-// --- Outreach (F-211) ---
-
-/** The contact page's outreach section, wired to save, stop, draft and copy. */
-function outreachFor(source: Source, contact: ContactDetail): HTMLElement {
-  return outreachSection(
-    source,
-    contact,
-    today(),
-    {
-      save: (v, initial) => saveOutreach(source, contact, v, initial),
-      stop: () => void stopOutreach(source, contact),
-      draft: () => draftFor(source, contact),
-    },
-    (text) => void copyDraft(text),
-  );
-}
-
-/** The next-step button under a contact's name (F-222). */
-function nextStepFor(contact: ContactDetail): HTMLElement {
-  return nextStepButton(nextStep(contact.outreach, today()), focusOutreach);
-}
-
-/** Bring the outreach field for a next step into view and focus it. */
-function focusOutreach(step: "start" | "followUp"): void {
-  const field = view.querySelector<HTMLElement>(
-    step === "start" ? "#outreach-stage" : "#outreach-follow-up",
-  );
-  if (!field) return;
-  // No smooth scrolling, so reduced motion is honoured.
-  field.scrollIntoView({ block: "center" });
-  field.focus({ preventScroll: true });
-}
-
-/**
- * Put a saved contact's outreach section and next step in place of the old ones, leaving
- * the rest alone. Only the stage field takes focus, never the new button.
- */
-function redrawOutreach(source: Source, saved: ContactDetail, shown: number): void {
-  if (shown !== turn) return;
-  const node = outreachFor(source, saved);
-  view.querySelector(".outreach-section")?.replaceWith(node);
-  view.querySelector(".next-step")?.replaceWith(nextStepFor(saved));
-  node.querySelector<HTMLElement>("#outreach-stage")?.focus();
-}
-
-async function saveOutreach(
+/** Set or clear the day, then redraw only its section, leaving any unsaved note alone. */
+async function saveLastInTouch(
   source: Source,
   contact: ContactDetail,
-  v: OutreachInput,
-  initial: OutreachInput,
-): Promise<ContactDetail | null> {
+  day: string | null,
+): Promise<LastInTouch | null | undefined> {
   const shown = turn;
-  // Only what changed: an untouched follow-up lets "Contacted" set its own.
-  const stageChanged = v.stage !== "" && v.stage !== initial.stage;
-  const change: Omit<Api["setOutreach"]["payload"], "contactId" | "today"> = {};
-  if (stageChanged) change.stage = v.stage;
-  if (stageChanged && v.on !== "") change.on = v.on;
-  if (v.company !== initial.company) change.company = v.company;
-  if (v.followUp !== initial.followUp) change.followUpOn = v.followUp === "" ? null : v.followUp;
-  if (Object.keys(change).length === 0) {
-    notify([
-      contact.outreach
-        ? "Nothing changed. To record a new stage, choose it from the list."
-        : "Choose a stage first, such as Contacted.",
-    ]);
-    return null;
-  }
-  if (!contact.outreach && !stageChanged) {
-    notify(["Choose a stage first, such as Contacted."], "error");
-    return null;
-  }
   try {
     await ensureSameData(source);
-    const saved = await client.request("setOutreach", source, {
+    const saved = await client.request("setLastInTouch", source, {
       contactId: contact.id,
+      day,
       today: today(),
-      ...change,
     });
-    if (!saved?.outreach) return null;
-    const o = saved.outreach;
     notify([
-      `Saved: ${contact.name}, ${stageText(o.stage).toLowerCase()}${followUpNote(o.followUpOn)}.`,
+      day === null
+        ? `Cleared the date you set for ${contact.name}.`
+        : `Saved: last in touch with ${contact.name} on ${formatDate(day)}.`,
     ]);
-    redrawOutreach(source, saved, shown);
-    return saved;
-  } catch (e) {
-    fail(e);
-    return null;
-  }
-}
-
-/** ", follow up Dec 28", ", follow up today" or ", follow-up due since Dec 26"; "" with none. */
-function followUpNote(followUpOn: string | null): string {
-  if (followUpOn === null) return "";
-  const day = today();
-  return followUpOn < day
-    ? `, follow-up ${followUpText(followUpOn, day)}`
-    : `, follow up ${followUpText(followUpOn, day)}`;
-}
-
-async function stopOutreach(source: Source, contact: ContactDetail): Promise<void> {
-  if (
-    !window.confirm(`Stop tracking outreach with ${contact.name}? Its stage history is removed.`)
-  ) {
-    return;
-  }
-  const shown = turn;
-  try {
-    await ensureSameData(source);
-    const saved = await client.request("clearOutreach", source, { contactId: contact.id });
-    if (!saved) return;
-    notify([`Stopped tracking outreach with ${contact.name}.`]);
-    redrawOutreach(source, saved, shown);
-  } catch (e) {
-    fail(e);
-  }
-}
-
-async function draftFor(source: Source, contact: ContactDetail): Promise<Draft | null> {
-  try {
-    await ensureSameData(source);
-    const d = await client.request("draft", source, { contactId: contact.id });
-    if (d) notify(["Here is a draft. Rolodex doesn't keep or send it."]);
-    return d;
-  } catch (e) {
-    fail(e);
-    return null;
-  }
-}
-
-/** Copy a draft. Without clipboard access (an insecure page, or refused), select it instead. */
-async function copyDraft(text: HTMLTextAreaElement): Promise<void> {
-  try {
-    await navigator.clipboard.writeText(text.value);
-    notify(["Copied the draft. Paste it into your message."]);
-  } catch {
-    text.focus();
-    text.select();
-    notify(["Press Ctrl+C or ⌘C to copy the selected draft."]);
-  }
-}
-
-async function savePitch(source: Source, pitch: string): Promise<string | null | undefined> {
-  try {
-    await ensureSameData(source);
-    const saved = await client.request("setPitch", source, { pitch });
-    notify([saved ? "Saved your pitch." : "Cleared your pitch."]);
+    if (shown === turn) {
+      const node = touchFor(source, contact, saved);
+      view.querySelector(".last-in-touch")?.replaceWith(node);
+      node.querySelector<HTMLElement>("#touch-day")?.focus();
+    }
     return saved;
   } catch (e) {
     fail(e);
@@ -759,113 +545,20 @@ async function saveCompanyFor(source: Source, company: string, ids: number[]): P
   }
 }
 
-/**
- * Change the target list or a role, then redraw only its part of the page and put the focus
- * back on the field used (`focusId`). Resolves to what `run` gave, or undefined if it failed.
- */
-function targetActions(source: Source, page: Page, thin = false): TargetActions {
-  async function change<T>(
-    run: () => Promise<{ line: string; value: T }>,
-    focusId = "add-target",
-  ): Promise<T | undefined> {
-    const shown = turn;
-    try {
-      await ensureSameData(source);
-      const { line, value } = await run();
-      const [targets, searchRole] = await Promise.all([
-        client.request("targets", source, { today: today() }),
-        client.request("searchRole", source, {}),
-      ]);
-      if (shown !== turn) return value; // the user has gone to another view
-      const actions = targetActions(source, page, thin);
-      view
-        .querySelector(".targets")
-        ?.replaceWith(
-          page.name === "targets"
-            ? targetsView(source, targets, searchRole, actions, thin)
-            : targetsSection(source, targets, actions),
-        );
-      notify([line]);
-      document.getElementById(focusId)?.focus();
-      return value;
-    } catch (e) {
-      fail(e);
-      return undefined;
-    }
-  }
-  return {
-    setSearchRole: (role) =>
-      change(async () => {
-        const saved = await client.request("setSearchRole", source, { role });
-        return {
-          line: saved
-            ? `Saved the role you're after: ${saved}.`
-            : "Cleared the role you're after. People are ranked by how well you know them.",
-          value: saved,
-        };
-      }, "search-role"),
-    setTargetRole: (target, role) =>
-      change(async () => {
-        const saved = await client.request("setTargetRole", source, {
-          targetId: target.id,
-          role,
-        });
-        return {
-          line: saved.role
-            ? `${saved.name} is ranked for ${saved.role}.`
-            : `${saved.name} uses the role for your search again.`,
-          value: saved.role,
-        };
-      }, `target-role-${target.id}`),
-    add: (company) =>
-      void change(async () => {
-        const { target, added } = await client.request("addTarget", source, { company });
-        return {
-          line: added
-            ? `Added ${target.name} to your targets.`
-            : `${target.name} is already on your target list.`,
-          value: null,
-        };
-      }),
-    remove: (target) =>
-      void change(async () => {
-        await client.request("removeTarget", source, { targetId: target.id });
-        return { line: `Removed ${target.name} from your targets.`, value: null };
-      }),
-  };
-}
-
-async function addCompany(source: Source, company: string, control: HTMLElement): Promise<void> {
-  try {
-    await ensureSameData(source);
-    const { target } = await client.request("addTarget", source, { company });
-    notify([`Added ${target.name} to your targets.`]);
-    const next = targetControl(source, true, () => {});
-    control.replaceWith(next);
-    next.querySelector("a")?.focus();
-  } catch (e) {
-    fail(e);
-  }
-}
-
 /** Start the download. Resolves to a line saying what happened, and whether a file was made. */
 async function download(): Promise<{ line: string; saved: boolean }> {
   try {
     await ensureSameData("mine");
-    const { text, people, roles, targets, added, empty } = await client.request(
-      "backup",
-      "mine",
-      {},
-    );
+    const { text, people, roles, added, empty } = await client.request("backup", "mine", {});
     if (empty) {
       return {
-        line: "You have nothing to download yet: no notes, companies, targets, outreach or people you added.",
+        line: "You have nothing to download yet: no notes, companies, dates or people you added.",
         saved: false,
       };
     }
     saveFile(text, `rolodex-notes-${today()}.json`);
     return {
-      line: `Downloading ${backupCounts(people, roles, targets, added)}. Check the file is there before you delete anything.`,
+      line: `Downloading ${backupCounts(people, roles, added)}. Check the file is there before you delete anything.`,
       saved: true,
     };
   } catch (e) {
@@ -933,170 +626,6 @@ async function restoreNotes(file: File): Promise<void> {
     fail(e);
   } finally {
     busy = false;
-  }
-}
-
-// --- Applications (F-212) ---
-
-async function addApplicationFrom(source: Source, v: ApplicationInput): Promise<boolean> {
-  try {
-    await ensureSameData(source);
-    const app = await client.request("addApplication", source, { ...v, today: today() });
-    goAndSay(source, { name: "application", id: app.id }, [
-      `Recorded your application: ${applicationTitle(app)}. Link the people behind it below.`,
-    ]);
-    return true;
-  } catch (e) {
-    fail(e);
-    return false;
-  }
-}
-
-/** Redraw an application's page after a change, unless the user has moved on. */
-function redrawApplication(source: Source, app: Application, shown: number, lines: string[]): void {
-  notify(lines);
-  if (shown !== turn) return;
-  const node = applicationView(source, app, applicationActions(source, app));
-  view.replaceChildren(node);
-  node.querySelector<HTMLElement>("h1")?.focus();
-}
-
-function applicationActions(source: Source, app: Application | null) {
-  return {
-    save: (v: ApplicationEdit, initial: ApplicationEdit) =>
-      app ? saveApplication(source, app, v, initial) : Promise.resolve(null),
-    find: (text: string) => findPeople(source, text),
-    link: (contactId: number, part: string) => {
-      if (app) void linkToApplication(source, app, contactId, part);
-    },
-    unlink: (p: ApplicationPerson) => {
-      if (app) void unlinkFromApplication(source, app, p);
-    },
-    remove: () => {
-      if (app) void removeApplicationAsked(source, app);
-    },
-  };
-}
-
-async function saveApplication(
-  source: Source,
-  app: Application,
-  v: ApplicationEdit,
-  initial: ApplicationEdit,
-): Promise<Application | null> {
-  const shown = turn;
-  const change: Omit<Api["setApplication"]["payload"], "applicationId" | "today"> = {};
-  if (v.stage !== initial.stage) {
-    change.stage = v.stage;
-    if (v.on !== "") change.on = v.on;
-  }
-  if (v.channel !== initial.channel) change.channel = v.channel;
-  if (v.jobTitle !== initial.jobTitle) change.jobTitle = v.jobTitle;
-  if (Object.keys(change).length === 0) {
-    notify(["Nothing changed. To record a new stage, choose it from the list."]);
-    return null;
-  }
-  try {
-    await ensureSameData(source);
-    const saved = await client.request("setApplication", source, {
-      applicationId: app.id,
-      today: today(),
-      ...change,
-    });
-    redrawApplication(source, saved, shown, [
-      `Saved: ${applicationTitle(saved)}, ${appStageText(saved.stage).toLowerCase()}.`,
-    ]);
-    return saved;
-  } catch (e) {
-    fail(e);
-    return null;
-  }
-}
-
-async function findPeople(source: Source, text: string) {
-  try {
-    await ensureSameData(source);
-    return (await client.request("search", source, { text })).people;
-  } catch (e) {
-    fail(e);
-    return null;
-  }
-}
-
-async function linkToApplication(
-  source: Source,
-  app: Application,
-  contactId: number,
-  part: string,
-): Promise<void> {
-  const shown = turn;
-  try {
-    await ensureSameData(source);
-    const saved = await client.request("linkApplicationPerson", source, {
-      applicationId: app.id,
-      contactId,
-      part,
-    });
-    const who = saved.people.find((p) => p.id === contactId)?.name ?? "them";
-    redrawApplication(source, saved, shown, [`Linked ${who}.`]);
-  } catch (e) {
-    fail(e);
-  }
-}
-
-async function unlinkFromApplication(
-  source: Source,
-  app: Application,
-  p: ApplicationPerson,
-): Promise<void> {
-  const shown = turn;
-  try {
-    await ensureSameData(source);
-    const saved = await client.request("unlinkApplicationPerson", source, {
-      applicationId: app.id,
-      contactId: p.id,
-    });
-    redrawApplication(source, saved, shown, [`Unlinked ${p.name}. They stay in your rolodex.`]);
-  } catch (e) {
-    fail(e);
-  }
-}
-
-async function removeApplicationAsked(source: Source, app: Application): Promise<void> {
-  if (
-    !window.confirm(
-      `Remove your application for ${applicationTitle(app)}? Its stage history and links go with it. The people stay in your rolodex.`,
-    )
-  ) {
-    return;
-  }
-  try {
-    await ensureSameData(source);
-    await client.request("removeApplication", source, { applicationId: app.id });
-    goAndSay(source, { name: "applications" }, [`Removed ${applicationTitle(app)}.`]);
-  } catch (e) {
-    fail(e);
-  }
-}
-
-async function linkFromContact(
-  source: Source,
-  contact: ContactDetail,
-  id: number,
-  part: string,
-): Promise<void> {
-  try {
-    await ensureSameData(source);
-    const saved = await client.request("linkApplicationPerson", source, {
-      applicationId: id,
-      contactId: contact.id,
-      part,
-    });
-    goAndSay(source, { name: "contact", contactId: contact.id }, [
-      `Linked ${contact.name} to ${applicationTitle(saved)}.`,
-    ]);
-  } catch (e) {
-    fail(e);
   }
 }
 

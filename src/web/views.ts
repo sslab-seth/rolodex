@@ -1,62 +1,37 @@
 // Routes, wording and page rendering. Export text is untrusted: every string
 // reaches the page as a text node or a checked attribute, never as HTML.
 
-import { APPLICATION_CHANNELS, APPLICATION_PARTS, APPLICATION_STAGES } from "../core/applications";
 import { MAX_PASTE_CHARS } from "../core/fillcompany";
 import type {
-  Application,
-  ApplicationChannel,
-  ApplicationList,
-  ApplicationPart,
-  ApplicationPerson,
-  ApplicationRow,
-  ApplicationStage,
-  ChannelReport,
   CompanyCandidate,
   ContactDetail,
-  ContactMatch,
   DataSummary,
-  Draft,
   FillInList,
   FillInRow,
   ImportResult,
-  LostTouchRow,
+  LastInTouch,
   NameMatches,
-  OutreachList,
-  OutreachRow,
-  OutreachStage,
-  PathReason,
-  ReconnectList,
-  ReconnectReason,
-  ReconnectRow,
   RestoreResult,
   Stats,
-  Target,
-  TargetPath,
-  TargetRow,
+  TimeApart,
+  TimeApartBucket,
   WhereResult,
-  WhoAtRow,
 } from "../core/index";
 import { nameKey } from "../core/normalize";
 import { MAX_NOTE_CHARS } from "../core/notes";
-import { MAX_PITCH_CHARS, OUTREACH_STAGES } from "../core/outreach";
 import { MAX_HOW_KNOWN_CHARS, MAX_NAME_CHARS, type MergeSuggestion } from "../core/people";
 import { isThin } from "../core/queries";
 import { MAX_ROLE_CHARS } from "../core/roles";
 import { formatBytes } from "../core/yourdata";
 import { AppError } from "./client";
-import type { SearchResult, Source } from "./protocol";
+import type { PersonAt, SearchResult, Source } from "./protocol";
 
 // --- Routes ---
 
 export type Page =
   | { name: "home" }
-  | { name: "targets" }
   | { name: "fill" }
   | { name: "fillCompany"; company: string }
-  | { name: "outreach" }
-  | { name: "applications" }
-  | { name: "application"; id: number }
   | { name: "data" }
   | { name: "company"; company: string }
   | { name: "contact"; contactId: number }
@@ -69,10 +44,11 @@ export interface Route {
 }
 
 /**
- * `#/`, `#/targets`, `#/fill`, `#/fill/<company>`, `#/outreach`, `#/applications`, `#/application/<id>`, `#/data`, `#/company/<name>`, `#/contact/<id>`, `#/search/<text>`,
+ * `#/`, `#/fill`, `#/fill/<company>`, `#/data`, `#/company/<name>`, `#/contact/<id>`, `#/search/<text>`,
  * `#/add` and `#/add/<name>` (the name prefilled), each also under `#/sample/`. The source
  * is in the address because contact ids differ between the two databases: Back and reload
- * must not open the wrong person.
+ * must not open the wrong person. Anything else, such as an old `#/targets`, `#/outreach` or
+ * `#/application/<id>` (F-230), is that source's dashboard, so a bookmark still opens.
  */
 export function parseRoute(hash: string): Route {
   const parts = hash.replace(/^#\/?/, "").split("/");
@@ -80,15 +56,7 @@ export function parseRoute(hash: string): Route {
   if (source === "sample") parts.shift();
   const home: Route = { source, page: { name: "home" } };
   const [name, raw] = parts;
-  if (
-    (name === "targets" ||
-      name === "fill" ||
-      name === "outreach" ||
-      name === "applications" ||
-      name === "data") &&
-    !raw
-  )
-    return { source, page: { name } };
+  if ((name === "fill" || name === "data") && !raw) return { source, page: { name } };
   if (name === "add" && !raw && parts.length <= 2) return { source, page: { name, text: "" } };
   if (parts.length !== 2 || !raw) return home;
   let value: string;
@@ -102,9 +70,6 @@ export function parseRoute(hash: string): Route {
   if (name === "company") return { source, page: { name, company: value } };
   if (name === "fill") return { source, page: { name: "fillCompany", company: value } };
   if (name === "search") return { source, page: { name, text: value } };
-  if (name === "application" && /^\d{1,15}$/.test(value)) {
-    return { source, page: { name, id: Number(value) } };
-  }
   if (name === "contact" && /^\d{1,15}$/.test(value)) {
     return { source, page: { name, contactId: Number(value) } };
   }
@@ -116,18 +81,10 @@ export function hashFor(source: Source, page: Page): string {
   switch (page.name) {
     case "home":
       return base;
-    case "targets":
-      return `${base}targets`;
     case "fill":
       return `${base}fill`;
     case "fillCompany":
       return `${base}fill/${encodeURIComponent(page.company)}`;
-    case "outreach":
-      return `${base}outreach`;
-    case "applications":
-      return `${base}applications`;
-    case "application":
-      return `${base}application/${page.id}`;
     case "data":
       return `${base}data`;
     case "company":
@@ -173,19 +130,8 @@ const ERROR_TEXT: Record<string, string> = {
     "That notes file was made by a newer version of rolodex. Reload the page to update, then try again.",
   WORKER_FAILED: "Rolodex stopped unexpectedly. Try again, or reload the page.",
   NOT_OPEN: "Rolodex stopped unexpectedly. Try again, or reload the page.",
-  ROLE_EMPTY: "Type a job title, such as Product Manager. Leave it blank to clear it.",
-  ROLE_TOO_LONG: `A role can have up to ${MAX_ROLE_CHARS} characters.`,
-  TARGET_NOT_FOUND: "That company isn't on your target list any more. Reload the page.",
-  BAD_STAGE: "Choose a stage from the list.",
   BAD_DATE: "Use a date like 2026-12-28.",
-  PITCH_TOO_LONG: `Your pitch can have up to ${MAX_PITCH_CHARS} characters. One or two sentences is plenty.`,
-  NO_OUTREACH: "Choose a stage first, such as Contacted.",
-  COMPANY_REQUIRED: "Type the company you applied to.",
-  BAD_APPLICATION_STAGE: "Choose a stage from the list.",
-  BAD_CHANNEL: "Choose how you applied from the list.",
-  BAD_PART: "Choose what they did from the list.",
-  NO_APPLICATION: "That application isn't in your rolodex any more. It may have been removed.",
-  TOO_MANY_PEOPLE: "An application can have up to 20 people linked.",
+  DAY_IN_FUTURE: "That date is after today. Choose today or an earlier day.",
   PASTE_TOO_LARGE: "That's more text than one page of results. Paste one page at a time.",
 };
 
@@ -227,28 +173,23 @@ export function importSummary(r: ImportResult): string[] {
 }
 
 /**
- * What a notes file holds: "notes on 3 people, companies for 2 people and 1 target",
- * plus ", and 2 people you added" when there are any.
+ * What a notes file holds: "notes on 3 people and companies for 2 people", plus ", and 2 people
+ * you added" when there are any. Targets, outreach and applications go in the file too, but the
+ * web app doesn't show them (F-230).
  */
-export function backupCounts(people: number, roles: number, targets: number, added = 0): string {
-  const base = `notes on ${plural(people, "person", "people")}, companies for ${plural(roles, "person", "people")} and ${plural(targets, "target")}`;
+export function backupCounts(people: number, roles: number, added = 0): string {
+  const base = `notes on ${plural(people, "person", "people")} and companies for ${plural(roles, "person", "people")}`;
   return added > 0 ? `${base}, and ${plural(added, "person", "people")} you added` : base;
 }
 
 /** What a restore did, as separate lines. */
 export function restoreSummary(r: RestoreResult): string[] {
   const lines = [
-    `Restored notes for ${plural(r.restored, "person", "people")}, companies for ${plural(r.rolesRestored, "person", "people")} and added ${plural(r.targetsAdded, "target")}.`,
+    `Restored notes for ${plural(r.restored, "person", "people")} and companies for ${plural(r.rolesRestored, "person", "people")}.`,
   ];
   if (r.kept + r.rolesKept > 0) {
     lines.push(
       `Kept what you already had for ${plural(r.kept + r.rolesKept, "note or company", "notes or companies")}, because it's the same or newer.`,
-    );
-  }
-  if (r.searchRoleRestored) lines.push("Restored the role you're after.");
-  if (r.rolesForTargets > 0) {
-    lines.push(
-      `Restored the role you're after at ${plural(r.rolesForTargets, "target company", "target companies")}.`,
     );
   }
   if (r.peopleAdded > 0) {
@@ -262,16 +203,21 @@ export function restoreSummary(r: RestoreResult): string[] {
       `Removed ${plural(r.peopleDeleted, "person", "people")} you had deleted, as the file says.`,
     );
   }
-  if (r.outreachRestored > 0) {
-    lines.push(`Restored outreach for ${plural(r.outreachRestored, "person", "people")}.`);
-  }
-  if (r.pitchRestored) lines.push("Restored your pitch.");
-  if (r.applicationsRestored > 0) {
-    lines.push(`Restored ${plural(r.applicationsRestored, "application")}.`);
-  }
-  if (r.reconnectSkipsRestored > 0) {
+  if (r.lastInTouchRestored > 0) {
     lines.push(
-      `Restored ${plural(r.reconnectSkipsRestored, "person", "people")} skipped on the reconnect list.`,
+      `Restored when you were last in touch with ${plural(r.lastInTouchRestored, "person", "people")}.`,
+    );
+  }
+  // Restored all the same, for the command line and Claude (F-230).
+  const jobSearch =
+    r.targetsAdded +
+    r.rolesForTargets +
+    r.outreachRestored +
+    r.applicationsRestored +
+    r.reconnectSkipsRestored;
+  if (jobSearch > 0 || r.searchRoleRestored || r.pitchRestored) {
+    lines.push(
+      "Also restored targets, outreach or applications. The web app doesn't show them; the command line and Claude do.",
     );
   }
   if (r.notFound.length > 0) {
@@ -284,88 +230,6 @@ export function restoreSummary(r: RestoreResult): string[] {
 
 const strengthText = (p: { strength: number | null; estimate: number }) =>
   p.strength === null ? `${p.estimate} of 5 (estimate)` : `${p.strength} of 5 (yours)`;
-
-const monthFormat = new Intl.DateTimeFormat("en-US", {
-  month: "short",
-  year: "numeric",
-  timeZone: "UTC",
-});
-
-/** One reason a person is a good path into a target (F-210). `role` is the role ranked for. */
-export function reasonText(r: PathReason, role: string): string {
-  switch (r.kind) {
-    case "strength":
-      if (!r.yours) return `estimated ${r.value} of 5`;
-      return r.value >= 4
-        ? `you know them well (${r.value} of 5, yours)`
-        : `strength ${r.value} of 5 (yours)`;
-    case "former":
-      return "used to work there";
-    case "role":
-      return r.closeness === "same"
-        ? `same role as the ${role} you're after`
-        : `related to the ${role} you're after`;
-    case "no-title":
-      return "no title on record: fill it in";
-    case "lead":
-      return "senior: may be hiring";
-    case "recent":
-      return "in touch in the last year";
-    case "contact": {
-      const ms = Date.parse(r.last);
-      return Number.isNaN(ms) ? "in touch before" : `last in touch ${monthFormat.format(ms)}`;
-    }
-    case "no-contact":
-      return "no messages on record";
-    case "added-by-you":
-      return "you added them";
-  }
-}
-
-const STAGE_TEXT: Record<OutreachStage, string> = {
-  contacted: "Contacted",
-  replied: "Replied",
-  meeting: "Meeting",
-  referral: "Referral",
-  applied: "Applied",
-  closed: "Closed",
-};
-
-/** An outreach stage in plain words. */
-export const stageText = (stage: OutreachStage): string => STAGE_TEXT[stage] ?? "Unknown";
-
-const dayFormat = new Intl.DateTimeFormat("en-US", {
-  month: "short",
-  day: "numeric",
-  timeZone: "UTC",
-});
-const shortDay = (day: string) => dayFormat.format(Date.parse(`${day}T00:00:00Z`));
-
-/** When to follow up: "today", "due since Dec 26" or "Dec 28"; "None" when not set. */
-export function followUpText(followUpOn: string | null, today: string): string {
-  if (followUpOn === null) return "None";
-  if (followUpOn === today) return "today";
-  return followUpOn < today ? `due since ${shortDay(followUpOn)}` : shortDay(followUpOn);
-}
-
-/** The contact page's next step (F-222): start outreach, record a follow-up that is due, or none. */
-export type NextStep = "start" | "followUp" | null;
-
-/** "start" with no outreach; "followUp" when a follow-up is due today or earlier; else null. */
-export function nextStep(o: ContactDetail["outreach"], today: string): NextStep {
-  if (!o) return "start";
-  return o.followUpOn !== null && o.followUpOn <= today ? "followUp" : null;
-}
-
-/** Beside a path into a target: "Contacted · follow up Dec 28", or "… follow up today" when due. */
-export function pathStageText(o: NonNullable<TargetPath["outreach"]>): string {
-  const when = o.due ? "today" : o.followUpOn ? shortDay(o.followUpOn) : null;
-  return when ? `${stageText(o.stage)} · follow up ${when}` : stageText(o.stage);
-}
-
-/** A path's reasons, joined with a middle dot. */
-const whyText = (p: TargetPath, role: string) =>
-  p.reasons.map((r) => reasonText(r, role)).join(" · ");
 
 /** A link to a stored profile, or null unless it is a LinkedIn profile address. */
 export function profileHref(profileUrl: string | null): string | null {
@@ -426,9 +290,6 @@ const contactLink = (source: Source, row: { id: number; name: string }) =>
 const companyLink = (source: Source, company: string) =>
   el("a", { href: hashFor(source, { name: "company", company }) }, company);
 
-const targetsLink = (source: Source, text: string) =>
-  el("a", { href: hashFor(source, { name: "targets" }) }, text);
-
 const fillLink = (source: Source, text: string, className?: string) =>
   el(
     "a",
@@ -447,19 +308,16 @@ export const fillCompanyLink = (source: Source, company: string) =>
 const addLink = (source: Source, text: string, label: string) =>
   el("a", { href: hashFor(source, { name: "add", text }) }, label);
 
-const outreachLink = (source: Source, text: string) =>
-  el("a", { href: hashFor(source, { name: "outreach" }) }, text);
-
 // --- Navigation (F-223) ---
 
-export type NavItem = "home" | "targets" | "outreach" | "applications" | "data" | "add";
+export type NavItem = "home" | "data" | "add";
 
-/** The bar's items, in the design brief's order (03-structure §2). Add a person sits last. */
+/**
+ * The bar's items, in the design brief's order (03-structure §2). Add a person sits last.
+ * Targets, outreach and applications live in Claude and the command line (F-230).
+ */
 export const NAV_ITEMS: readonly (readonly [NavItem, string])[] = [
   ["home", "Your network"],
-  ["targets", "Targets"],
-  ["outreach", "Outreach"],
-  ["applications", "Applications"],
   ["data", "Your data"],
   ["add", "Add a person"],
 ];
@@ -471,14 +329,9 @@ export function navSection(page: Page): NavItem | null {
     case "fill":
     case "fillCompany":
       return "home";
-    case "targets":
-    case "outreach":
-    case "applications":
     case "data":
     case "add":
       return page.name;
-    case "application":
-      return "applications";
     case "contact":
     case "company":
     case "search":
@@ -681,228 +534,6 @@ function searchForm(source: Source, value: string): HTMLElement {
   return form;
 }
 
-export interface TargetActions {
-  add(company: string): void;
-  remove(target: Target): void;
-  /** Resolve to the role as saved (null: cleared), or undefined if saving failed. */
-  setSearchRole(role: string): Promise<string | null | undefined>;
-  setTargetRole(target: Target, role: string): Promise<string | null | undefined>;
-}
-
-const ESTIMATE_HINT =
-  "Strength is your own 1 to 5 where you've set one. Otherwise it's a rough estimate from how often and how recently you were in touch. Open a person to set yours.";
-
-function addTargetForm(on: TargetActions): HTMLFormElement {
-  const input = el("input", { id: "add-target", autocomplete: "off", maxlength: "200" });
-  const form = el(
-    "form",
-    {},
-    el("label", { for: "add-target" }, "Add a company you want to work for"),
-    el(
-      "div",
-      { class: "search-row" },
-      input,
-      el("button", { type: "submit", class: "button" }, "Add"),
-    ),
-  );
-  form.addEventListener("submit", (e) => {
-    e.preventDefault();
-    const company = input.value.trim();
-    if (company !== "") on.add(company);
-  });
-  return form;
-}
-
-const pathCells = (source: Source, p: TargetPath, t: TargetRow): Child[] => [
-  p.outreach
-    ? el(
-        "span",
-        {},
-        contactLink(source, p),
-        el("span", { class: `stage${p.outreach.due ? " due" : ""}` }, pathStageText(p.outreach)),
-      )
-    : contactLink(source, p),
-  p.title ?? "Unknown",
-  // The matched name, because "Target" also finds "Target Media".
-  `${p.company ?? "Unknown"}${p.status === "former" ? " (used to work there)" : ""}`,
-  strengthText(p),
-  el("span", { class: "why" }, whyText(p, t.rankedFor?.title ?? "")),
-];
-
-const ROLE_HINT =
-  "Rolodex ranks people at each company by how close their role is to this. Leave it blank to rank by how well you know them.";
-
-/**
- * A one-field role form: marks itself unsaved while it differs from what was saved, and
- * saves on submit. `save` resolves to the role as saved, or undefined when saving failed.
- */
-function roleWantedForm(
-  id: string,
-  label: string,
-  hint: string,
-  value: string | null,
-  save: (role: string) => Promise<string | null | undefined>,
-): HTMLFormElement {
-  const input = el("input", {
-    id,
-    autocomplete: "off",
-    maxlength: String(MAX_ROLE_CHARS),
-    "aria-describedby": `${id}-hint`,
-  });
-  input.value = value ?? "";
-  const submit = el("button", { type: "submit", class: "button" }, "Save");
-  const form = el(
-    "form",
-    { class: "role-wanted" },
-    el("label", { for: id }, label),
-    el("div", { class: "search-row" }, input, submit),
-    el("p", { id: `${id}-hint`, class: "hint" }, hint),
-  );
-  trackForm(
-    form,
-    submit,
-    () => input.value.trim(),
-    async (v) => {
-      const saved = await save(v);
-      return saved === undefined ? null : (saved ?? "");
-    },
-    (v) => {
-      input.value = v;
-    },
-  );
-  return form;
-}
-
-/** "Ranked for: Product Manager (your search)", or nothing when no role is set. */
-const rankedForLine = (t: TargetRow): HTMLElement | null =>
-  t.rankedFor &&
-  el(
-    "p",
-    { class: "ranked-for" },
-    "Ranked for: ",
-    el("strong", {}, t.rankedFor.title),
-    t.rankedFor.source === "search" ? " (your search)" : " (this company)",
-  );
-
-/** An empty path is often a missing company: say where to add who works there. */
-const noPathCell = (source: Source, company: string): Child =>
-  el("span", {}, "No one you know yet. ", fillCompanyLink(source, company));
-
-/** The dashboard's target list: the best way into each company. */
-export function targetsSection(
-  source: Source,
-  targets: TargetRow[],
-  on: TargetActions,
-): HTMLElement {
-  const node = section(
-    "Your target companies",
-    addTargetForm(on),
-    targets.length === 0
-      ? el("p", { class: "hint" }, "Add one to see your best way in.")
-      : table(
-          "Your target companies",
-          ["Target", "Best path", "Title", "Company", "Strength", "Why", "People"],
-          targets.map((t) => {
-            const [best] = t.paths;
-            return [
-              t.name,
-              ...(best ? pathCells(source, best, t) : [noPathCell(source, t.name), "", "", "", ""]),
-              number.format(t.paths.length),
-            ];
-          }),
-        ),
-    targets.length > 0 && targets.every((t) => t.rankedFor === null)
-      ? el(
-          "p",
-          {},
-          targetsLink(source, "Add the role you're after"),
-          " to see who is closest to it.",
-        )
-      : null,
-    targets.length === 0
-      ? null
-      : el("p", {}, targetsLink(source, "See every path, or edit the list")),
-    targets.length === 0 ? null : el("p", { class: "hint" }, ESTIMATE_HINT),
-  );
-  node.classList.add("targets");
-  return node;
-}
-
-/** Every target with every path, best first, and the role each is ranked for. */
-export function targetsView(
-  source: Source,
-  targets: TargetRow[],
-  searchRole: string | null,
-  on: TargetActions,
-  thin = false,
-): HTMLElement {
-  return el(
-    "div",
-    { class: "targets" },
-    heading("Your target companies"),
-    roleWantedForm("search-role", "Role you're after", ROLE_HINT, searchRole, (role) =>
-      on.setSearchRole(role),
-    ),
-    addTargetForm(on),
-    el("p", { class: "hint" }, ESTIMATE_HINT),
-    ...targets.map((t) => {
-      const remove = button("Remove", () => on.remove(t), "button secondary");
-      remove.setAttribute("aria-label", `Remove ${t.name} from your targets`);
-      return section(
-        t.name,
-        rankedForLine(t),
-        t.noTitle > 0
-          ? el(
-              "p",
-              { class: "no-title" },
-              `${plural(t.noTitle, "person here has", "people here have")} no title on record. `,
-              fillLink(source, "Fill in companies"),
-            )
-          : null,
-        t.paths.length === 0
-          ? el(
-              "p",
-              {},
-              "No one you know works or worked here, as far as your exports show.",
-              ...(thin
-                ? [" Your export has no companies. ", fillLink(source, "Fill in companies"), "."]
-                : []),
-            )
-          : table(
-              `Paths into ${t.name}`,
-              ["Name", "Title", "Company", "Strength", "Why", "Interactions", "Last contact"],
-              t.paths.map((p) => [
-                ...pathCells(source, p, t),
-                number.format(p.interactions),
-                p.lastInteraction ? formatDate(p.lastInteraction) : "None recorded",
-              ]),
-            ),
-        roleWantedForm(
-          `target-role-${t.id}`,
-          "Use a different role here",
-          searchRole === null
-            ? "Leave it blank to rank by how well you know them."
-            : `Leave it blank to use the role for your search, ${searchRole}.`,
-          t.role,
-          (role) => on.setTargetRole(t, role),
-        ),
-        el("div", { class: "actions" }, fillCompanyLink(source, t.name), remove),
-      );
-    }),
-  );
-}
-
-/** A company page's target control: a button, or a note that it's on the list. */
-export function targetControl(source: Source, isTarget: boolean, onAdd: () => void): HTMLElement {
-  return el(
-    "p",
-    { class: "target-control" },
-    ...(isTarget
-      ? ["On your ", targetsLink(source, "target list"), "."]
-      : [button("Add to targets", onAdd, "button secondary")]),
-  );
-}
-
 /**
  * What works with a thin export, and the way to fill in the rest (F-205).
  * Null unless no imported export lists a company. `fill` is the top of the fill-in list.
@@ -920,7 +551,7 @@ export function thinPanel(
       {},
       "Since December 20, 2026, LinkedIn's export no longer includes each connection's company or title.",
     ),
-    el("p", {}, "These already work: people you've lost touch with, strengths and notes."),
+    el("p", {}, "These already work: time apart, strengths and notes."),
     el(
       "p",
       {},
@@ -942,16 +573,12 @@ export function thinPanel(
 export interface DashboardData {
   stats: Stats;
   where: WhereResult;
-  lostTouch: LostTouchRow[];
-  targets: HTMLElement;
+  /** "Time apart" (`timeApartSection`), wired by main.ts. */
+  timeApart: HTMLElement;
   /** The top of the fill-in list, fetched only for a thin export. */
   fill: FillInList | null;
   /** "Possible duplicates" (`duplicatesSection`), or null when there are none. */
   duplicates: HTMLElement | null;
-  /** Follow-ups due today or earlier. */
-  followUps: number;
-  /** "Reconnect this week" (`reconnectSection`). */
-  reconnect: HTMLElement;
   /** What is stored, for the "Your data" panel. */
   summary: DataSummary;
 }
@@ -967,7 +594,7 @@ export function dashboardView(
   data: DashboardData,
   mine: MineActions | null,
 ): HTMLElement {
-  const { stats, where, lostTouch } = data;
+  const { stats, where } = data;
   const total = (n: number, label: string) =>
     el("div", {}, el("dt", {}, label), el("dd", {}, number.format(n)));
   return el(
@@ -976,20 +603,8 @@ export function dashboardView(
     heading("Your network"),
     thinPanel(source, stats, data.fill),
     searchForm(source, ""),
-    data.followUps > 0
-      ? section(
-          "Follow-ups",
-          el(
-            "p",
-            {},
-            `${plural(data.followUps, "person", "people")} to follow up with today. `,
-            outreachLink(source, "See your outreach"),
-          ),
-        )
-      : null,
-    data.reconnect,
+    data.timeApart,
     data.duplicates,
-    data.targets,
     el(
       "dl",
       { class: "totals" },
@@ -1010,25 +625,6 @@ export function dashboardView(
               companyLink(source, c.company),
               number.format(c.count),
               c.topTitles.join(", "),
-            ]),
-          ),
-    ),
-    section(
-      "People you've lost touch with",
-      lostTouch.length === 0
-        ? el(
-            "p",
-            {},
-            "No one yet. This needs message dates, which are in LinkedIn's larger archive, and at least six months without contact.",
-          )
-        : table(
-            "People you've lost touch with",
-            ["Name", "Company", "Interactions", "Last contact"],
-            lostTouch.map((r) => [
-              contactLink(source, r),
-              r.company ?? "Unknown",
-              number.format(r.interactions),
-              formatDate(r.lastInteraction),
             ]),
           ),
     ),
@@ -1071,108 +667,172 @@ function restorePicker(onRestore: (file: File) => void): HTMLElement {
   );
 }
 
-// --- Reconnect this week (F-213) ---
+// --- Time apart (F-231) ---
 
-const MONTH_NAMES = [
-  "January",
-  "February",
-  "March",
-  "April",
-  "May",
-  "June",
-  "July",
-  "August",
-  "September",
-  "October",
-  "November",
-  "December",
-];
+const DAY_MS = 86_400_000;
 
-/** Why someone is on the reconnect list, in words. */
-export function reconnectReasonText(r: ReconnectReason, daysSince: number | null): string {
-  switch (r.kind) {
-    case "target_current":
-      return `Works at ${r.company}, one of your targets`;
-    case "target_former":
-      return `Used to work at ${r.company}, one of your targets`;
-    case "job_change":
-      return `Moved to ${r.company}`;
-    case "anniversary":
-      return `Connected ${plural(r.years, "year")} ago on ${Number(r.day.slice(8))} ${MONTH_NAMES[Number(r.day.slice(5, 7)) - 1]}`;
-    case "lost_touch":
-      return daysSince === null
-        ? "You used to talk often"
-        : `You used to talk often; last ${number.format(daysSince)} days ago`;
-    default:
-      return "";
-  }
+/** Whole days from `day` to `today` (both `YYYY-MM-DD`). */
+export const daysApart = (day: string, today: string): number =>
+  Math.round((Date.parse(`${today}T00:00:00Z`) - Date.parse(`${day}T00:00:00Z`)) / DAY_MS);
+
+/** The largest bucket a number of days reaches, or null under 30. Buckets are cumulative. */
+export function bucketOf(days: number): TimeApartBucket | null {
+  for (const b of [365, 180, 90, 30] as const) if (days >= b) return b;
+  return null;
 }
 
-export interface ReconnectActions {
-  onSkip(row: ReconnectRow): void;
-  onUndo(): void;
-  /** Called as the "Start outreach" link is followed, before the page changes. */
-  onStart(row: ReconnectRow): void;
+/** "Sep 14, 2026 · 90+ days", or just the date under 30 days. */
+export function lastInTouchText(t: LastInTouch, today: string): string {
+  const b = bucketOf(daysApart(t.day, today));
+  return b === null ? formatDate(t.day) : `${formatDate(t.day)} · ${b}+ days`;
 }
 
-/** "Reconnect this week": a few people with reasons, Skip and Start outreach on each. */
-export function reconnectSection(
+const NO_DATES =
+  "No dates yet. They come from message dates in LinkedIn's larger archive, or from a date you set on a person's page.";
+
+/**
+ * The dashboard's "Time apart": four cumulative buckets with their counts, none picked when the
+ * page opens. Picking one lists its people; main.ts redraws `.time-apart` with the answer.
+ */
+export function timeApartSection(
   source: Source,
-  list: ReconnectList,
-  hasTargets: boolean,
-  on: ReconnectActions,
+  t: TimeApart,
+  onPick: (minDays: TimeApartBucket) => void,
 ): HTMLElement {
-  const rows = list.people.map((p) => {
-    const start = el(
-      "a",
-      { href: hashFor(source, { name: "contact", contactId: p.id }) },
-      "Start outreach",
+  const choices = t.counts.map(({ minDays, count }) => {
+    const b = button(
+      `${minDays}+ days · ${number.format(count)}`,
+      () => onPick(minDays),
+      "button secondary choice",
     );
-    start.addEventListener("click", () => on.onStart(p));
-    const skip = button("Skip", () => on.onSkip(p), "button secondary");
-    skip.setAttribute("aria-label", `Skip ${p.name} this week`);
-    return el(
-      "li",
-      {},
-      el(
-        "p",
-        { class: "who" },
-        contactLink(source, p),
-        p.company ? el("span", { class: "sub" }, ` · ${p.company}`) : null,
-      ),
-      el(
-        "p",
-        { class: "why" },
-        p.reasons.map((r) => reconnectReasonText(r, p.daysSince)).join(". "),
-        ".",
-      ),
-      el("p", { class: "actions" }, skip, start),
+    b.dataset.days = String(minDays);
+    b.setAttribute("aria-pressed", String(t.minDays === minDays));
+    b.setAttribute(
+      "aria-label",
+      `${minDays} days or more apart: ${plural(count, "person", "people")}`,
     );
+    return b;
   });
+  let list: Child = null;
+  if (t.minDays !== null) {
+    const caption = `People ${t.minDays} days or more apart`;
+    list =
+      t.people.length === 0
+        ? el("p", {}, `No one at ${t.minDays} days or more.`)
+        : el(
+            "div",
+            {},
+            table(
+              caption,
+              ["Name", "Company", "Last in touch", "Days"],
+              t.people.map((p) => [
+                contactLink(source, p),
+                p.company ?? "Unknown",
+                formatDate(p.day),
+                number.format(p.days),
+              ]),
+            ),
+            t.total > t.people.length
+              ? el(
+                  "p",
+                  { class: "hint" },
+                  `Showing the ${number.format(t.people.length)} most recent of ${number.format(t.total)}.`,
+                )
+              : null,
+          );
+  }
   const node = section(
-    "Reconnect this week",
-    rows.length === 0
-      ? el("p", {}, "No one to reconnect with this week.")
-      : el("ul", { class: "reconnect-list" }, ...rows),
-    hasTargets
-      ? null
-      : el(
-          "p",
-          { class: "hint" },
-          "Add ",
-          el("a", { href: hashFor(source, { name: "targets" }) }, "target companies"),
-          " to see who works at them.",
-        ),
-    list.skipped > 0
+    "Time apart",
+    el(
+      "p",
+      { class: "hint" },
+      "How long since you were last in touch: the newest message in your exports, or a date you set on their page.",
+    ),
+    t.known === 0
+      ? el("p", {}, NO_DATES)
+      : el("div", { class: "choices", role: "group", "aria-label": "Days apart" }, ...choices),
+    list,
+  );
+  node.classList.add("time-apart");
+  return node;
+}
+
+/** What the contact page's time-apart form does; each resolves to the new state, or undefined on failure. */
+export interface LastInTouchActions {
+  save(day: string): Promise<LastInTouch | null | undefined>;
+  clear(): Promise<LastInTouch | null | undefined>;
+}
+
+/**
+ * The contact page's "Last in touch": the date and its bucket (blank when unknown), and a date
+ * to set by hand. A date from an export can't be cleared, only overtaken by a later one.
+ * main.ts replaces `.last-in-touch` after a change.
+ */
+export function lastInTouchSection(
+  source: Source,
+  t: LastInTouch | null,
+  today: string,
+  on: LastInTouchActions,
+): HTMLElement {
+  const input = el("input", {
+    type: "date",
+    id: "touch-day",
+    max: today,
+    required: "",
+    "aria-describedby": "touch-hint",
+  });
+  input.value = today;
+  const save = el("button", { type: "submit", class: "button" }, "Save");
+  const form = el(
+    "form",
+    { class: "touch-form" },
+    el("label", { for: "touch-day" }, "We were last in touch on"),
+    el("div", { class: "search-row" }, input, save),
+    el(
+      "p",
+      { id: "touch-hint", class: "hint" },
+      t?.source === "export"
+        ? "The date above is from your exports. A later date you set takes its place."
+        : source === "sample"
+          ? sampleHint
+          : "Set it when you talk outside LinkedIn.",
+    ),
+  );
+  form.addEventListener("submit", (e) => {
+    e.preventDefault();
+    if (save.getAttribute("aria-disabled") === "true" || input.value === "") return;
+    save.setAttribute("aria-disabled", "true");
+    void on.save(input.value).finally(() => save.removeAttribute("aria-disabled"));
+  });
+  const fact = el(
+    "dl",
+    { class: "facts" },
+    el(
+      "div",
+      {},
+      el("dt", {}, "Last in touch"),
+      el(
+        "dd",
+        {},
+        t === null
+          ? ""
+          : `${lastInTouchText(t, today)} (${t.source === "you" ? "set by you" : "from your exports"})`,
+      ),
+    ),
+  );
+  const node = section(
+    "Last in touch",
+    fact,
+    form,
+    t?.source === "you"
       ? el(
           "p",
-          { class: "skipped" },
-          `${plural(list.skipped, "person", "people")} skipped this week. `,
-          button("Undo skips", on.onUndo, "button secondary"),
+          {},
+          button("Clear the date you set", () => void on.clear(), "button secondary"),
         )
       : null,
   );
-  node.classList.add("reconnect");
+  node.classList.add("last-in-touch");
   return node;
 }
 
@@ -1233,7 +893,7 @@ export interface DataActions {
 export type Undelete = (link: string) => Promise<boolean | null>;
 
 const BACKUP_TEXT =
-  "Download your notes, strengths, the companies you filled in, the people you added, targets and outreach to keep a copy. The file isn't encrypted: anyone who has it can read it.";
+  "Download your notes, strengths, the companies you filled in, the dates you were last in touch and the people you added to keep a copy. The file isn't encrypted: anyone who has it can read it.";
 
 /** The "Let a deleted person back in" form. Its field is untrusted text and is never echoed. */
 function undeleteForm(source: Source, undelete: Undelete) {
@@ -1281,10 +941,9 @@ export function dataView(
   const item = (label: string, value: string) =>
     el("div", {}, el("dt", {}, label), el("dd", {}, value));
   const n = (v: number) => number.format(v);
-  const extras = [
-    s.pitchSet ? "your pitch" : null,
-    s.searchRoleSet ? "the role you're after" : null,
-  ].filter((x): x is string => x !== null);
+  // Kept for the command line and Claude; the web app doesn't show them (F-230).
+  const jobSearch =
+    s.targets + s.outreach + s.applications + s.reconnectSkips > 0 || s.pitchSet || s.searchRoleSet;
 
   const where: Child[] = [];
   if (source === "sample") {
@@ -1334,19 +993,16 @@ export function dataView(
         item("Notes", n(s.notes)),
         item("Strengths you set", n(s.strengths)),
         item("Companies you entered", n(s.roles)),
-        item("Target companies", n(s.targets)),
-        item("Outreach", n(s.outreach)),
-        item("Applications", n(s.applications)),
-        item("Skipped this week", n(s.reconnectSkips)),
+        item("Last-in-touch dates you set", n(s.lastInTouchSet)),
         item("Deletions remembered", n(s.deletedPeople)),
         item("Imports", n(s.imports)),
       ),
       s.latestExport ? el("p", {}, `Latest export: ${formatDate(s.latestExport)}.`) : null,
-      extras.length > 0
+      jobSearch
         ? el(
             "p",
             {},
-            `${extras.join(" and ").replace(/^./, (c) => c.toUpperCase())} ${extras.length > 1 ? "are" : "is"} saved too.`,
+            "This file also holds targets, outreach or applications from the command line or Claude. The web app doesn't show them, but downloads and restores keep them.",
           )
         : null,
     ),
@@ -1359,7 +1015,7 @@ export function dataView(
           "p",
           {},
           saved
-            ? "Keep your export file too: browsers can clear a site's data. Importing it again is safe, but it won't bring back your notes, strengths, the companies you filled in, the people you added or targets."
+            ? "Keep your export file too: browsers can clear a site's data. Importing it again is safe, but it won't bring back your notes, strengths, the companies you filled in, the dates you set or the people you added."
             : "Keep your export file, so you can import it again, and download your notes before you close this tab.",
         ),
         el("p", {}, BACKUP_TEXT),
@@ -1386,7 +1042,7 @@ export function dataView(
           "p",
           {},
           saved
-            ? "This removes every contact, import, note and target from this browser. Your export file isn't touched."
+            ? "This removes every contact, import and note from this browser. Your export file isn't touched."
             : "This removes what you imported in this tab.",
         ),
         el("div", { class: "actions" }, button("Delete my data", on.onDelete, "button danger")),
@@ -1394,31 +1050,26 @@ export function dataView(
   );
 }
 
-const peopleTable = (source: Source, caption: string, rows: WhoAtRow[]) =>
+/** People at a company, with when you were last in touch (F-231): blank when unknown. */
+const peopleTable = (source: Source, caption: string, rows: PersonAt[]) =>
   table(
     caption,
-    ["Name", "Title", "Company", "Last contact"],
+    ["Name", "Title", "Company", "Last in touch"],
     rows.map((r) => [
       contactLink(source, r),
       r.title ?? "Unknown",
       r.company ?? "Unknown",
-      r.lastInteraction ? formatDate(r.lastInteraction) : "None recorded",
+      r.lastInTouch ? formatDate(r.lastInTouch) : "",
     ]),
   );
 
-export function companyView(
-  source: Source,
-  company: string,
-  rows: WhoAtRow[],
-  target: HTMLElement,
-): HTMLElement {
+export function companyView(source: Source, company: string, rows: PersonAt[]): HTMLElement {
   const current = rows.filter((r) => r.status === "current");
   const former = rows.filter((r) => r.status === "former");
   return el(
     "div",
     {},
     heading(company),
-    target,
     el("p", {}, fillCompanyLink(source, company)),
     section(
       "Work here now",
@@ -1656,29 +1307,6 @@ function fold(title: string, className: string, ...children: Child[]): HTMLEleme
 const foldPart = (title: string, ...children: Child[]) =>
   el("div", { class: "fold-part" }, el("h3", {}, title), ...children);
 
-/**
- * The contact page's next step under the name (F-222): the page's one vermilion element.
- * With no step the wrapper is empty and hidden, so main.ts can always replace `.next-step`.
- */
-export function nextStepButton(
-  step: NextStep,
-  onClick: (step: "start" | "followUp") => void,
-): HTMLElement {
-  const wrap = el("div", { class: "next-step" });
-  if (step === null) {
-    wrap.hidden = true;
-    return wrap;
-  }
-  const b = button(
-    step === "start" ? "Start outreach" : "Record follow-up",
-    () => onClick(step),
-    "button accent",
-  );
-  b.setAttribute("aria-describedby", "outreach-hint");
-  wrap.append(b);
-  return wrap;
-}
-
 /** The contact page's people parts (F-217), built by main.ts. */
 export interface PersonParts {
   /** `nameForm` */
@@ -1698,17 +1326,14 @@ export interface ContactParts {
   /** `noteForm` */
   note: HTMLElement;
   people: PersonParts;
-  /** `nextStepButton` */
-  next: HTMLElement;
-  /** `outreachSection` */
-  outreach: HTMLElement;
-  /** `contactApplicationsSection` */
-  applications: HTMLElement;
+  /** `lastInTouchSection` (F-231) */
+  touch: HTMLElement;
 }
 
 /**
- * A person's page: the next step first, then outreach and notes, with job history and the
- * corrections (name, link, download, delete) folded away (F-222).
+ * A person's page: facts, when you were last in touch, notes and where they work, with job
+ * history and the corrections (name, link, download, delete) folded away (F-222). It has no
+ * primary action, so no vermilion (F-230).
  */
 export function contactView(
   source: Source,
@@ -1732,13 +1357,11 @@ export function contactView(
     {},
     heading(c.name),
     contactRoleLine(c),
-    parts.next,
     parts.people.notice,
     contactFacts(source, c),
-    parts.outreach,
+    parts.touch,
     section("Your notes", parts.note),
     section("Where they work now", parts.role),
-    parts.applications,
     fold("Job history", "history-fold", historySection(source, c)),
     fold(
       "Manage",
@@ -1772,7 +1395,6 @@ export function contactFacts(source: Source, c: ContactDetail): HTMLElement {
     fact("Connected", c.isConnection ? formatDate(c.connectedOn) : "Not a connection"),
     fact("Interactions", kinds.length > 0 ? kinds.join(", ") : "None recorded"),
     i.total > 0 ? fact("First contact", formatDate(i.first)) : null,
-    i.total > 0 ? fact("Last contact", formatDate(i.last)) : null,
     href ? fact("Profile", el("a", { href, rel: "noreferrer" }, "View on LinkedIn")) : null,
   );
 }
@@ -1865,7 +1487,7 @@ export function fillView(source: Source, list: FillInList, on: FillActions): HTM
               )
             : null,
           el("p", { class: "hint" }, FILL_HINT),
-          wholeCompanyHint(source),
+          wholeCompanyHint(),
         ]
       : [
           el("p", {}, "Everyone you know has a company on record."),
@@ -1879,13 +1501,11 @@ export function fillView(source: Source, list: FillInList, on: FillActions): HTM
 }
 
 /** Points from the one-at-a-time page to filling in a whole company. */
-const wholeCompanyHint = (source: Source) =>
+const wholeCompanyHint = () =>
   el(
     "p",
     { class: "hint" },
-    "Or fill in a whole company at once: choose Fill in who works here on its page or on your ",
-    targetsLink(source, "target list"),
-    ".",
+    "Or fill in a whole company at once: choose Fill in who works here on its page.",
   );
 
 function fillCard(source: Source, p: FillInRow, on: FillActions): HTMLElement {
@@ -2512,737 +2132,6 @@ export const fileSlug = (name: string): string =>
     .replace(/^-+|-+$/g, "")
     .slice(0, 40)
     .replace(/-+$/, "") || "person";
-
-// --- Outreach (F-211) ---
-
-export interface OutreachPageActions {
-  /** Resolves to the pitch as saved (null when cleared), or undefined when saving failed. */
-  savePitch(pitch: string): Promise<string | null | undefined>;
-}
-
-const PITCH_HINT = "One or two sentences about you. Drafts use it; rolodex never sends anything.";
-
-/** The user's pitch: a textarea that marks itself unsaved, like the note form. */
-function pitchForm(source: Source, pitch: string | null, on: OutreachPageActions): HTMLElement {
-  const text = el("textarea", {
-    id: "pitch",
-    rows: "3",
-    maxlength: String(MAX_PITCH_CHARS),
-    "aria-describedby": "pitch-hint",
-  });
-  text.value = pitch ?? "";
-  const save = el("button", { type: "submit", class: "button" }, "Save");
-  const form = el(
-    "form",
-    { class: "pitch-form" },
-    el("label", { for: "pitch" }, "Your pitch"),
-    text,
-    el(
-      "p",
-      { id: "pitch-hint", class: "hint" },
-      source === "sample" ? `${PITCH_HINT} ${sampleHint}` : PITCH_HINT,
-    ),
-    save,
-  );
-  trackForm(
-    form,
-    save,
-    () => ({ pitch: text.value }),
-    async (v) => {
-      const saved = await on.savePitch(v.pitch);
-      return saved === undefined ? null : { pitch: saved ?? "" };
-    },
-    (v) => {
-      text.value = v.pitch;
-    },
-  );
-  return form;
-}
-
-const outreachRows = (source: Source, rows: OutreachRow[], today: string): Child[][] =>
-  rows.map((r) => [
-    contactLink(source, r),
-    r.company ?? "Unknown",
-    stageText(r.stage),
-    formatDate(r.stageOn),
-    r.followUpOn === null
-      ? "None"
-      : el("span", { class: r.due ? "due" : "" }, followUpText(r.followUpOn, today)),
-  ]);
-
-const OUTREACH_HEADERS = ["Name", "Company", "Stage", "Since", "Follow up"];
-
-/** The Outreach page: the pitch, who to follow up with today, and everyone by stage. */
-export function outreachView(
-  source: Source,
-  list: OutreachList,
-  pitch: string | null,
-  today: string,
-  on: OutreachPageActions,
-): HTMLElement {
-  const due = list.people.filter((p) => p.due);
-  const byStage = OUTREACH_STAGES.map((stage) => ({
-    stage,
-    rows: list.people.filter((p) => p.stage === stage),
-  })).filter((g) => g.rows.length > 0);
-  return el(
-    "div",
-    { class: "outreach" },
-    heading("Outreach"),
-    el(
-      "p",
-      {},
-      "Who you've asked for help and where each conversation stands. Rolodex keeps stages and dates, never messages, and sends nothing.",
-    ),
-    section("Your pitch", pitchForm(source, pitch, on)),
-    list.total === 0
-      ? section(
-          "Everyone you've reached out to",
-          el("p", {}, "No one yet. Open a person and record that you contacted them."),
-        )
-      : null,
-    list.total > 0
-      ? section(
-          "Follow up today",
-          due.length === 0
-            ? el("p", {}, "No one to follow up with today.")
-            : table("Follow up today", OUTREACH_HEADERS, outreachRows(source, due, today)),
-        )
-      : null,
-    list.total > 0
-      ? section(
-          "Everyone you've reached out to",
-          ...byStage.flatMap((g) => [
-            el("h3", {}, `${stageText(g.stage)} (${number.format(g.rows.length)})`),
-            table(
-              `${stageText(g.stage)}: everyone at this stage`,
-              OUTREACH_HEADERS,
-              outreachRows(source, g.rows, today),
-            ),
-          ]),
-        )
-      : null,
-  );
-}
-
-export interface OutreachInput {
-  /** "" for not started. */
-  stage: string;
-  /** "" for today. */
-  on: string;
-  company: string;
-  /** "" for none. */
-  followUp: string;
-}
-
-export interface OutreachFormActions {
-  /** Resolves to the contact as saved, or null when saving failed or there was nothing to save. */
-  save(value: OutreachInput, initial: OutreachInput): Promise<ContactDetail | null>;
-  stop(): void;
-  /** Resolves to a fresh draft, or null when it failed. */
-  draft(): Promise<Draft | null>;
-}
-
-const outreachInput = (c: ContactDetail): OutreachInput => ({
-  stage: c.outreach?.stage ?? "",
-  on: "",
-  company: c.outreach ? (c.outreach.company ?? "") : (c.current?.company ?? ""),
-  followUp: c.outreach?.followUpOn ?? "",
-});
-
-const MISSING_TEXT: Record<Draft["missing"][number], (source: Source) => Child> = {
-  pitch: (source) => el("span", {}, outreachLink(source, "Add your pitch on the Outreach page")),
-  role: (source) =>
-    el("span", {}, targetsLink(source, "Add the role you're after on the targets page")),
-  company: () => "Add their company above, then save.",
-};
-
-/** A draft message in a read-only box, a Copy button and what to add for a better one. */
-export function draftBox(source: Source, d: Draft, onCopy: (text: HTMLTextAreaElement) => void) {
-  const text = el("textarea", { id: "draft", rows: "12", readonly: "" });
-  text.value = d.message;
-  return el(
-    "div",
-    { class: "draft" },
-    el("label", { for: "draft" }, "Draft message"),
-    text,
-    el(
-      "p",
-      { class: "hint" },
-      "Rolodex doesn't keep or send this. Copy it into your own message and edit it as you like.",
-    ),
-    d.missing.length > 0
-      ? el(
-          "ul",
-          { class: "missing" },
-          ...d.missing.map((m) => el("li", {}, MISSING_TEXT[m](source))),
-        )
-      : null,
-    el(
-      "div",
-      { class: "actions" },
-      button("Copy", () => onCopy(text)),
-    ),
-  );
-}
-
-/**
- * A contact's outreach: stage, day, company and follow-up, the stage history, a draft and
- * "Stop tracking". The whole section is redrawn after a save (main.ts), never the page.
- */
-export function outreachSection(
-  source: Source,
-  c: ContactDetail,
-  today: string,
-  on: OutreachFormActions,
-  onCopy: (text: HTMLTextAreaElement) => void,
-): HTMLElement {
-  const o = c.outreach;
-  const stage = el("select", { id: "outreach-stage", "aria-describedby": "outreach-hint" });
-  if (!o) stage.append(el("option", { value: "" }, "Not started"));
-  for (const s of OUTREACH_STAGES) stage.append(el("option", { value: s }, stageText(s)));
-  const day = el("input", { id: "outreach-on", type: "date", "aria-describedby": "outreach-hint" });
-  const company = el("input", {
-    id: "outreach-company",
-    autocomplete: "off",
-    maxlength: String(MAX_ROLE_CHARS),
-  });
-  const followUp = el("input", {
-    id: "outreach-follow-up",
-    type: "date",
-    "aria-describedby": "follow-up-hint",
-  });
-  const fill = (v: OutreachInput) => {
-    stage.value = v.stage;
-    day.value = v.on;
-    company.value = v.company;
-    followUp.value = v.followUp;
-  };
-  const initial = outreachInput(c);
-  fill(initial);
-  const save = el("button", { type: "submit", class: "button" }, "Save");
-  const form = el(
-    "form",
-    { class: "outreach-form" },
-    el("label", { for: "outreach-stage" }, "Stage"),
-    stage,
-    el("label", { for: "outreach-on" }, "On"),
-    day,
-    el(
-      "p",
-      { id: "outreach-hint", class: "hint" },
-      "The day they reached this stage. Leave it blank for today.",
-    ),
-    el("label", { for: "outreach-company" }, "Company"),
-    company,
-    el("label", { for: "outreach-follow-up" }, "Follow up on"),
-    followUp,
-    el(
-      "p",
-      { id: "follow-up-hint", class: "hint" },
-      "Contacted sets a follow-up 5 business days later. Change it, or clear it for none.",
-    ),
-    save,
-  );
-  const read = (): OutreachInput => ({
-    stage: stage.value,
-    on: day.value,
-    company: company.value,
-    followUp: followUp.value,
-  });
-  trackForm(form, save, read, async (v) => ((await on.save(v, initial)) ? v : null));
-
-  const slot = el("div", { class: "draft-slot" });
-  const draft = button(
-    "Draft a message",
-    async () => {
-      const d = await on.draft();
-      if (d) {
-        slot.replaceChildren(draftBox(source, d, onCopy));
-        slot.querySelector<HTMLElement>("#draft")?.focus();
-      }
-    },
-    "button secondary",
-  );
-  const stop = o ? button("Stop tracking", on.stop, "button secondary") : null;
-
-  const node = section(
-    "Outreach",
-    o
-      ? el(
-          "p",
-          { class: "sub" },
-          `${stageText(o.stage)} since ${formatDate(o.stageOn)}. Follow up: ${followUpText(o.followUpOn, today)}.`,
-        )
-      : el(
-          "p",
-          { class: "hint" },
-          "Record when you ask them for help, and rolodex reminds you to follow up.",
-        ),
-    form,
-    o && o.events.length > 0
-      ? el(
-          "ul",
-          { class: "events", "aria-label": "Stage history" },
-          ...o.events.map((e) => el("li", {}, `${stageText(e.stage)}, ${formatDate(e.on)}`)),
-        )
-      : null,
-    el("div", { class: "actions" }, draft, stop),
-    slot,
-  );
-  node.classList.add("outreach-section");
-  return node;
-}
-
-// --- Applications (F-212) ---
-
-const APP_STAGE_TEXT: Record<ApplicationStage, string> = {
-  applied: "Applied",
-  screening: "Screening",
-  interview: "Interview",
-  offer: "Offer",
-  accepted: "Accepted",
-  rejected: "Rejected",
-  withdrawn: "Withdrawn",
-  no_reply: "No reply",
-};
-export const appStageText = (s: ApplicationStage): string => APP_STAGE_TEXT[s] ?? "Unknown";
-
-const CHANNEL_TEXT: Record<ApplicationChannel, string> = {
-  referral: "Referral",
-  recruiter: "Recruiter",
-  network: "Your network",
-  direct: "Applied directly",
-};
-export const channelText = (c: ApplicationChannel): string => CHANNEL_TEXT[c] ?? "Unknown";
-
-const CHANNEL_HINT: Record<ApplicationChannel, string> = {
-  referral: "Referral: someone referred you",
-  recruiter: "Recruiter: a recruiter put you forward",
-  network: "Your network: you talked to someone you know first",
-  direct: "Applied directly: no one you know was involved",
-};
-
-const PART_TEXT: Record<ApplicationPart, string> = {
-  referrer: "Referred you",
-  recruiter: "Recruiter",
-  contact: "You talked to them",
-};
-export const partText = (p: ApplicationPart): string => PART_TEXT[p] ?? "Unknown";
-
-/** "Data Engineer at Acme", or the company alone. */
-export const applicationTitle = (a: { company: string; jobTitle: string | null }): string =>
-  a.jobTitle ? `${a.jobTitle} at ${a.company}` : a.company;
-
-const applicationLink = (
-  source: Source,
-  a: { id: number; company: string; jobTitle: string | null },
-) => el("a", { href: hashFor(source, { name: "application", id: a.id }) }, applicationTitle(a));
-
-const applicationsLink = (source: Source, text: string) =>
-  el("a", { href: hashFor(source, { name: "applications" }) }, text);
-
-function selectOf<T extends string>(
-  id: string,
-  values: readonly T[],
-  text: (v: T) => string,
-  describedBy?: string,
-): HTMLSelectElement {
-  const s = el("select", { id, ...(describedBy ? { "aria-describedby": describedBy } : {}) });
-  for (const v of values) s.append(el("option", { value: v }, text(v)));
-  return s;
-}
-
-export interface ApplicationInput {
-  company: string;
-  jobTitle: string;
-  /** "" for today. */
-  appliedOn: string;
-  channel: string;
-}
-
-export interface ApplicationsPageActions {
-  /** Resolves to true once recorded (main.ts then opens it). */
-  add(value: ApplicationInput): Promise<boolean>;
-}
-
-/** "2 of 5": how many of a channel's applications reached a step. */
-const ofText = (n: number, total: number) => `${number.format(n)} of ${number.format(total)}`;
-
-/** The report: per way of applying, how far applications got. Counts, never percentages. */
-export function applicationReportTable(report: ChannelReport[]): HTMLElement {
-  return table(
-    "Which way of applying gets you interviews",
-    ["How you applied", "Applications", "Reached screening", "Reached interview", "Offers"],
-    report.map((r) => [
-      channelText(r.channel),
-      number.format(r.applications),
-      ofText(r.screening, r.applications),
-      ofText(r.interview, r.applications),
-      ofText(r.offer, r.applications),
-    ]),
-  );
-}
-
-const applicationRows = (source: Source, rows: ApplicationRow[]): Child[][] =>
-  rows.map((a) => [
-    applicationLink(source, a),
-    channelText(a.channel),
-    appStageText(a.stage),
-    formatDate(a.stageOn),
-    a.people.length === 0
-      ? "None"
-      : el("span", {}, ...a.people.flatMap((p, i) => [i > 0 ? ", " : "", contactLink(source, p)])),
-  ]);
-
-const APPLICATION_HEADERS = ["Job", "How you applied", "Stage", "Since", "People"];
-
-/** The Applications page: the report, a form to record one, and every application. */
-export function applicationsView(
-  source: Source,
-  data: { list: ApplicationList; report: ChannelReport[] },
-  on: ApplicationsPageActions,
-): HTMLElement {
-  const { list, report } = data;
-  const open = list.applications.filter((a) => a.open);
-  const closed = list.applications.filter((a) => !a.open);
-  return el(
-    "div",
-    { class: "applications" },
-    heading("Applications"),
-    el(
-      "p",
-      {},
-      "Each job you applied for, how you applied, how far it got and who helped. Rolodex keeps stages and dates, never the job ad or messages.",
-    ),
-    list.total > 0
-      ? section(
-          "Which way of applying gets you interviews",
-          applicationReportTable(report),
-          el(
-            "p",
-            { class: "hint" },
-            "Counts what each application reached at any point, so an interview still counts if it ended in a rejection.",
-          ),
-        )
-      : null,
-    section("Record an application", newApplicationForm(on)),
-    section(
-      "In progress",
-      open.length === 0
-        ? el("p", {}, list.total === 0 ? "No applications yet." : "None in progress.")
-        : table("Applications in progress", APPLICATION_HEADERS, applicationRows(source, open)),
-    ),
-    closed.length > 0
-      ? section(
-          "Finished",
-          table("Finished applications", APPLICATION_HEADERS, applicationRows(source, closed)),
-        )
-      : null,
-    list.total > list.applications.length
-      ? el(
-          "p",
-          { class: "hint" },
-          `Showing ${number.format(list.applications.length)} of ${number.format(list.total)}.`,
-        )
-      : null,
-  );
-}
-
-function newApplicationForm(on: ApplicationsPageActions): HTMLElement {
-  const [companyLabel, company] = textField(
-    "app-company",
-    "Company",
-    MAX_ROLE_CHARS,
-    "app-company-hint",
-  );
-  const [titleLabel, title] = textField(
-    "app-title",
-    "Job title",
-    MAX_ROLE_CHARS,
-    "app-company-hint",
-  );
-  const day = el("input", { id: "app-on", type: "date", "aria-describedby": "app-on-hint" });
-  const channel = selectOf("app-channel", APPLICATION_CHANNELS, (c) => CHANNEL_HINT[c]);
-  channel.value = "direct";
-  const save = el("button", { type: "submit", class: "button" }, "Record application");
-  const form = el(
-    "form",
-    { class: "application-form" },
-    companyLabel,
-    company,
-    titleLabel,
-    title,
-    el("p", { id: "app-company-hint", class: "hint" }, "The job title is optional."),
-    el("label", { for: "app-on" }, "Applied on"),
-    day,
-    el("p", { id: "app-on-hint", class: "hint" }, "Leave it blank for today."),
-    el("label", { for: "app-channel" }, "How you applied"),
-    channel,
-    save,
-  );
-  const read = (): ApplicationInput => ({
-    company: company.value,
-    jobTitle: title.value,
-    appliedOn: day.value,
-    channel: channel.value,
-  });
-  trackForm(form, save, read, async (v) => ((await on.add(v)) ? v : null));
-  return form;
-}
-
-export interface ApplicationEdit {
-  stage: string;
-  /** "" for today. */
-  on: string;
-  channel: string;
-  jobTitle: string;
-}
-
-export interface ApplicationActions {
-  /** Resolves to the application as saved, or null when saving failed or nothing changed. */
-  save(value: ApplicationEdit, initial: ApplicationEdit): Promise<Application | null>;
-  /** People whose name matches, or null when asking failed (already said). */
-  find(text: string): Promise<ContactMatch[] | null>;
-  link(contactId: number, part: string): void;
-  unlink(person: ApplicationPerson): void;
-  remove(): void;
-}
-
-const applicationEdit = (a: Application): ApplicationEdit => ({
-  stage: a.stage,
-  on: "",
-  channel: a.channel,
-  jobTitle: a.jobTitle ?? "",
-});
-
-/** One application: its stage and details, its history and the people behind it. */
-export function applicationView(
-  source: Source,
-  a: Application | null,
-  on: ApplicationActions,
-): HTMLElement {
-  if (!a) {
-    return el(
-      "div",
-      {},
-      heading("Application not found"),
-      el("p", {}, "This application isn't in your rolodex. It may have been removed."),
-    );
-  }
-  return el(
-    "div",
-    { class: "application" },
-    heading(applicationTitle(a)),
-    el(
-      "p",
-      { class: "sub" },
-      `${appStageText(a.stage)} since ${formatDate(a.stageOn)}. Applied ${formatDate(a.appliedOn)}, ${channelText(a.channel).toLowerCase()}.`,
-    ),
-    applicationForm(a, on),
-    peopleSection(source, a, on),
-    el(
-      "div",
-      { class: "actions" },
-      button("Remove this application", on.remove, "button secondary"),
-    ),
-  );
-}
-
-function applicationForm(a: Application, on: ApplicationActions): HTMLElement {
-  const stage = selectOf("app-stage", APPLICATION_STAGES, appStageText, "app-stage-hint");
-  const day = el("input", {
-    id: "app-stage-on",
-    type: "date",
-    "aria-describedby": "app-stage-hint",
-  });
-  const channel = selectOf("app-edit-channel", APPLICATION_CHANNELS, (c) => CHANNEL_HINT[c]);
-  const [titleLabel, title] = textField(
-    "app-edit-title",
-    "Job title",
-    MAX_ROLE_CHARS,
-    "app-title-hint",
-  );
-  const initial = applicationEdit(a);
-  const fill = (v: ApplicationEdit) => {
-    stage.value = v.stage;
-    day.value = v.on;
-    channel.value = v.channel;
-    title.value = v.jobTitle;
-  };
-  fill(initial);
-  const save = el("button", { type: "submit", class: "button" }, "Save");
-  const form = el(
-    "form",
-    { class: "application-edit" },
-    el("label", { for: "app-stage" }, "Stage"),
-    stage,
-    el("label", { for: "app-stage-on" }, "On"),
-    day,
-    el(
-      "p",
-      { id: "app-stage-hint", class: "hint" },
-      "The day it reached this stage. Leave it blank for today.",
-    ),
-    el("label", { for: "app-edit-channel" }, "How you applied"),
-    channel,
-    titleLabel,
-    title,
-    el("p", { id: "app-title-hint", class: "hint" }, "Leave it blank if you don't want to say."),
-    save,
-  );
-  const read = (): ApplicationEdit => ({
-    stage: stage.value,
-    on: day.value,
-    channel: channel.value,
-    jobTitle: title.value,
-  });
-  trackForm(form, save, read, async (v) => ((await on.save(v, initial)) ? v : null));
-  return section(
-    "Where it stands",
-    form,
-    el(
-      "ul",
-      { class: "events", "aria-label": "Stage history" },
-      ...a.events.map((e) => el("li", {}, `${appStageText(e.stage)}, ${formatDate(e.on)}`)),
-    ),
-  );
-}
-
-function peopleSection(source: Source, a: Application, on: ApplicationActions): HTMLElement {
-  const list =
-    a.people.length === 0
-      ? el(
-          "p",
-          {},
-          "No one linked yet. Link who referred you, the recruiter, or anyone you talked to.",
-        )
-      : el(
-          "ul",
-          { class: "app-people" },
-          ...a.people.map((p) =>
-            el(
-              "li",
-              {},
-              contactLink(source, p),
-              ` · ${partText(p.part)}`,
-              p.outreach
-                ? ` · outreach: ${stageText(p.outreach.stage).toLowerCase()} since ${formatDate(p.outreach.stageOn)}`
-                : "",
-              " ",
-              button(`Unlink ${p.name}`, () => on.unlink(p), "button secondary small"),
-            ),
-          ),
-        );
-
-  const name = el("input", {
-    id: "app-find",
-    type: "search",
-    autocomplete: "off",
-    "aria-describedby": "app-find-hint",
-  });
-  const part = selectOf("app-part", APPLICATION_PARTS, partText);
-  const results = el("div", { class: "app-find-results", role: "status" });
-  const find = el("button", { type: "submit", class: "button secondary" }, "Find");
-  const form = el(
-    "form",
-    { class: "app-find" },
-    el("label", { for: "app-find" }, "Name"),
-    name,
-    el("p", { id: "app-find-hint", class: "hint" }, "Type part of their name, then pick them."),
-    el("label", { for: "app-part" }, "What they did"),
-    part,
-    find,
-  );
-  form.addEventListener("submit", async (e) => {
-    e.preventDefault();
-    if (name.value.trim() === "") {
-      results.replaceChildren(el("p", {}, "Type a name first."));
-      return;
-    }
-    const found = await on.find(name.value);
-    if (found === null) return;
-    const linked = new Set(a.people.filter((p) => p.part === part.value).map((p) => p.id));
-    const choices = found.filter((m) => !linked.has(m.id)).slice(0, 10);
-    results.replaceChildren(
-      choices.length === 0
-        ? el("p", {}, "No one by that name who isn't linked already.")
-        : el(
-            "ul",
-            {},
-            ...choices.map((m) =>
-              el(
-                "li",
-                {},
-                button(`Link ${m.name}`, () => on.link(m.id, part.value), "button secondary small"),
-                [m.title, m.company].filter(Boolean).length > 0
-                  ? ` ${[m.title, m.company].filter(Boolean).join(" at ")}`
-                  : "",
-              ),
-            ),
-          ),
-    );
-  });
-  return section("People", list, el("h3", {}, "Link a person"), form, results);
-}
-
-/** On a contact's page: the applications they're linked to, and a way to link another. */
-export function contactApplicationsSection(
-  source: Source,
-  linked: ApplicationRow[],
-  all: ApplicationRow[],
-  contactId: number,
-  onLink: (applicationId: number, part: string) => void,
-): HTMLElement {
-  const mine = (a: ApplicationRow) =>
-    a.people.filter((p) => p.id === contactId).map((p) => partText(p.part).toLowerCase());
-  const choices = all.filter((a) => a.open || linked.some((l) => l.id === a.id));
-  const app = el("select", { id: "contact-app" });
-  for (const a of choices) {
-    app.append(el("option", { value: String(a.id) }, applicationTitle(a)));
-  }
-  const part = selectOf("contact-app-part", APPLICATION_PARTS, partText);
-  const form = el(
-    "form",
-    { class: "contact-app-form" },
-    el("label", { for: "contact-app" }, "Application"),
-    app,
-    el("label", { for: "contact-app-part" }, "What they did"),
-    part,
-    el("button", { type: "submit", class: "button secondary" }, "Link"),
-  );
-  form.addEventListener("submit", (e) => {
-    e.preventDefault();
-    if (app.value !== "") onLink(Number(app.value), part.value);
-  });
-  const node = section(
-    "Applications",
-    linked.length === 0
-      ? el("p", { class: "hint" }, "Not linked to any of your applications.")
-      : el(
-          "ul",
-          {},
-          ...linked.map((a) =>
-            el(
-              "li",
-              {},
-              applicationLink(source, a),
-              ` · ${mine(a).join(", ")} · ${appStageText(a.stage).toLowerCase()}`,
-            ),
-          ),
-        ),
-    choices.length > 0
-      ? form
-      : el(
-          "p",
-          { class: "hint" },
-          applicationsLink(source, "Record an application"),
-          " to link them to it.",
-        ),
-  );
-  node.classList.add("contact-applications");
-  return node;
-}
 
 // --- Fill in a company (F-207) ---
 

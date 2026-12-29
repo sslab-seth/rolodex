@@ -31,9 +31,10 @@ import { getReconnectSkip, putReconnectSkip, SKIP_DAYS } from "./reconnect";
 import { cleanCompany, cleanTitle, getRole, putRole } from "./roles";
 import type { SqlDatabase } from "./sql";
 import { addTarget, cleanTarget, getSearchRole, setSearchRole } from "./targets";
+import { getHandSetDay, putLastInTouch } from "./touch";
 
 export const BACKUP_FORMAT = "rolodex-notes";
-export const BACKUP_VERSION = 7;
+export const BACKUP_VERSION = 8;
 export const MAX_BACKUP_BYTES = 50 * 1024 * 1024;
 
 interface BackupNote {
@@ -95,6 +96,13 @@ interface BackupReconnectSkip {
   untilDay: string;
 }
 
+/** The day the user set as last in touch (version 8): `YYYY-MM-DD`, keyed like notes. */
+interface BackupLastInTouch {
+  profileKey: string;
+  day: string;
+  updatedAt: string;
+}
+
 /** A name the user fixed for a contact from an export. */
 interface BackupName {
   profileKey: string;
@@ -129,6 +137,8 @@ export interface NotesBackup {
   applications: BackupApplication[];
   /** Version 7; read as empty from an older file. */
   reconnectSkips: BackupReconnectSkip[];
+  /** Version 8; read as empty from an older file. */
+  lastInTouch: BackupLastInTouch[];
 }
 
 export interface RestoreResult {
@@ -165,6 +175,8 @@ export interface RestoreResult {
   applicationsKept: number;
   /** Reconnect skips written: none here, or the file's lasts longer. */
   reconnectSkipsRestored: number;
+  /** Last-in-touch days written: none here, or the file's is later. */
+  lastInTouchRestored: number;
 }
 
 /** True when a notes file holds nothing the user entered, so there is nothing to keep. */
@@ -180,6 +192,7 @@ export function isEmptyBackup(b: NotesBackup): boolean {
     b.outreach.length === 0 &&
     b.applications.length === 0 &&
     b.reconnectSkips.length === 0 &&
+    b.lastInTouch.length === 0 &&
     b.searchRole === null &&
     b.pitch === null
   );
@@ -251,6 +264,10 @@ export function createBackup(db: SqlDatabase, now: Date = new Date()): NotesBack
       `SELECT c.profile_key AS profileKey, s.skipped_on AS skippedOn, s.until_day AS untilDay
          FROM reconnect_skips s JOIN contacts c ON c.id = s.contact_id ORDER BY c.profile_key`,
     ),
+    lastInTouch: db.all<BackupLastInTouch>(
+      `SELECT c.profile_key AS profileKey, l.day, l.updated_at AS updatedAt
+         FROM last_in_touch l JOIN contacts c ON c.id = l.contact_id ORDER BY c.profile_key`,
+    ),
   };
 }
 
@@ -316,6 +333,7 @@ export function parseBackup(text: string): NotesBackup {
   const v5 = raw.version >= 5;
   const v6 = raw.version >= 6;
   const v7 = raw.version >= 7;
+  const v8 = raw.version >= 8;
   const rawPeople = v3 ? raw.people : [];
   const rawNames = v3 ? raw.names : [];
   const rawDeleted = v3 ? raw.deleted : [];
@@ -323,6 +341,7 @@ export function parseBackup(text: string): NotesBackup {
   const rawOutreach = v5 ? raw.outreach : [];
   const rawApplications = v6 ? raw.applications : [];
   const rawSkips = v7 ? raw.reconnectSkips : [];
+  const rawTouch = v8 ? raw.lastInTouch : [];
   for (const list of [
     rawPeople,
     rawNames,
@@ -331,6 +350,7 @@ export function parseBackup(text: string): NotesBackup {
     rawOutreach,
     rawApplications,
     rawSkips,
+    rawTouch,
   ]) {
     if (!Array.isArray(list)) throw damaged("missing a list");
   }
@@ -498,6 +518,15 @@ export function parseBackup(text: string): NotesBackup {
     if (until <= on || until > addDays(on, SKIP_DAYS)) throw damaged(what);
     return { profileKey, skippedOn: on, untilDay: until };
   });
+  const lastInTouch = (rawTouch as unknown[]).map((t, i): BackupLastInTouch => {
+    const what = `last in touch ${i + 1}`;
+    if (!isObject(t)) throw damaged(what);
+    const { profileKey, day, updatedAt } = t;
+    if (!isKey(profileKey) || typeof day !== "string" || !isTimestamp(updatedAt)) {
+      throw damaged(what);
+    }
+    return { profileKey, day: checked(what, () => cleanDay(day)), updatedAt };
+  });
   return {
     format: BACKUP_FORMAT,
     version: BACKUP_VERSION,
@@ -514,6 +543,7 @@ export function parseBackup(text: string): NotesBackup {
     pitch,
     applications,
     reconnectSkips,
+    lastInTouch,
   };
 }
 
@@ -551,6 +581,7 @@ export function restoreBackup(
       applicationsRestored: 0,
       applicationsKept: 0,
       reconnectSkipsRestored: 0,
+      lastInTouchRestored: 0,
     };
     const missing = new Set<string>();
     const contactId = (k: string) => {
@@ -701,6 +732,15 @@ export function restoreBackup(
       if (here && here.untilDay >= s.untilDay) continue;
       putReconnectSkip(db, id, s);
       result.reconnectSkipsRestored++;
+    }
+    for (const { profileKey, ...t } of backup.lastInTouch) {
+      const id = contactId(profileKey);
+      if (id === undefined) continue;
+      // The later day wins, as in a merge.
+      const here = getHandSetDay(db, id);
+      if (here && here.day >= t.day) continue;
+      putLastInTouch(db, id, { day: t.day, updatedAt: capped(t.updatedAt) });
+      result.lastInTouchRestored++;
     }
     result.notFound = [...missing];
     return result;

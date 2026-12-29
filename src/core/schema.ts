@@ -1,7 +1,7 @@
 import { RolodexError } from "./errors";
 import type { SqlDatabase } from "./sql";
 
-export const SCHEMA_VERSION = 9;
+export const SCHEMA_VERSION = 10;
 
 export const MIGRATIONS: Record<number, string> = {
   1: `
@@ -233,6 +233,15 @@ export const MIGRATIONS: Record<number, string> = {
       contact_id INTEGER PRIMARY KEY REFERENCES contacts(id),
       skipped_on TEXT NOT NULL,
       until_day TEXT NOT NULL
+    );
+  `,
+  10: `
+    -- Time apart (F-231): the day the user says they were last in touch, set by hand. Its own
+    -- table, because a contact_notes row goes once its strength and note are empty.
+    CREATE TABLE last_in_touch (
+      contact_id INTEGER PRIMARY KEY REFERENCES contacts(id),
+      day TEXT NOT NULL,
+      updated_at TEXT NOT NULL
     );
   `,
 };

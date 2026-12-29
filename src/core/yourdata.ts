@@ -2,6 +2,7 @@
 // Each interface adds where the data lives; the core only knows the database.
 import { activeSkipCount } from "./reconnect";
 import type { SqlDatabase } from "./sql";
+import { handSetCount } from "./touch";
 
 export interface DataSummary {
   contacts: number;
@@ -20,6 +21,8 @@ export interface DataSummary {
   applications: number;
   /** People skipped on the reconnect list whose skip is still active today. */
   reconnectSkips: number;
+  /** Last-in-touch days the user set by hand (F-231). */
+  lastInTouchSet: number;
   /** Deletions remembered as one-way hashes. */
   deletedPeople: number;
   /** Pairs the user said are not the same person. */
@@ -56,6 +59,7 @@ export function dataSummary(db: SqlDatabase, today: string): DataSummary {
     outreach: n("SELECT COUNT(*) AS n FROM outreach"),
     applications: n("SELECT COUNT(*) AS n FROM applications"),
     reconnectSkips: activeSkipCount(db, today),
+    lastInTouchSet: handSetCount(db),
     deletedPeople: n("SELECT COUNT(*) AS n FROM deleted_people"),
     notSame: n("SELECT COUNT(*) AS n FROM merge_dismissed"),
     imports: n("SELECT COUNT(*) AS n FROM imports"),

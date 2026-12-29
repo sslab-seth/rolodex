@@ -58,7 +58,7 @@ describe("openDb", () => {
 
   test("migrates to the current version", () => {
     const { db } = freshDb();
-    expect(SCHEMA_VERSION).toBe(9);
+    expect(SCHEMA_VERSION).toBe(10);
     expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(
       SCHEMA_VERSION,
     );
@@ -80,6 +80,7 @@ describe("openDb", () => {
       "employment_observations",
       "imports",
       "interactions",
+      "last_in_touch",
       "merge_dismissed",
       "meta",
       "outreach",
@@ -322,6 +323,29 @@ describe("openDb", () => {
     );
     expect(tables.map((t) => db.all(`SELECT * FROM ${t} ORDER BY rowid`))).toEqual(before);
     expect(db.all("SELECT * FROM reconnect_skips")).toEqual([]);
+    db.close();
+  });
+
+  test("upgrades a version 9 file: last-in-touch days start empty", () => {
+    const path = join(tmpDir(), "v9.db");
+    const raw = new Database(path);
+    for (const v of [1, 2, 3, 4, 5, 6, 7, 8, 9]) raw.exec(MIGRATIONS[v] as string);
+    raw.exec("PRAGMA user_version = 9");
+    raw.exec(`
+      INSERT INTO contacts (id, profile_key, first_name, is_connection) VALUES
+        (1, 'linkedin.com/in/test-a', 'A', 1);
+      INSERT INTO reconnect_skips VALUES (1, '2026-12-21', '2026-12-28');
+    `);
+    const tables = ["contacts", "reconnect_skips"];
+    const before = tables.map((t) => raw.query(`SELECT * FROM ${t} ORDER BY rowid`).all());
+    raw.close();
+
+    const db = openDb(path);
+    expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(
+      SCHEMA_VERSION,
+    );
+    expect(tables.map((t) => db.all(`SELECT * FROM ${t} ORDER BY rowid`))).toEqual(before);
+    expect(db.all("SELECT * FROM last_in_touch")).toEqual([]);
     db.close();
   });
 

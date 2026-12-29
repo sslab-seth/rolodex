@@ -2,37 +2,21 @@
 import { baseName } from "../core/archive";
 import type { BrowserDb } from "../core/browser";
 import {
-  addApplication,
-  addBusinessDays,
   addPerson,
-  addTarget,
-  applicationReport,
-  applicationsFor,
   checkBackupSize,
-  clearOutreach,
   companyCandidates,
   createBackup,
   dataSummary,
   deletePerson,
   dismissMerge,
-  draftMessage,
   type ExportSource,
   editPerson,
   fillInList,
   findNamesInText,
-  findTarget,
-  getApplication,
-  getPitch,
-  getSearchRole,
   importExport,
   isEmptyBackup,
-  linkPerson,
-  listApplications,
-  listOutreach,
-  listTargets,
-  localDay,
-  lostTouch,
-  MAX_APPLICATIONS_LIST,
+  lastInTouch,
+  lastInTouchById,
   mergePeople,
   mergeSuggestions,
   openExportBytes,
@@ -41,29 +25,20 @@ import {
   PersonExistsError,
   personRecord,
   RolodexError,
-  reconnectList,
   recordBackup,
-  removeApplication,
-  removeTarget,
   restoreBackup,
   type SqlDatabase,
-  setApplication,
   setCompanyFor,
+  setLastInTouch,
   setNote,
-  setOutreach,
-  setPitch,
   setRole,
-  setSearchRole,
-  setTargetRole,
   show,
   showById,
-  skipReconnect,
   stats,
+  timeApart,
   UsageError,
   undeletePerson,
-  unlinkPerson,
-  unskipAllReconnect,
-  unskipReconnect,
+  type WhoAtRow,
   where,
   whoAt,
 } from "../core/index";
@@ -72,6 +47,7 @@ import type {
   Api,
   ApiType,
   ImportInput,
+  PersonAt,
   Reply,
   ReplyError,
   Request,
@@ -87,36 +63,6 @@ export interface HandlerDeps {
 
 const SAMPLE = { seed: 203, connections: 180, messages: 700 };
 const SAMPLE_NAME = "Complete_LinkedInDataExport_12-15-2026.zip";
-const SAMPLE_TARGETS = ["Acme", "Hooli", "Wayne Enterprises"];
-/** So the demo shows who to ask and why (F-210). */
-const SAMPLE_ROLE = "Product Manager";
-/** Synthetic, so the demo's drafts read naturally (F-211). */
-const SAMPLE_PITCH =
-  "I'm a product manager with six years in developer tools, most recently leading a team of eight.";
-
-/** Outreach for three sample people: one due today, one replied, one meeting. */
-function seedSampleOutreach(db: SqlDatabase, today: string): void {
-  const ids: number[] = [];
-  for (const t of listTargets(db, { today })) {
-    for (const p of t.paths) {
-      if (ids.length < 3 && !ids.includes(p.id)) ids.push(p.id);
-    }
-  }
-  const [due, replied, meeting] = ids;
-  const now = new Date();
-  if (due !== undefined) {
-    setOutreach(db, due, { stage: "contacted", on: addBusinessDays(today, -8) }, now, today);
-  }
-  if (replied !== undefined) {
-    setOutreach(db, replied, { stage: "contacted", on: addBusinessDays(today, -6) }, now, today);
-    setOutreach(db, replied, { stage: "replied", on: addBusinessDays(today, -2) }, now, today);
-  }
-  if (meeting !== undefined) {
-    setOutreach(db, meeting, { stage: "contacted", on: addBusinessDays(today, -10) }, now, today);
-    setOutreach(db, meeting, { stage: "meeting", on: addBusinessDays(today, -1) }, now, today);
-  }
-}
-
 /** Only rolodex's own messages are safe to show; anything else could quote user data. */
 function toReplyError(e: unknown): ReplyError {
   if (e instanceof PersonExistsError) {
@@ -126,7 +72,7 @@ function toReplyError(e: unknown): ReplyError {
   return { code: "INTERNAL", message: "unexpected error" };
 }
 
-/** Files never go into the sample: notes and targets there are edited by hand, in memory. */
+/** Files never go into the sample: notes there are edited by hand, in memory. */
 function refuseSample(req: Request): void {
   if (req.source === "sample") {
     throw new RolodexError("sample data can't be changed", "SAMPLE_READ_ONLY");
@@ -147,6 +93,13 @@ function openInput(input: ImportInput, exportDate?: string): Promise<ExportSourc
   );
 }
 
+/** People at a company with the day the user was last in touch with each (F-231). */
+function withLastInTouch(db: SqlDatabase, rows: WhoAtRow[]): PersonAt[] {
+  if (rows.length === 0) return [];
+  const days = lastInTouchById(db);
+  return rows.map((r) => ({ ...r, lastInTouch: days.get(r.id)?.day ?? null }));
+}
+
 function search(db: SqlDatabase, text: string): SearchResult {
   if (text.trim() === "") return { people: [], atCompany: [] };
   const found = show(db, text);
@@ -163,7 +116,7 @@ function search(db: SqlDatabase, text: string): SearchResult {
       ];
   let atCompany: SearchResult["atCompany"] = [];
   try {
-    atCompany = whoAt(db, text);
+    atCompany = withLastInTouch(db, whoAt(db, text));
   } catch (e) {
     // Punctuation only: not a company name, so no company matches.
     if (!(e instanceof UsageError)) throw e;
@@ -181,10 +134,6 @@ export function createHandler(deps: HandlerDeps): (req: Request) => Promise<Repl
     const opened = await deps.openSample();
     const zip = toZip(generateExport(SAMPLE));
     importExport(opened.db, await openExportBytes(zip, SAMPLE_NAME));
-    for (const name of SAMPLE_TARGETS) addTarget(opened.db, name);
-    setSearchRole(opened.db, SAMPLE_ROLE);
-    setPitch(opened.db, SAMPLE_PITCH);
-    seedSampleOutreach(opened.db, localDay(new Date()));
     sample = opened;
     return opened;
   }
@@ -212,11 +161,16 @@ export function createHandler(deps: HandlerDeps): (req: Request) => Promise<Repl
       case "where":
         return where(db, { limit: req.limit });
       case "whoAt":
-        return whoAt(db, req.company, { exact: req.exact });
-      case "lostTouch":
-        return lostTouch(db, { minDays: req.minDays, limit: req.limit });
+        return withLastInTouch(db, whoAt(db, req.company, { exact: req.exact }));
       case "contact":
         return showById(db, req.contactId);
+      // Time apart (F-231): sample data allows setting a day too, in memory.
+      case "timeApart":
+        return timeApart(db, { today: req.today, minDays: req.minDays ?? null, limit: req.limit });
+      case "lastInTouch":
+        return lastInTouch(db, req.contactId);
+      case "setLastInTouch":
+        return setLastInTouch(db, req.contactId, req.day, req.today);
       case "search":
         return search(db, req.text);
       case "setNote":
@@ -235,21 +189,6 @@ export function createHandler(deps: HandlerDeps): (req: Request) => Promise<Repl
         return findNamesInText(db, req.text);
       case "setCompanyFor":
         return setCompanyFor(db, req.company, req.contactIds);
-      case "targets":
-        return listTargets(db, { today: req.today });
-      case "findTarget":
-        return findTarget(db, req.company);
-      case "addTarget":
-        return addTarget(db, req.company);
-      case "removeTarget":
-        return removeTarget(db, req.targetId);
-      // Sample data allows these too, in memory.
-      case "searchRole":
-        return getSearchRole(db);
-      case "setSearchRole":
-        return setSearchRole(db, req.role);
-      case "setTargetRole":
-        return setTargetRole(db, req.targetId, req.role);
       case "backup": {
         const backup = createBackup(db);
         const empty = isEmptyBackup(backup);
@@ -258,7 +197,6 @@ export function createHandler(deps: HandlerDeps): (req: Request) => Promise<Repl
           text: `${JSON.stringify(backup, null, 2)}\n`,
           people: backup.notes.length,
           roles: backup.roles.length,
-          targets: backup.targets.length,
           added: backup.people.length,
           empty,
         };
@@ -312,73 +250,6 @@ export function createHandler(deps: HandlerDeps): (req: Request) => Promise<Repl
           record && { text: `${JSON.stringify(record, null, 2)}\n`, name: record.contact.name }
         );
       }
-      // Applications (F-212): sample data allows these too, in memory.
-      case "applications":
-        return {
-          list: listApplications(db, { limit: MAX_APPLICATIONS_LIST }),
-          report: applicationReport(db),
-        };
-      case "application":
-        return getApplication(db, req.applicationId);
-      case "applicationsFor":
-        return applicationsFor(db, req.contactId);
-      case "addApplication":
-        return addApplication(
-          db,
-          {
-            company: req.company,
-            jobTitle: req.jobTitle,
-            appliedOn: req.appliedOn === "" ? undefined : req.appliedOn,
-            channel: req.channel,
-          },
-          new Date(),
-          req.today,
-        );
-      case "setApplication":
-        return setApplication(
-          db,
-          req.applicationId,
-          { stage: req.stage, on: req.on, channel: req.channel, jobTitle: req.jobTitle },
-          new Date(),
-          req.today,
-        );
-      case "linkApplicationPerson":
-        return linkPerson(db, req.applicationId, req.contactId, req.part);
-      case "unlinkApplicationPerson":
-        return unlinkPerson(db, req.applicationId, req.contactId);
-      case "removeApplication":
-        return removeApplication(db, req.applicationId);
-      // Outreach: sample data allows these too, in memory.
-      case "outreach":
-        return listOutreach(db, { today: req.today, dueOnly: req.dueOnly, limit: 200 });
-      case "reconnect":
-        return reconnectList(db, { today: req.today, limit: req.limit });
-      case "skipReconnect":
-        if (req.undo) {
-          unskipReconnect(db, req.contactId);
-          return { untilDay: null };
-        }
-        return { untilDay: skipReconnect(db, req.contactId, req.today).untilDay };
-      case "unskipAllReconnect":
-        return unskipAllReconnect(db, req.today);
-      case "setOutreach":
-        setOutreach(
-          db,
-          req.contactId,
-          { stage: req.stage, on: req.on, company: req.company, followUpOn: req.followUpOn },
-          new Date(),
-          req.today,
-        );
-        return showById(db, req.contactId);
-      case "clearOutreach":
-        clearOutreach(db, req.contactId);
-        return showById(db, req.contactId);
-      case "pitch":
-        return getPitch(db);
-      case "setPitch":
-        return setPitch(db, req.pitch);
-      case "draft":
-        return draftMessage(db, req.contactId);
     }
   }
 

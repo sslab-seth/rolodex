@@ -1,25 +1,17 @@
 // Messages between the page (client.ts) and the Worker (worker.ts, handler.ts).
 import type {
-  Application,
-  ApplicationList,
-  ApplicationRow,
-  ChannelReport,
   CompanyCandidate,
   ContactDetail,
   ContactMatch,
   DataSummary,
-  Draft,
   FillInList,
   ImportResult,
-  LostTouchRow,
+  LastInTouch,
   MergeSuggestion,
   NameMatches,
-  OutreachList,
-  ReconnectList,
   RestoreResult,
   Stats,
-  Target,
-  TargetRow,
+  TimeApart,
   WhereResult,
   WhoAtRow,
 } from "../core/index";
@@ -37,9 +29,12 @@ export interface PathFile {
 export type ImportInput =
   { kind: "zip"; file: File } | { kind: "folder"; name: string; files: PathFile[] };
 
+/** Someone at a company, with the day you were last in touch (F-231), or null when unknown. */
+export type PersonAt = WhoAtRow & { lastInTouch: string | null };
+
 export interface SearchResult {
   people: ContactMatch[];
-  atCompany: WhoAtRow[];
+  atCompany: PersonAt[];
 }
 
 /** Request type -> its payload and reply data. */
@@ -51,80 +46,20 @@ export interface Api {
   import: { payload: { input: ImportInput; exportDate?: string }; data: ImportResult };
   stats: { payload: Record<never, never>; data: Stats };
   where: { payload: { limit?: number }; data: WhereResult };
-  whoAt: { payload: { company: string; exact?: boolean }; data: WhoAtRow[] };
-  lostTouch: { payload: { minDays?: number; limit?: number }; data: LostTouchRow[] };
+  whoAt: { payload: { company: string; exact?: boolean }; data: PersonAt[] };
   contact: { payload: { contactId: number }; data: ContactDetail | null };
-  /** Everyone with outreach; due follow-ups first. */
-  outreach: { payload: { today: string; dueOnly?: boolean }; data: OutreachList };
-  /** The reconnect list for `today`, the user's own day (`localDay` on the page). */
-  reconnect: { payload: { today: string; limit?: number }; data: ReconnectList };
-  /** Skip someone for this week, or (`undo`) bring them back. Replies with the day they show again, or null. */
-  skipReconnect: {
-    payload: { contactId: number; today: string; undo?: boolean };
-    data: { untilDay: string | null };
+  /**
+   * Time apart (F-231) for `today`, the user's own day: every bucket's count, and the people in
+   * `minDays` (30, 90, 180 or 365) when one is picked.
+   */
+  timeApart: { payload: { today: string; minDays?: number; limit?: number }; data: TimeApart };
+  /** When the user was last in touch with someone, or null when unknown. */
+  lastInTouch: { payload: { contactId: number }; data: LastInTouch | null };
+  /** Set the day by hand, or clear it with null. `DAY_IN_FUTURE` after `today`. */
+  setLastInTouch: {
+    payload: { contactId: number; day: string | null; today: string };
+    data: LastInTouch | null;
   };
-  /** Bring back everyone skipped. Replies with how many skips were still active. */
-  unskipAllReconnect: { payload: { today: string }; data: number };
-  /** Record a stage, or change the company or follow-up. Replies with the contact as saved. */
-  setOutreach: {
-    payload: {
-      contactId: number;
-      stage?: string;
-      on?: string;
-      company?: string;
-      followUpOn?: string | null;
-      today: string;
-    };
-    data: ContactDetail | null;
-  };
-  /** Stop tracking outreach with someone. Replies with the contact as saved. */
-  clearOutreach: { payload: { contactId: number }; data: ContactDetail | null };
-  /** Every application (open first) and the report by channel (F-212). */
-  applications: {
-    payload: Record<never, never>;
-    data: { list: ApplicationList; report: ChannelReport[] };
-  };
-  application: { payload: { applicationId: number }; data: Application | null };
-  /** The applications a person is linked to. */
-  applicationsFor: { payload: { contactId: number }; data: ApplicationRow[] };
-  addApplication: {
-    payload: {
-      company: string;
-      jobTitle: string;
-      /** "" for today. */
-      appliedOn: string;
-      channel: string;
-      today: string;
-    };
-    data: Application;
-  };
-  /** Change the stage (an event), channel or job title; blank title clears it. */
-  setApplication: {
-    payload: {
-      applicationId: number;
-      stage?: string;
-      on?: string;
-      channel?: string;
-      jobTitle?: string;
-      today: string;
-    };
-    data: Application;
-  };
-  linkApplicationPerson: {
-    payload: { applicationId: number; contactId: number; part: string };
-    data: Application;
-  };
-  unlinkApplicationPerson: {
-    payload: { applicationId: number; contactId: number };
-    data: Application;
-  };
-  removeApplication: { payload: { applicationId: number }; data: boolean };
-  /** The user's pitch for drafts, or null. */
-  pitch: { payload: Record<never, never>; data: string | null };
-  /** Replies with the pitch as saved; blank clears it. */
-  setPitch: { payload: { pitch: string }; data: string | null };
-  /** A message to send, built now and never stored, or null if there is no such contact. */
-  draft: { payload: { contactId: number }; data: Draft | null };
   search: { payload: { text: string }; data: SearchResult };
   /** Replies with the contact as saved. `null` clears the strength; blank text clears the note. */
   setNote: {
@@ -150,19 +85,8 @@ export interface Api {
     payload: { company: string; contactIds: number[] };
     data: { company: string; saved: number };
   };
-  /** `today` is the user's own day (`localDay` on the page), for which follow-ups are due. */
-  targets: { payload: { today: string }; data: TargetRow[] };
-  findTarget: { payload: { company: string }; data: Target | null };
-  addTarget: { payload: { company: string }; data: { target: Target; added: boolean } };
-  removeTarget: { payload: { targetId: number }; data: boolean };
-  /** The role the user is after for the whole search, or null. */
-  searchRole: { payload: Record<never, never>; data: string | null };
-  /** Replies with the role as saved; blank clears it. */
-  setSearchRole: { payload: { role: string }; data: string | null };
-  /** One target's own role; blank goes back to the search-wide one. */
-  setTargetRole: { payload: { targetId: number; role: string }; data: Target };
   /**
-   * The notes file's text, with how many notes, roles, targets and hand-added people are in it.
+   * The notes file's text, with how many notes, roles and hand-added people are in it.
    * `empty` when it holds nothing the user entered; otherwise the last backup is recorded.
    */
   backup: {
@@ -171,7 +95,6 @@ export interface Api {
       text: string;
       people: number;
       roles: number;
-      targets: number;
       added: number;
       empty: boolean;
     };

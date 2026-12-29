@@ -465,7 +465,7 @@ describe("outreach (F-211)", () => {
     const ada = idOf("Ada Example");
     setOutreach(db, ada, { stage: "contacted", on: "2026-12-14" }, T2, "2026-12-21");
     const r = personRecord(db, ada, T3);
-    expect(r?.version).toBe(4);
+    expect(r?.version).toBe(5);
     expect(r?.outreach).toMatchObject({ stage: "contacted", followUpOn: "2026-12-21" });
     expect(r?.outreach?.events).toEqual([{ stage: "contacted", on: "2026-12-14" }]);
     expect(r?.contact).not.toHaveProperty("outreach");
@@ -504,7 +504,7 @@ describe("reconnect skips (F-213)", () => {
     expect(personRecord(db, ada, T3)?.reconnectSkip).toBeNull();
     skipReconnect(db, ada, "2026-12-21");
     const r = personRecord(db, ada, T3);
-    expect(r?.version).toBe(4);
+    expect(r?.version).toBe(5);
     expect(r?.reconnectSkip).toEqual({ skippedOn: "2026-12-21", untilDay: "2026-12-28" });
   });
 });
@@ -516,7 +516,7 @@ describe("person record and lookups", () => {
     const r = personRecord(db, ada, T3);
     expect(r).toMatchObject({
       format: "rolodex-person",
-      version: 4,
+      version: 5,
       exportedAt: T3.toISOString(),
       outreach: null,
       contact: { id: ada, name: "Ada Example", email: "ada@example.com", strength: 5, note: "tea" },

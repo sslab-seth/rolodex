@@ -1,39 +1,30 @@
 import { describe, expect, test } from "bun:test";
-import {
-  type CompanyCandidate,
-  type Outreach,
-  type OutreachStage,
-  openExportBytes,
-  openExportFiles,
-  type PathReason,
-} from "../src/core/index";
+import { type CompanyCandidate, openExportBytes, openExportFiles } from "../src/core/index";
 import { toZip } from "../src/sample/generate";
 import { AppError } from "../src/web/client";
 import { readDrop, readPick } from "../src/web/files";
 import {
   autoTick,
   backupCounts,
+  bucketOf,
   candidateNote,
+  daysApart,
   errorText,
   fileSlug,
-  followUpText,
   foundText,
   hashFor,
   lastBackupText,
+  lastInTouchText,
   linkedInPeopleSearch,
   NAV_ITEMS,
   type NavItem,
   navSection,
-  nextStep,
   type Page,
   parseRoute,
-  pathStageText,
   profileHref,
-  reasonText,
   restoreSummary,
   samplePaste,
   splitName,
-  stageText,
 } from "../src/web/views";
 import { fixtureFiles } from "./helpers";
 
@@ -232,39 +223,20 @@ describe("web routes and wording", () => {
     }
   });
 
-  test("reasonText words every reason kind", () => {
-    const role = "Product Manager";
-    const cases: [PathReason, string][] = [
-      [{ kind: "strength", value: 4, yours: true }, "you know them well (4 of 5, yours)"],
-      [{ kind: "strength", value: 2, yours: true }, "strength 2 of 5 (yours)"],
-      [{ kind: "strength", value: 2, yours: false }, "estimated 2 of 5"],
-      [{ kind: "former" }, "used to work there"],
-      [{ kind: "role", closeness: "same" }, "same role as the Product Manager you're after"],
-      [{ kind: "role", closeness: "related" }, "related to the Product Manager you're after"],
-      [{ kind: "no-title" }, "no title on record: fill it in"],
-      [{ kind: "lead" }, "senior: may be hiring"],
-      [{ kind: "recent", last: "2026-11-01T10:00:00Z" }, "in touch in the last year"],
-      [{ kind: "contact", last: "2025-01-15T12:00:00Z" }, "last in touch Jan 2025"],
-      [{ kind: "no-contact" }, "no messages on record"],
-      [{ kind: "added-by-you" }, "you added them"],
-    ];
-    for (const [r, text] of cases) expect(reasonText(r, role)).toBe(text);
-  });
-
-  test("errorText covers ROLE_EMPTY, ROLE_TOO_LONG, TARGET_NOT_FOUND", () => {
+  test("errorText covers BAD_DATE and DAY_IN_FUTURE (F-231)", () => {
     const generic = errorText(new AppError("SOMETHING_NEW", "x"));
-    for (const code of ["ROLE_EMPTY", "ROLE_TOO_LONG", "TARGET_NOT_FOUND"]) {
+    for (const code of ["BAD_DATE", "DAY_IN_FUTURE"]) {
       const text = errorText(new AppError(code, "secret message"));
       expect(text, code).not.toBe(generic);
       expect(text).not.toContain("secret");
     }
-    expect(errorText(new AppError("ROLE_TOO_LONG", "x"))).toContain("200");
+    expect(errorText(new AppError("BAD_DATE", "x"))).toBe("Use a date like 2026-12-28.");
   });
 
   test("people wording: counts, restore lines, name splitting and file names", () => {
-    expect(backupCounts(1, 0, 2)).toBe("notes on 1 person, companies for 0 people and 2 targets");
-    expect(backupCounts(1, 0, 2, 3)).toBe(
-      "notes on 1 person, companies for 0 people and 2 targets, and 3 people you added",
+    expect(backupCounts(1, 0)).toBe("notes on 1 person and companies for 0 people");
+    expect(backupCounts(1, 2, 3)).toBe(
+      "notes on 1 person and companies for 2 people, and 3 people you added",
     );
     const r = {
       restored: 0,
@@ -284,6 +256,7 @@ describe("web routes and wording", () => {
       applicationsRestored: 0,
       applicationsKept: 0,
       reconnectSkipsRestored: 0,
+      lastInTouchRestored: 0,
     };
     expect(restoreSummary(r).slice(1)).toEqual([
       "Added 2 people you had added by hand.",
@@ -302,86 +275,39 @@ describe("web routes and wording", () => {
     expect(fileSlug("../../etc")).toBe("etc");
   });
 
-  test("routes: #/outreach and #/sample/outreach", () => {
-    expect(parseRoute("#/outreach")).toEqual({ source: "mine", page: { name: "outreach" } });
-    expect(parseRoute("#/sample/outreach")).toEqual({
-      source: "sample",
-      page: { name: "outreach" },
-    });
-    expect(hashFor("mine", { name: "outreach" })).toBe("#/outreach");
-    expect(hashFor("sample", { name: "outreach" })).toBe("#/sample/outreach");
-    expect(parseRoute("#/applications")).toEqual({
-      source: "mine",
-      page: { name: "applications" },
-    });
-    expect(parseRoute("#/sample/application/12")).toEqual({
-      source: "sample",
-      page: { name: "application", id: 12 },
-    });
-    expect(parseRoute("#/application/x")).toEqual({ source: "mine", page: { name: "home" } });
-    expect(parseRoute("#/applications/x")).toEqual({ source: "mine", page: { name: "home" } });
-    expect(hashFor("mine", { name: "application", id: 12 })).toBe("#/application/12");
-    expect(hashFor("sample", { name: "applications" })).toBe("#/sample/applications");
-    expect(parseRoute("#/outreach/x").page).toEqual({ name: "home" });
-  });
-
-  test("stageText and followUpText", () => {
-    expect(
-      (["contacted", "replied", "meeting", "referral", "applied", "closed"] as const).map(
-        stageText,
-      ),
-    ).toEqual(["Contacted", "Replied", "Meeting", "Referral", "Applied", "Closed"]);
-    expect(followUpText("2026-12-22", "2026-12-22")).toBe("today");
-    expect(followUpText("2026-12-26", "2026-12-28")).toBe("due since Dec 26");
-    for (const [day, now] of [
-      ["2026-12-26", "2026-12-28"],
-      ["2026-12-28", "2026-12-28"],
-      ["2026-12-30", "2026-12-28"],
-    ] as const) {
-      expect(followUpText(day, now)).not.toContain("overdue");
+  test("old addresses for targets, outreach and applications open the dashboard (F-230)", () => {
+    for (const source of ["mine", "sample"] as const) {
+      const base = source === "sample" ? "#/sample/" : "#/";
+      for (const old of ["targets", "outreach", "applications", "application/3", "application/x"]) {
+        expect(parseRoute(`${base}${old}`), old).toEqual({ source, page: { name: "home" } });
+      }
     }
-    expect(followUpText("2026-12-28", "2026-12-22")).toBe("Dec 28");
-    expect(followUpText(null, "2026-12-22")).toBe("None");
-    expect(pathStageText({ stage: "contacted", followUpOn: "2026-12-28", due: false })).toBe(
-      "Contacted · follow up Dec 28",
+  });
+
+  test("time apart wording: days, buckets and the last-in-touch line (F-231)", () => {
+    expect(daysApart("2026-12-29", "2026-12-29")).toBe(0);
+    expect(daysApart("2026-09-30", "2026-12-29")).toBe(90);
+    expect([0, 29, 30, 89, 90, 179, 180, 364, 365, 2000].map(bucketOf)).toEqual([
+      null,
+      null,
+      30,
+      30,
+      90,
+      90,
+      180,
+      180,
+      365,
+      365,
+    ]);
+    expect(lastInTouchText({ day: "2026-09-14", source: "you" }, "2026-12-29")).toBe(
+      "Sep 14, 2026 · 90+ days",
     );
-    expect(pathStageText({ stage: "contacted", followUpOn: "2026-12-20", due: true })).toBe(
-      "Contacted · follow up today",
+    expect(lastInTouchText({ day: "2026-12-20", source: "export" }, "2026-12-29")).toBe(
+      "Dec 20, 2026",
     );
-    expect(pathStageText({ stage: "meeting", followUpOn: null, due: false })).toBe("Meeting");
   });
 
-  test("nextStep: start, follow up or nothing", () => {
-    const today = "2026-12-28";
-    const o = (stage: OutreachStage, followUpOn: string | null): Outreach => ({
-      stage,
-      company: null,
-      startedOn: "2026-12-20",
-      stageOn: "2026-12-20",
-      followUpOn,
-      updatedAt: "2026-12-20T00:00:00.000Z",
-      events: [],
-    });
-    expect(nextStep(null, today)).toBe("start");
-    expect(nextStep(o("contacted", today), today)).toBe("followUp");
-    expect(nextStep(o("contacted", "2026-12-26"), today)).toBe("followUp");
-    expect(nextStep(o("contacted", "2027-01-04"), today)).toBeNull();
-    expect(nextStep(o("replied", null), today)).toBeNull();
-    expect(nextStep(o("closed", null), today)).toBeNull();
-  });
-
-  test("errorText covers BAD_STAGE, BAD_DATE, PITCH_TOO_LONG, NO_OUTREACH", () => {
-    const generic = errorText(new AppError("SOMETHING_NEW", "x"));
-    for (const code of ["BAD_STAGE", "BAD_DATE", "PITCH_TOO_LONG", "NO_OUTREACH"]) {
-      const text = errorText(new AppError(code, "secret message"));
-      expect(text, code).not.toBe(generic);
-      expect(text).not.toContain("secret");
-    }
-    expect(errorText(new AppError("BAD_DATE", "x"))).toBe("Use a date like 2026-12-28.");
-    expect(errorText(new AppError("PITCH_TOO_LONG", "x"))).toContain("500");
-  });
-
-  test("restoreSummary mentions outreach and pitch", () => {
+  test("restoreSummary: last-in-touch days, and one line for the job-search records (F-230)", () => {
     const r = {
       restored: 0,
       kept: 0,
@@ -400,12 +326,18 @@ describe("web routes and wording", () => {
       applicationsRestored: 0,
       applicationsKept: 0,
       reconnectSkipsRestored: 0,
+      lastInTouchRestored: 3,
     };
     expect(restoreSummary(r).slice(1)).toEqual([
-      "Restored outreach for 2 people.",
-      "Restored your pitch.",
+      "Restored when you were last in touch with 3 people.",
+      "Also restored targets, outreach or applications. The web app doesn't show them; the command line and Claude do.",
     ]);
-    expect(restoreSummary({ ...r, outreachRestored: 0, pitchRestored: false })).toHaveLength(1);
+    expect(
+      restoreSummary({ ...r, outreachRestored: 0, pitchRestored: false, lastInTouchRestored: 0 }),
+    ).toHaveLength(1);
+    expect(
+      restoreSummary({ ...r, outreachRestored: 0, pitchRestored: false, targetsAdded: 1 }),
+    ).toHaveLength(3);
   });
 
   test("only LinkedIn profile addresses become links", () => {
@@ -510,10 +442,6 @@ describe("navigation", () => {
     [{ name: "home" }, "home"],
     [{ name: "fill" }, "home"],
     [{ name: "fillCompany", company: "Acme" }, "home"],
-    [{ name: "targets" }, "targets"],
-    [{ name: "outreach" }, "outreach"],
-    [{ name: "applications" }, "applications"],
-    [{ name: "application", id: 7 }, "applications"],
     [{ name: "data" }, "data"],
     [{ name: "add", text: "" }, "add"],
     [{ name: "add", text: "Zoë Ñandú" }, "add"],
@@ -539,9 +467,6 @@ describe("navigation", () => {
   test("the bar lists the brief's items in order, Add a person last", () => {
     expect(NAV_ITEMS.map(([item, label]) => [item, label])).toEqual([
       ["home", "Your network"],
-      ["targets", "Targets"],
-      ["outreach", "Outreach"],
-      ["applications", "Applications"],
       ["data", "Your data"],
       ["add", "Add a person"],
     ]);

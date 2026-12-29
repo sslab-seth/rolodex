@@ -456,7 +456,7 @@ async function walk(browser: Browser, base: string, w: number): Promise<void> {
     if (main) await focusWalk(tab);
   });
 
-  // Journey 3: a contact not in outreach, then through its outreach states.
+  // Journey 3: a contact. No primary action, so no accent (F-230).
   await step("contact", p, async () => {
     let found = false;
     for (let id = 1; id <= 60 && !found; id++) {
@@ -467,11 +467,10 @@ async function walk(browser: Browser, base: string, w: number): Promise<void> {
         .waitFor({ timeout: 20_000 });
       found =
         (await p.locator("#view .facts").count()) > 0 &&
-        (await p.locator("#outreach-stage option[value='']").count()) === 1 &&
         (await p.locator("#view h1").innerText()).length < 30;
     }
-    if (!found) throw new Error("no sample contact outside outreach in ids 1 to 60");
-    await rules(tab, "contact-start", { ...APP, accent: "Start outreach", nav: null });
+    if (!found) throw new Error("no sample contact with a short name in ids 1 to 60");
+    await rules(tab, "contact", { ...APP, accent: null, nav: null });
     if (main) {
       await focusWalk(tab);
       await p.evaluate(() => {
@@ -481,33 +480,14 @@ async function walk(browser: Browser, base: string, w: number): Promise<void> {
       where = `contact-folds-open ${w}`;
       await focusWalk(tab);
     }
-
-    await p.locator("#outreach-stage").selectOption("contacted");
-    await p.locator("#outreach-follow-up").fill(day(-1));
-    await p.locator(".outreach-form button[type=submit]").click();
-    await p.locator("#status").getByText("Saved:").waitFor();
-    await p.locator(".next-step .button.accent").waitFor();
-    await rules(tab, "contact-followup", { ...APP, accent: "Record follow-up", nav: null });
-
-    await p.locator("#outreach-follow-up").fill(day(7));
-    await p.locator(".outreach-form button[type=submit]").click();
-    await p.locator(".next-step").waitFor({ state: "hidden" });
-    await rules(tab, "contact-later", { ...APP, accent: null, nav: null });
-
-    // Leave the sample as it was.
-    await p.getByRole("button", { name: "Stop tracking" }).click();
-    await p.locator(".next-step .button").waitFor();
   });
 
-  // Journeys 4 and 5: targets, fill in companies, outreach, your data, applications, each
-  // reached through the bar. Fill in companies isn't in the bar (the sample isn't thin, so
-  // the dashboard doesn't link it either): it's opened by address, and marks Your network.
+  // Journey 4: fill in companies and your data. Fill in companies isn't in the bar (the sample
+  // isn't thin, so the dashboard doesn't link it either): it's opened by address, and marks
+  // Your network.
   const pages: [string, string, string][] = [
-    ["targets", "Targets", "Your target companies"],
     ["fill", "", "Fill in companies"],
-    ["outreach", "Outreach", "Outreach"],
     ["data", "Your data", "Your data"],
-    ["applications", "Applications", "Applications"],
   ];
   for (const [name, label, h1] of pages) {
     await step(name, p, async () => {
@@ -517,12 +497,44 @@ async function walk(browser: Browser, base: string, w: number): Promise<void> {
       await rules(tab, name, { ...APP, nav: label || "Your network" });
     });
   }
-  await step("application", p, async () => {
-    await p.locator("#app-company").fill("Zephyr Visual Co");
-    await p.locator("#app-title").fill("Designer");
-    await p.getByRole("button", { name: "Record application", exact: true }).click();
-    await p.locator(".application h1").waitFor({ timeout: 20_000 });
-    await rules(tab, "application", { ...APP, nav: "Applications" });
+
+  // Journey 5: time apart (F-231). Dashboard, pick 90+, a person, set a date, and back: they
+  // have left the 90+ list. Nothing is picked when the dashboard opens.
+  let picked = "";
+  await step("time-apart", p, async () => {
+    await viaBar(p, "Your network");
+    await exactH1(p, "Your network");
+    const section = p.locator("#view .time-apart");
+    await section.waitFor();
+    const pressed = await section.locator("[aria-pressed=true]").count();
+    check(
+      "time-apart",
+      pressed === 0 && (await section.locator("table").count()) === 0,
+      `${pressed} picked on load`,
+    );
+    await section.locator('[data-days="90"]').click();
+    await section.locator("table").waitFor();
+    await rules(tab, "time-apart", { ...APP, accent: null, nav: "Your network" });
+    const link = section.locator("table a").first();
+    picked = (await link.getAttribute("href")) ?? "";
+    const name = (await link.innerText()).trim();
+    await link.click();
+    await exactH1(p, name);
+  });
+  await step("contact-touch", p, async () => {
+    if (!picked) throw new Error("no one at 90+ days in the sample");
+    await p.locator("#touch-day").fill(day(-1));
+    await p.locator(".touch-form button[type=submit]").click();
+    await p.locator("#status").getByText("Saved:").waitFor();
+    await p.locator(".last-in-touch dd", { hasText: "set by you" }).waitFor();
+    await rules(tab, "contact-touch", { ...APP, accent: null, nav: null });
+    await viaBar(p, "Your network");
+    await exactH1(p, "Your network");
+    const section = p.locator("#view .time-apart");
+    await section.locator('[data-days="90"]').click();
+    await section.locator("table, p:text-is('No one at 90 days or more.')").first().waitFor();
+    const still = await section.locator(`a[href="${picked}"]`).count();
+    check("time-apart", still === 0, `${picked} still listed at 90+ after a date was set`);
   });
 
   // Journey 6: add a person, from the bar.

@@ -208,6 +208,22 @@ export {
   type TargetRow,
   targetMatches,
 } from "./targets";
+export {
+  getHandSetDay,
+  type HandSetDay,
+  isTimeApartBucket,
+  type LastInTouch,
+  lastInTouch,
+  lastInTouchById,
+  MAX_TIME_APART,
+  putLastInTouch,
+  setLastInTouch,
+  TIME_APART_BUCKETS,
+  type TimeApart,
+  type TimeApartBucket,
+  type TimeApartRow,
+  timeApart,
+} from "./touch";
 export { WasmSqlDatabase } from "./wasm";
 export {
   type DataSummary,

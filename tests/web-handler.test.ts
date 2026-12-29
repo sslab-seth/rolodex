@@ -2,33 +2,24 @@ import { describe, expect, test } from "bun:test";
 import sqlite3InitModule from "@sqlite.org/sqlite-wasm";
 import { type BrowserDb, openBrowserDb } from "../src/core/browser";
 import type {
-  Application,
-  ApplicationList,
-  ApplicationRow,
-  ChannelReport,
   CompanyCandidate,
   ContactDetail,
   DataSummary,
-  Draft,
   FillInList,
   ImportResult,
-  LostTouchRow,
+  LastInTouch,
   MergeSuggestion,
   NameMatches,
-  OutreachList,
-  ReconnectList,
   RestoreResult,
   Stats,
-  Target,
-  TargetRow,
+  TimeApart,
   WhereResult,
-  WhoAtRow,
 } from "../src/core/index";
-import { localDay, MAX_PASTE_CHARS, RolodexError } from "../src/core/index";
+import { MAX_PASTE_CHARS, RolodexError } from "../src/core/index";
 import { generateExport, toZip } from "../src/sample/generate";
 import { AppError, Client, type WorkerLike } from "../src/web/client";
 import { createHandler, type HandlerDeps } from "../src/web/handler";
-import type { Reply, Request, SearchResult, Source } from "../src/web/protocol";
+import type { PersonAt, Reply, Request, SearchResult, Source } from "../src/web/protocol";
 import { fixtureFiles, withEdit } from "./helpers";
 
 const sqlite3 = await sqlite3InitModule();
@@ -83,15 +74,18 @@ describe("web handler", () => {
     expect(result.status).toBe("imported");
     expect((await ok<Stats>({ type: "stats" })).contacts).toBe(10);
     expect((await ok<WhereResult>({ type: "where" })).companies[0]?.company).toBe("Globex");
-    expect(await ok<LostTouchRow[]>({ type: "lostTouch", limit: 2 })).toHaveLength(2);
+    const apart = await ok<TimeApart>({ type: "timeApart", today: "2027-06-30" });
+    expect(apart.counts.map((c) => c.minDays)).toEqual([30, 90, 180, 365]);
+    expect(apart.people).toEqual([]);
 
-    const exact = await ok<WhoAtRow[]>({ type: "whoAt", company: "Acme, Inc.", exact: true });
-    expect(exact.map((r) => r.name)).toEqual(["Ada Example"]);
+    const exact = await ok<PersonAt[]>({ type: "whoAt", company: "Acme, Inc.", exact: true });
+    expect(exact.map((r) => [r.name, r.lastInTouch])).toEqual([["Ada Example", "2026-12-11"]]);
     const ada = await ok<ContactDetail>({ type: "contact", contactId: exact[0]?.id as number });
     expect(ada.email).toBe("ada@example.com");
 
     const found = await ok<SearchResult>({ type: "search", text: "acme" });
     expect(found.atCompany.map((r) => r.name)).toEqual(["Ada Example", "Ben Sample"]);
+    expect(found.atCompany[0]?.lastInTouch).toBe("2026-12-11");
     expect(found.people).toEqual([]);
     const one = await ok<SearchResult>({ type: "search", text: "Ada Ex" });
     expect(one.people).toEqual([
@@ -165,7 +159,7 @@ describe("web handler", () => {
     expect((await ok<Stats>({ type: "stats" })).contacts).toBe(10);
   });
 
-  test("notes, targets, backup, delete, import and restore", async () => {
+  test("notes, backup, delete, import and restore", async () => {
     const { ok, code, importZip } = setup();
     await ok({ type: "open" });
     await ok(importZip(fixtureZip()));
@@ -183,23 +177,11 @@ describe("web handler", () => {
       "CONTACT_NOT_FOUND",
     );
 
-    expect(await ok<Target | null>({ type: "findTarget", company: "Acme, Inc." })).toBeNull();
-    await ok({ type: "addTarget", company: "Acme" });
-    const gone = await ok<{ target: Target }>({ type: "addTarget", company: "Globex" });
-    expect(await ok<boolean>({ type: "removeTarget", targetId: gone.target.id })).toBe(true);
-    expect(await ok<Target>({ type: "findTarget", company: "Acme, Inc." })).toMatchObject({
-      name: "Acme",
-    });
-    const before = await ok<TargetRow[]>({ type: "targets", today: TODAY });
-    expect(before[0]?.paths[0]).toMatchObject({ name: "Ada Example", strength: 5 });
-
-    const saved = await ok<{ text: string; people: number; roles: number; targets: number }>({
-      type: "backup",
-    });
-    expect(saved).toMatchObject({ people: 1, roles: 0, targets: 1 });
+    const saved = await ok<{ text: string; people: number; roles: number }>({ type: "backup" });
+    expect(saved).toMatchObject({ people: 1, roles: 0 });
+    expect(saved).not.toHaveProperty("targets");
     await ok({ type: "destroy" });
     await ok({ type: "open" });
-    expect(await ok<TargetRow[]>({ type: "targets", today: TODAY })).toEqual([]);
     await ok(importZip(fixtureZip()));
     const file = new File([saved.text], "notes.json");
     expect(await ok<RestoreResult>({ type: "restore", file })).toEqual({
@@ -208,7 +190,7 @@ describe("web handler", () => {
       rolesRestored: 0,
       rolesKept: 0,
       notFound: [],
-      targetsAdded: 1,
+      targetsAdded: 0,
       rolesForTargets: 0,
       searchRoleRestored: false,
       peopleAdded: 0,
@@ -220,6 +202,7 @@ describe("web handler", () => {
       applicationsRestored: 0,
       applicationsKept: 0,
       reconnectSkipsRestored: 0,
+      lastInTouchRestored: 0,
     });
     expect((await ok<ContactDetail>({ type: "contact", contactId: await ada() })).note).toBe(note);
 
@@ -228,15 +211,31 @@ describe("web handler", () => {
     expect(await code({ type: "restore", file: huge as unknown as File })).toBe("BACKUP_ERROR");
   });
 
-  test("sample starts with targets, and its edits never reach the user's data", async () => {
+  test("job-search data from the command line or Claude survives a web restore (F-230)", async () => {
+    const { ok, importZip } = setup();
+    await ok({ type: "open" });
+    await ok(importZip(fixtureZip()));
+    await ok({ type: "setNote", contactId: 1, strength: 3, note: "" });
+    const file = JSON.parse((await ok<{ text: string }>({ type: "backup" })).text);
+    file.targets = [{ name: "Acme", createdAt: "2026-12-16T12:00:00.000Z", role: "Engineer" }];
+    file.pitch = "I build things.";
+    const restored = await ok<RestoreResult>({
+      type: "restore",
+      file: new File([JSON.stringify(file)], "notes.json"),
+    });
+    expect(restored).toMatchObject({ targetsAdded: 1, pitchRestored: true });
+    const s = await ok<DataSummary>({ type: "dataSummary", today: TODAY });
+    expect(s).toMatchObject({ targets: 1, pitchSet: true });
+    const again = JSON.parse((await ok<{ text: string }>({ type: "backup" })).text);
+    expect(again.targets).toEqual(file.targets);
+    expect(again.pitch).toBe("I build things.");
+  });
+
+  test("sample edits never reach the user's data; the sample has no job-search data", async () => {
     const { ok, code, importZip } = setup();
     await ok({ type: "open" });
     await ok(importZip(fixtureZip()));
-    const targets = await ok<TargetRow[]>({ type: "targets", today: TODAY }, "sample");
-    expect(targets).toHaveLength(3);
-    expect(targets.every((t) => t.paths.length > 0)).toBe(true);
     await ok({ type: "setNote", contactId: 1, strength: 5, note: "sample" }, "sample");
-    await ok({ type: "addTarget", company: "Initech" }, "sample");
     expect(await ok<ContactDetail>({ type: "contact", contactId: 1 }, "sample")).toMatchObject({
       note: "sample",
     });
@@ -244,45 +243,12 @@ describe("web handler", () => {
       strength: null,
       note: null,
     });
-    expect(await ok<TargetRow[]>({ type: "targets", today: TODAY })).toEqual([]);
     expect(await code({ type: "restore", file: new File(["{}"], "x.json") }, "sample")).toBe(
       "SAMPLE_READ_ONLY",
     );
-  });
-
-  test("searchRole, setSearchRole and setTargetRole round trip; sample stays separate", async () => {
-    const { ok, code, importZip } = setup();
-    await ok({ type: "open" });
-    await ok(importZip(fixtureZip()));
-    expect(await ok<string | null>({ type: "searchRole" })).toBeNull();
-    expect(await ok<string | null>({ type: "searchRole" }, "sample")).toBe("Product Manager");
-    const sample = await ok<TargetRow[]>({ type: "targets", today: TODAY }, "sample");
-    expect(sample.every((t) => t.rankedFor?.source === "search")).toBe(true);
-    expect(sample.some((t) => t.paths.some((p) => p.closeness === "same"))).toBe(true);
-
-    expect(await ok<string | null>({ type: "setSearchRole", role: " Staff  Engineer " })).toBe(
-      "Staff Engineer",
-    );
-    const { target } = await ok<{ target: Target }>({ type: "addTarget", company: "Acme" });
-    expect(
-      await ok<Target>({ type: "setTargetRole", targetId: target.id, role: "Product Manager" }),
-    ).toMatchObject({ name: "Acme", role: "Product Manager" });
-    const [acme] = await ok<TargetRow[]>({ type: "targets", today: TODAY });
-    expect(acme?.rankedFor).toEqual({ title: "Product Manager", source: "target" });
-    expect(acme?.paths[0]?.reasons[0]).toMatchObject({ kind: "strength" });
-    expect(
-      (await ok<Target>({ type: "setTargetRole", targetId: target.id, role: "" })).role,
-    ).toBeNull();
-    expect(await code({ type: "setTargetRole", targetId: 999, role: "PM" })).toBe(
-      "TARGET_NOT_FOUND",
-    );
-    expect(await code({ type: "setSearchRole", role: "&&" })).toBe("ROLE_EMPTY");
-    expect(await code({ type: "setSearchRole", role: "x".repeat(201) })).toBe("ROLE_TOO_LONG");
-
-    await ok({ type: "setSearchRole", role: "Designer" }, "sample");
-    expect(await ok<string | null>({ type: "searchRole" })).toBe("Staff Engineer");
-    expect(await ok<string | null>({ type: "setSearchRole", role: "" })).toBeNull();
-    expect(await ok<string | null>({ type: "searchRole" }, "sample")).toBe("Designer");
+    const s = await ok<DataSummary>({ type: "dataSummary", today: TODAY }, "sample");
+    expect(s).toMatchObject({ targets: 0, outreach: 0, applications: 0, pitchSet: false });
+    expect(s.searchRoleSet).toBe(false);
   });
 
   test("sample works when storage is blocked", async () => {
@@ -296,7 +262,9 @@ describe("web handler", () => {
     expect((await ok<WhereResult>({ type: "where" }, "sample")).companies.length).toBeGreaterThan(
       3,
     );
-    expect((await ok<LostTouchRow[]>({ type: "lostTouch" }, "sample")).length).toBeGreaterThan(0);
+    expect(
+      (await ok<TimeApart>({ type: "timeApart", today: TODAY }, "sample")).known,
+    ).toBeGreaterThan(0);
     expect(opens).toBe(0);
   });
 
@@ -398,7 +366,7 @@ describe("web handler", () => {
     const { ok, importZip } = setup();
     await ok({ type: "open" });
     await ok(importZip(fixtureZip()));
-    const [ben] = await ok<WhoAtRow[]>({ type: "whoAt", company: "Acme", exact: false });
+    const [ben] = await ok<PersonAt[]>({ type: "whoAt", company: "Acme", exact: false });
     const id = ben?.id as number;
     const saved = await ok<ContactDetail>({
       type: "setRole",
@@ -409,7 +377,7 @@ describe("web handler", () => {
     expect(saved.role).toMatchObject({ company: "Initrode", title: "Head of Data" });
     expect(saved.current).toEqual({ company: "Initrode", title: "Head of Data" });
     expect(saved.history[0]).toMatchObject({ company: "Initrode", byYou: true });
-    const at = await ok<WhoAtRow[]>({ type: "whoAt", company: "Initrode" });
+    const at = await ok<PersonAt[]>({ type: "whoAt", company: "Initrode" });
     expect(at.map((r) => r.id)).toEqual([id]);
     expect((await ok<Stats>({ type: "stats" })).companiesByYou).toBe(1);
 
@@ -420,7 +388,7 @@ describe("web handler", () => {
       title: "Head of Data",
     });
     expect(titleOnly.role).toMatchObject({ company: null, title: "Head of Data" });
-    expect(await ok<WhoAtRow[]>({ type: "whoAt", company: "Initrode" })).toEqual([]);
+    expect(await ok<PersonAt[]>({ type: "whoAt", company: "Initrode" })).toEqual([]);
     const cleared = await ok<ContactDetail>({
       type: "setRole",
       contactId: id,
@@ -459,7 +427,7 @@ describe("web handler", () => {
     expect(next.people.map((p) => p.id)).toEqual([third, all.people[3]?.id as number]);
     expect(next.people[0]?.title).toBe("Engineer");
     expect(
-      (await ok<WhoAtRow[]>({ type: "whoAt", company: "Acme" })).map((r) => r.id).sort(),
+      (await ok<PersonAt[]>({ type: "whoAt", company: "Acme" })).map((r) => r.id).sort(),
     ).toEqual(first.people.map((p) => p.id).sort());
   });
 
@@ -474,7 +442,7 @@ describe("web handler", () => {
     expect(sample.role).toMatchObject({ company: "Sample Co" });
     expect((await ok<FillInList>({ type: "fillInList" }, "sample")).filled).toBe(1);
     expect((await ok<ContactDetail>({ type: "contact", contactId: 1 })).role).toBeNull();
-    expect(await ok<WhoAtRow[]>({ type: "whoAt", company: "Sample Co" })).toEqual([]);
+    expect(await ok<PersonAt[]>({ type: "whoAt", company: "Sample Co" })).toEqual([]);
     expect((await ok<Stats>({ type: "stats" })).companiesByYou).toBe(0);
   });
 
@@ -495,10 +463,8 @@ describe("web handler", () => {
     await ok({ type: "open" });
     await ok(importZip(fixtureZip()));
     await ok({ type: "setRole", contactId: 1, company: "Initrode", title: "Lead" });
-    const saved = await ok<{ text: string; people: number; roles: number; targets: number }>({
-      type: "backup",
-    });
-    expect(saved).toMatchObject({ people: 0, roles: 1, targets: 0 });
+    const saved = await ok<{ text: string; people: number; roles: number }>({ type: "backup" });
+    expect(saved).toMatchObject({ people: 0, roles: 1 });
     await ok({ type: "destroy" });
     await ok({ type: "open" });
     await ok(importZip(fixtureZip()));
@@ -716,9 +682,10 @@ describe("web handler", () => {
     const record = JSON.parse(r.text);
     expect(record).toMatchObject({
       format: "rolodex-person",
-      version: 4,
+      version: 5,
       outreach: null,
       reconnectSkip: null,
+      lastInTouch: null,
       contact: { id: ada, email: "ada@example.com" },
     });
     expect(Array.isArray(record.interactions)).toBe(true);
@@ -815,12 +782,11 @@ describe("web handler", () => {
     expect(
       (await ok<DataSummary>({ type: "dataSummary", today: "2026-12-20" })).lastBackupAt,
     ).toBeNull();
-    await ok({ type: "setOutreach", contactId: 1, stage: "contacted", today: TODAY });
+    await ok({ type: "setLastInTouch", contactId: 1, day: "2026-12-01", today: TODAY });
     expect(await ok<{ empty: boolean }>({ type: "backup" })).toMatchObject({
       empty: false,
       people: 0,
       roles: 0,
-      targets: 0,
       added: 0,
     });
     expect(
@@ -864,7 +830,7 @@ describe("web handler", () => {
       company: "Initech",
       saved: 2,
     });
-    const here = await ok<WhoAtRow[]>({ type: "whoAt", company: "Initech", exact: true });
+    const here = await ok<PersonAt[]>({ type: "whoAt", company: "Initech", exact: true });
     expect(here.map((r) => r.name).sort()).toEqual(["Dan Placeholder", "Eve Demo", "Gail Mock"]);
   });
 
@@ -888,7 +854,7 @@ describe("web handler", () => {
       "sample",
     );
     expect(saved.saved).toBe(3);
-    const here = await ok<WhoAtRow[]>({ type: "whoAt", company: "Acme", exact: true }, "sample");
+    const here = await ok<PersonAt[]>({ type: "whoAt", company: "Acme", exact: true }, "sample");
     expect(here.length).toBeGreaterThanOrEqual(saved.saved);
   });
 
@@ -924,195 +890,52 @@ class FakeWorker implements WorkerLike {
 }
 
 describe("web client", () => {
-  test("applications round trip: add, change, link, list, report, remove; errors by code", async () => {
+  test("timeApart, lastInTouch and setLastInTouch round trip; sample stays separate (F-231)", async () => {
     const { ok, code, importZip } = setup();
     await ok({ type: "open" });
     await ok(importZip(fixtureZip()));
-    const [ada] = await ok<WhoAtRow[]>({ type: "whoAt", company: "Acme, Inc.", exact: true });
-    const contactId = ada?.id as number;
-    const add = {
-      company: "Acme",
-      jobTitle: "Analyst",
-      appliedOn: "",
-      channel: "direct",
-      today: TODAY,
-    };
-    expect(await code({ type: "addApplication", ...add, company: " " })).toBe("COMPANY_REQUIRED");
-    expect(await code({ type: "addApplication", ...add, channel: "fax" })).toBe("BAD_CHANNEL");
-    const app = await ok<Application>({ type: "addApplication", ...add });
-    expect(app).toMatchObject({
-      company: "Acme",
-      appliedOn: TODAY,
-      stage: "applied",
-      channel: "direct",
+    const ada = (await ok<SearchResult>({ type: "search", text: "Ada Ex" })).people[0]
+      ?.id as number;
+    const today = "2027-04-01";
+    expect(await ok<LastInTouch | null>({ type: "lastInTouch", contactId: ada })).toEqual({
+      day: "2026-12-11",
+      source: "export",
     });
+    const none = await ok<TimeApart>({ type: "timeApart", today });
+    expect(none.minDays).toBeNull();
+    expect(none.people).toEqual([]);
+    const at90 = await ok<TimeApart>({ type: "timeApart", today, minDays: 90 });
+    expect(at90.people.map((p) => p.id)).toContain(ada);
+    const one = await ok<TimeApart>({ type: "timeApart", today, minDays: 90, limit: 1 });
+    expect(one.people).toHaveLength(1);
+    expect(one.total).toBe(at90.total);
+    expect(await code({ type: "timeApart", today, minDays: 60 })).toBe("USAGE_ERROR");
 
-    const linked = await ok<Application>({
-      type: "linkApplicationPerson",
-      applicationId: app.id,
-      contactId,
-      part: "referrer",
-    });
-    expect(linked.people.map((p) => [p.name, p.part])).toEqual([["Ada Example", "referrer"]]);
     expect(
-      await code({ type: "linkApplicationPerson", applicationId: app.id, contactId, part: "x" }),
-    ).toBe("BAD_PART");
-    const moved = await ok<Application>({
-      type: "setApplication",
-      applicationId: app.id,
-      stage: "interview",
-      on: "2026-12-20",
-      channel: "referral",
-      today: TODAY,
-    });
-    expect(moved).toMatchObject({ stage: "interview", stageOn: "2026-12-20", channel: "referral" });
+      await ok<LastInTouch>({ type: "setLastInTouch", contactId: ada, day: "2027-03-20", today }),
+    ).toEqual({ day: "2027-03-20", source: "you" });
+    const after = await ok<TimeApart>({ type: "timeApart", today, minDays: 90 });
+    expect(after.people.map((p) => p.id)).not.toContain(ada);
+    expect(after.total).toBe(at90.total - 1);
     expect(
-      await code({ type: "setApplication", applicationId: app.id, stage: "x", today: TODAY }),
-    ).toBe("BAD_APPLICATION_STAGE");
-    expect(
-      await code({ type: "setApplication", applicationId: 999, stage: "offer", today: TODAY }),
-    ).toBe("NO_APPLICATION");
-
-    const all = await ok<{ list: ApplicationList; report: ChannelReport[] }>({
-      type: "applications",
-    });
-    expect(all.list).toMatchObject({ total: 1, open: 1 });
-    expect(all.report).toEqual([
-      { channel: "referral", applications: 1, screening: 1, interview: 1, offer: 0 },
-    ]);
-    expect(
-      (await ok<ApplicationRow[]>({ type: "applicationsFor", contactId })).map((a) => a.id),
-    ).toEqual([app.id]);
-    expect((await ok<DataSummary>({ type: "dataSummary", today: "2026-12-20" })).applications).toBe(
-      1,
+      (await ok<PersonAt[]>({ type: "whoAt", company: "Acme, Inc.", exact: true }))[0]?.lastInTouch,
+    ).toBe("2027-03-20");
+    expect(await code({ type: "setLastInTouch", contactId: ada, day: "2027-04-02", today })).toBe(
+      "DAY_IN_FUTURE",
     );
-
-    const unlinked = await ok<Application>({
-      type: "unlinkApplicationPerson",
-      applicationId: app.id,
-      contactId,
-    });
-    expect(unlinked.people).toEqual([]);
-    expect(await ok({ type: "removeApplication", applicationId: app.id })).toBe(true);
-    expect(await ok({ type: "application", applicationId: app.id })).toBeNull();
-
-    // The sample keeps its own applications, in memory.
-    await ok({ type: "addApplication", ...add }, "sample");
-    expect((await ok<{ list: ApplicationList }>({ type: "applications" })).list.total).toBe(0);
-  });
-
-  test("outreach, setOutreach, clearOutreach, pitch and draft round trip; sample seeded and separate", async () => {
-    const { ok, code, importZip } = setup();
-    await ok({ type: "open" });
-    await ok(importZip(fixtureZip()));
-    const [ada] = await ok<WhoAtRow[]>({ type: "whoAt", company: "Acme, Inc.", exact: true });
-    const contactId = ada?.id as number;
-    expect(await ok<OutreachList>({ type: "outreach", today: TODAY })).toMatchObject({
-      total: 0,
-      due: 0,
-    });
-    expect(await code({ type: "setOutreach", contactId, followUpOn: null, today: TODAY })).toBe(
-      "NO_OUTREACH",
+    expect(await code({ type: "setLastInTouch", contactId: ada, day: "x", today })).toBe(
+      "BAD_DATE",
     );
-    expect(await code({ type: "setOutreach", contactId, stage: "x", today: TODAY })).toBe(
-      "BAD_STAGE",
-    );
-    expect(
-      await code({ type: "setOutreach", contactId, stage: "contacted", on: "x", today: TODAY }),
-    ).toBe("BAD_DATE");
-    const saved = await ok<ContactDetail>({
-      type: "setOutreach",
-      contactId,
-      stage: "contacted",
-      on: "2026-12-14",
-      today: TODAY,
-    });
-    expect(saved.outreach).toMatchObject({
-      stage: "contacted",
-      company: "Acme, Inc.",
-      followUpOn: "2026-12-21",
-    });
-    const list = await ok<OutreachList>({ type: "outreach", today: TODAY, dueOnly: true });
-    expect(list.people.map((p) => [p.name, p.due])).toEqual([["Ada Example", true]]);
-    await ok({ type: "addTarget", company: "Acme" });
-    const [target] = await ok<TargetRow[]>({ type: "targets", today: TODAY });
-    expect(target?.paths[0]?.outreach).toEqual({
-      stage: "contacted",
-      followUpOn: "2026-12-21",
-      due: true,
-    });
-
-    expect(await ok({ type: "pitch" })).toBeNull();
-    expect(await ok({ type: "setPitch", pitch: "  I lead   teams. " })).toBe("I lead teams.");
-    expect(await code({ type: "setPitch", pitch: "x".repeat(501) })).toBe("PITCH_TOO_LONG");
-    const draft = await ok<Draft>({ type: "draft", contactId });
-    expect(draft.message).toStartWith("Hi Ada,");
-    expect(draft.missing).toEqual(["role"]);
-    expect(await ok({ type: "draft", contactId: 9999 })).toBeNull();
-
-    const backup = await ok<{ text: string }>({ type: "backup" });
-    expect(JSON.parse(backup.text).outreach).toHaveLength(1);
-    const cleared = await ok<ContactDetail>({ type: "clearOutreach", contactId });
-    expect(cleared.outreach).toBeNull();
-    const restored = await ok<RestoreResult>({
-      type: "restore",
-      file: new File([backup.text], "notes.json"),
-    });
-    expect(restored).toMatchObject({ outreachRestored: 1, pitchRestored: false });
-
-    // The sample has a pitch and three people at sample targets: one due, one replied, one meeting.
-    const today = localDay(new Date());
-    const sample = await ok<OutreachList>({ type: "outreach", today }, "sample");
-    expect(sample.total).toBe(3);
-    expect(sample.due).toBe(1);
-    expect(sample.byStage).toMatchObject({ contacted: 1, replied: 1, meeting: 1 });
-    expect(await ok<string>({ type: "pitch" }, "sample")).toContain("product manager");
-    const someone = sample.people[0]?.id as number;
-    await ok({ type: "setOutreach", contactId: someone, stage: "closed", today }, "sample");
-    await ok({ type: "setPitch", pitch: "" }, "sample");
-    expect((await ok<OutreachList>({ type: "outreach", today: TODAY })).total).toBe(1);
-    expect(await ok({ type: "pitch" })).toBe("I lead teams.");
-  });
-
-  test("reconnect, skipReconnect and unskipAllReconnect round trip; sample has reasons and stays separate", async () => {
-    const { ok, code, importZip } = setup();
-    await ok({ type: "open" });
-    await ok(importZip(fixtureZip()));
-    await ok({ type: "addTarget", company: "Globex" });
-    const list = await ok<ReconnectList>({ type: "reconnect", today: TODAY });
-    expect(list).toMatchObject({ today: TODAY, skipped: 0, more: 0 });
-    const eve = list.people.find((p) => p.name === "Eve Demo");
-    expect(eve?.reasons).toEqual([{ kind: "target_current", company: "Globex" }]);
-    const id = eve?.id as number;
-    expect(await ok({ type: "skipReconnect", contactId: id, today: TODAY })).toEqual({
-      untilDay: "2026-12-28",
-    });
-    const after = await ok<ReconnectList>({ type: "reconnect", today: TODAY });
-    expect(after.people.map((p) => p.id)).not.toContain(id);
-    expect(after.skipped).toBe(1);
-    expect((await ok<DataSummary>({ type: "dataSummary", today: TODAY })).reconnectSkips).toBe(1);
-    expect(await ok({ type: "skipReconnect", contactId: id, today: TODAY, undo: true })).toEqual({
-      untilDay: null,
-    });
-    await ok({ type: "skipReconnect", contactId: id, today: TODAY });
-    expect(await ok({ type: "unskipAllReconnect", today: TODAY })).toBe(1);
-    expect((await ok<ReconnectList>({ type: "reconnect", today: TODAY })).skipped).toBe(0);
-    expect(await code({ type: "skipReconnect", contactId: 9999, today: TODAY })).toBe(
+    expect(await code({ type: "setLastInTouch", contactId: 999, day: "2027-03-20", today })).toBe(
       "CONTACT_NOT_FOUND",
     );
-    expect(await code({ type: "reconnect", today: "2026-02-30" })).toBe("BAD_DATE");
-    expect(await ok<ReconnectList>({ type: "reconnect", today: TODAY, limit: 1 })).toMatchObject({
-      people: { length: 1 },
-    });
+    expect(
+      await ok<LastInTouch>({ type: "setLastInTouch", contactId: ada, day: null, today }),
+    ).toEqual({ day: "2026-12-11", source: "export" });
 
-    // The sample has targets, so someone has a reason; skipping there stays in the sample.
-    const today = localDay(new Date());
-    const sample = await ok<ReconnectList>({ type: "reconnect", today }, "sample");
-    expect(sample.people.length).toBeGreaterThan(0);
-    const first = sample.people[0]?.id as number;
-    await ok({ type: "skipReconnect", contactId: first, today }, "sample");
-    expect((await ok<ReconnectList>({ type: "reconnect", today }, "sample")).skipped).toBe(1);
-    expect((await ok<ReconnectList>({ type: "reconnect", today: TODAY })).skipped).toBe(0);
+    // The sample keeps its own days, in memory.
+    await ok({ type: "setLastInTouch", contactId: 1, day: "2026-12-01", today: TODAY }, "sample");
+    expect((await ok<DataSummary>({ type: "dataSummary", today: TODAY })).lastInTouchSet).toBe(0);
   });
 
   test("open retries with a new Worker while the lock is held", async () => {

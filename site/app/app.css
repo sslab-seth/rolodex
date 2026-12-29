@@ -179,42 +179,7 @@ textarea:focus-visible {
   margin-bottom: 1rem;
 }
 
-/* Notes and targets */
-
-.targets form {
-  margin-bottom: 1.5rem;
-}
-
-.targets .table-wrap + p {
-  margin-top: 1rem;
-}
-
-/* Who to ask: the role wanted, and why each person is a good path (F-210) */
-
-.targets form.role-wanted {
-  margin-bottom: 1rem;
-}
-
-.role-wanted .search-row input {
-  max-width: 28rem;
-}
-
-.role-wanted .hint {
-  margin: 0.5rem 0 0;
-}
-
-.ranked-for,
-.no-title {
-  margin: 0 0 0.75rem;
-}
-
-.why {
-  display: block;
-  min-width: 14rem;
-  color: var(--ink-soft);
-  font-size: 0.9375rem;
-  overflow-wrap: anywhere;
-}
+/* Notes */
 
 #note-hint {
   margin-top: 0.5rem;
@@ -521,59 +486,32 @@ dialog::backdrop {
   }
 }
 
-/* Outreach: stages, follow-ups, the pitch and drafts (F-211) */
-
-.outreach-form input,
-.outreach-form select {
-  display: block;
-  width: 100%;
-  max-width: 28rem;
-  box-sizing: border-box;
-  margin-bottom: 1rem;
+/* Time apart (F-231): four cumulative buckets; the one picked is ink, like the bar's current
+   item. Never the accent: the dashboard keeps none. */
+.time-apart .choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin: 1rem 0;
 }
 
-.outreach-form .hint {
-  margin-top: -0.5rem;
+button.secondary[aria-pressed="true"],
+button.secondary[aria-pressed="true"]:hover {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--paper);
 }
 
-.pitch-form textarea,
-#paste-text,
-#draft {
-  display: block;
-  width: 100%;
-  box-sizing: border-box;
-  resize: vertical;
-  color: var(--ink);
+.last-in-touch .facts {
+  margin-bottom: 1.25rem;
 }
 
-#pitch-hint {
-  margin-top: 0.5rem;
+#touch-day {
+  max-width: 14rem;
 }
 
-.outreach-section .actions,
-.draft {
-  margin-top: 1rem;
-}
-
-.events,
-.missing {
-  padding-left: 1.25rem;
-}
-
-.stage {
-  display: block;
-  color: var(--ink-soft);
-  font-size: 0.9375rem;
-}
-
-.due {
-  color: var(--brass);
-  font-weight: 600;
-}
-
-.outreach h3 {
-  font-size: 1.125rem;
-  margin: 1.25rem 0 0.5rem;
+.touch-form .hint {
+  margin: 0.5rem 0 0;
 }
 
 /* Your data (F-218): many small counts, so a denser grid than the dashboard's. */
@@ -590,6 +528,14 @@ dialog::backdrop {
 }
 
 /* Fill in a company (F-207) */
+
+#paste-text {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  resize: vertical;
+  color: var(--ink);
+}
 
 .fill-company #fill-filter {
   display: block;
@@ -650,93 +596,6 @@ dialog::backdrop {
   box-shadow:
     var(--shadow),
     0 0 0 0.25rem var(--paper);
-}
-
-/* Applications (F-212): the same stacked fields as the outreach form. */
-.application-form input,
-.application-form select,
-.application-edit input,
-.application-edit select,
-.app-find input,
-.app-find select,
-.contact-app-form select {
-  display: block;
-  width: 100%;
-  max-width: 28rem;
-  box-sizing: border-box;
-  margin-bottom: 1rem;
-}
-
-.application-form .hint,
-.application-edit .hint,
-.app-find .hint {
-  margin-top: -0.5rem;
-}
-
-.app-people,
-.app-find-results ul {
-  padding-left: 0;
-  list-style: none;
-}
-
-.app-people li,
-.app-find-results li {
-  margin-bottom: 0.5rem;
-}
-
-button.small {
-  min-height: 36px;
-  padding: 0.125rem 0.75rem;
-  font-size: 0.9375rem;
-}
-
-.application > .actions {
-  margin-top: 1.5rem;
-}
-
-/* Reconnect this week (F-213): one short block per person, the reasons under the name. */
-.reconnect-list {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.reconnect-list li {
-  padding: 0.75rem 0;
-  border-top: 2px solid var(--ink);
-}
-
-.reconnect-list li:first-child {
-  border-top: 0;
-}
-
-.reconnect-list .who,
-.reconnect-list .why,
-.reconnect-list .actions {
-  margin: 0.25rem 0;
-}
-
-.reconnect-list .who .sub,
-.reconnect-list .why {
-  color: var(--ink-soft);
-}
-
-.reconnect-list .actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.75rem;
-  align-items: center;
-}
-
-.reconnect-list .button,
-.reconnect .skipped .button {
-  padding: 0.25rem 0.75rem;
-}
-
-/* One primary action per screen (F-222) */
-
-.next-step {
-  margin: 0.75rem 0 1.25rem;
 }
 
 /* Folded sections: a heavy ink rule above, no box. The h2 sits in the summary, so the heading
