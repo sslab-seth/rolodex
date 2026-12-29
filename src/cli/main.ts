@@ -213,7 +213,8 @@ spreadsheet file, whatever the filter, with email addresses where rolodex has th
 no file it goes to standard output. Anyone who has the file can read it.
 
 "rolodex data" shows what rolodex stores about your network, where the file is, its
-size and when you last backed it up; --open opens its folder.
+size and when you last backed it up; --open opens its folder. The web app keeps its own
+data in your browser; move notes between the two with rolodex backup and rolodex restore.
 
 A backup holds your notes, roles, strengths, targets, the roles you're after, outreach, your pitch, applications and the people you added, which no LinkedIn export
 can bring back. Anyone who has the file can read it.
@@ -723,6 +724,9 @@ export async function main(argv: string[], io: Io = defaultIo): Promise<number> 
               `  imports:     ${s.imports}${s.latestExport ? ` (latest export ${s.latestExport})` : ""}`,
               `  last backup: ${s.lastBackupAt ? localDay(new Date(s.lastBackupAt)) : "never"}`,
               "Back up your notes with: rolodex backup <file.json>. Anyone who has the file can read it.",
+              "The rolodex web app keeps its own data in your browser, apart from this file. Move notes between",
+              "them with a notes file: rolodex backup here and Restore notes there, or Download my notes there",
+              "and rolodex restore here.",
               "To delete everything, remove this file and its -wal and -shm files. Rolodex keeps no other copy.",
             ];
             if (opened === true) lines.push(`Opened ${folder}.`);

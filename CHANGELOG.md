@@ -13,6 +13,7 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ### Changed
 
+- Which data each interface sees (F-227): the web app's Your data page, `rolodex data`, the Claude extension's no-data message and `your_data`, and the site say that the web app keeps its own data in your browser, apart from the file the command line and the extension share, and how to move notes across with the notes file. Extension 0.9.4.
 - A quieter first run (F-233): the drop zone is the light `tint` well, not the yellow highlight, and turns yellow only while a file is held over it. The design system says the same.
 - Sample time apart (F-234): the web app's sample is dated from your today, so every time-apart group has people in it and the sample export is dated today.
 - A simpler web app (F-230): it shows people, their companies and roles, notes and strength. The navigation bar is *Your network · Your data · Add a person*. The Targets, Outreach and Applications pages, the reconnect card, the follow-ups line, the contact page's next step, outreach and applications sections, and the company page's target button are gone from the web app; old addresses open the dashboard. The core, the command line and the Claude extension keep all three. Nothing is deleted: downloads, restores, merges and deletes in the web app keep that data, and Your data says when the file holds any. The sample data no longer has targets, outreach or a pitch.
@@ -96,6 +97,7 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ### Fixed
 
+- `your_data` no longer points to the web app's Download my notes as the extension's backup (F-227).
 - The extension download no longer changes on every deploy: the same version is the same file with the same checksum. 0.9.1's checksum changes one last time with this release.
 - Download my notes said there was nothing to download for someone with only outreach, deletions, a search role or a pitch.
 - Two copies of rolodex can now open a new database at the same time; one of them used to fail.

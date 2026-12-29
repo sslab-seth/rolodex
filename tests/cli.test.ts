@@ -862,12 +862,14 @@ describe("cli", () => {
     expect(first.out).toContain("  imports:     1 (latest export 2026-12-15)");
     expect(first.out).toContain("  last backup: never");
     expect(first.out).toContain("rolodex backup <file.json>");
+    expect(first.out).toContain("rolodex web app keeps its own data");
     expect(opened).toEqual([]);
 
     expect((await run("strength", "Ada", "Example", "4")).code).toBe(0);
     expect((await run("backup", join(tmpDir(), "n.json"))).code).toBe(0);
     const json = JSON.parse((await run("data", "--json", "--open")).out);
     expect(json).toMatchObject({ path: t.dbPath, contacts: 10, strengths: 1, opened: true });
+    expect(json).not.toHaveProperty("webApp");
     expect(json.bytesOnDisk).toBeGreaterThan(0);
     expect(json.lastBackupAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
     expect(opened).toEqual([dirname(t.dbPath)]);

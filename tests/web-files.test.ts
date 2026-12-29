@@ -26,6 +26,7 @@ import {
   parseRoute,
   profileHref,
   restoreSummary,
+  SEPARATE_DATA,
   samplePaste,
   splitName,
 } from "../src/web/views";
@@ -523,5 +524,22 @@ describe("everyone (F-235)", () => {
     expect(howHere({ isConnection: true, addedByYou: null })).toBe("Connection");
     expect(howHere({ isConnection: false, addedByYou: "2026-12-01" })).toBe("Added by you");
     expect(howHere({ isConnection: false, addedByYou: null })).toBe("In your exports");
+  });
+});
+
+describe("which data the web app sees (F-227)", () => {
+  test("says the other side can't see it, and how to move notes both ways", () => {
+    const text = SEPARATE_DATA.join(" ");
+    for (const w of [
+      "command line",
+      "Claude extension",
+      "download",
+      "rolodex restore",
+      "rolodex backup",
+      "Restore notes",
+      "Notes file",
+    ]) {
+      expect(text).toContain(w);
+    }
   });
 });

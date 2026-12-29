@@ -117,6 +117,8 @@ Ask "who do I know at Acme?", "who have I lost touch with?", "who should I recon
 2. Under **LinkedIn export**, choose the zip LinkedIn sent you. Keep its original name, which holds the export date. If you already imported it with the command line on the same computer, skip this: both use the same database file (unless you moved it with `ROLODEX_DB` or `XDG_DATA_HOME`).
 3. Optional: under **Notes file**, choose the file from **Download my notes** in the web app. It is loaded once.
 
+The web app keeps separate data in your browser, which the extension can't see; the extension and the command line share one file on your computer. Move notes between them with the notes file: **Download my notes** in the web app and the **Notes file** setting (or `rolodex restore`), or `rolodex backup` and **Restore notes** in the web app. Import the same export on both sides first.
+
 Safari unpacks downloaded zips. If you have a folder instead, right-click it and choose **Compress**; the zip keeps the folder's name and its date.
 
 macOS and Windows. Tested in Claude Desktop on macOS; on Windows, the extension's server is tested automatically, and Claude Desktop itself isn't tested yet. The file isn't signed yet, so Claude Desktop shows a warning when you install it. By default, Claude Desktop asks your permission before each lookup or change.

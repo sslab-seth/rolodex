@@ -319,6 +319,11 @@ describe("read tools", () => {
     });
     expect(a.databaseBytes).toBeGreaterThan(0);
     expect(a.howToDelete).toContain("rolodex data");
+    for (const w of ["web app", "Notes file", "rolodex restore", "rolodex backup"]) {
+      expect(a.webApp).toContain(w);
+    }
+    expect(a.howToBackUp).toContain("rolodex backup");
+    expect(a.howToBackUp).toContain("web app's own data");
   });
 
   test("lists are capped and report the full count", async () => {
@@ -469,6 +474,7 @@ describe("when something is wrong", () => {
     const empty = await call(await connect({ db: bunDb().db }), "who_at", { company: "Acme" });
     expect(empty.error).toBe(true);
     expect(empty.text).toContain("choose your LinkedIn export");
+    expect(empty.text).toContain("rolodex web app");
   });
 
   test("setup problems come with the answer", async () => {

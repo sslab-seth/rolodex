@@ -77,7 +77,8 @@ const MAX_IMPORTS = 10;
 const NO_DATA =
   "Rolodex has no contacts yet. In Claude Desktop, open Settings > Extensions > Rolodex and " +
   "choose your LinkedIn export (the zip file LinkedIn sent you), then try again. " +
-  "With the command line, run: rolodex import <zip-or-folder>";
+  "With the command line, run: rolodex import <zip-or-folder>. " +
+  "If you imported your export in the rolodex web app, that copy stays in your browser: the extension needs its own.";
 
 const THIN =
   "None of the user's LinkedIn exports list companies (LinkedIn removed them on December 20, 2026). " +
@@ -98,6 +99,9 @@ const instructions = (allowChanges: boolean) =>
     "If an answer has 'problems', tell the user about them.",
     "your_data says what rolodex stores and how to back it up or delete it; it never gives the " +
       "file's location.",
+    "The rolodex web app keeps separate data in the user's browser, which this connection can't " +
+      "see. If the user mentions something they did in the web app, say so, and explain how to " +
+      "move it (your_data's webApp).",
     "To merge or delete people, the user does it in rolodex itself: the web app, or " +
       "rolodex merge and rolodex delete.",
     "list_targets ranks people by strength, then by how close their title is to the role the user " +
@@ -675,6 +679,12 @@ export function createServer(ctx: ServerContext): McpServer {
       // Field by field, and never a path: it would carry the account name.
       return {
         whereStored: "In one database file on the user's own computer. Rolodex has no server copy.",
+        webApp:
+          "The rolodex web app keeps separate data in the user's browser, which this extension can't see. " +
+          "To bring notes and people the user added from the web app: Your data > Download my notes there, " +
+          "then choose that file as the extension's Notes file setting in Claude Desktop, or run " +
+          "rolodex restore <file.json>. The other way: rolodex backup <file.json>, then Restore notes on " +
+          "the web app's Your data page. Import the same LinkedIn export on both sides first.",
         contacts: s.contacts,
         connections: s.connections,
         addedByYou: s.addedByYou,
@@ -694,8 +704,8 @@ export function createServer(ctx: ServerContext): McpServer {
         lastBackupAt: s.lastBackupAt,
         changesAllowed: ctx.allowChanges,
         howToBackUp:
-          "In the rolodex web app, Your data > Download my notes, or run: rolodex backup <file.json>. " +
-          "The file isn't encrypted.",
+          "Run: rolodex backup <file.json>. The file isn't encrypted. " +
+          "The web app's Download my notes backs up the web app's own data, not this.",
         howToDelete:
           "Run rolodex data to see the file, then delete it. Removing the extension doesn't delete it.",
         howToSeeIt: "Run rolodex data, which shows the file's location.",

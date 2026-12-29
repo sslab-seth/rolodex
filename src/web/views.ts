@@ -978,6 +978,15 @@ function undeleteForm(source: Source, undelete: Undelete) {
   return form;
 }
 
+/**
+ * Your own data is apart from the command line's and the extension's file (F-227): neither side
+ * can see the other's, so the Your data page says so and how to move notes across.
+ */
+export const SEPARATE_DATA: readonly [string, string] = [
+  "The rolodex command line and the Claude extension don't see this data. They share their own file on your computer, and this browser can't see that either.",
+  "To move your notes across, download them here and restore the file there: rolodex restore, or the extension's Notes file setting. The other way, run rolodex backup and use Restore notes below. Import the same LinkedIn export on both sides first.",
+];
+
 /** The "Your data" page: what is stored, where, backup, undelete and delete. */
 export function dataView(
   source: Source,
@@ -1024,6 +1033,7 @@ export function dataView(
   } else {
     where.push(el("p", {}, "Nothing is being saved. It is gone when you close this tab."));
   }
+  if (source === "mine") where.push(...SEPARATE_DATA.map((t) => el("p", {}, t)));
 
   const saved = browser?.saved === true;
   return el(
