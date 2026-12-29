@@ -64,12 +64,15 @@
   --forest: #2f5d50; /* settled, good news */
   --brass: #7d5410; /* waiting on a date */
   --scrim: rgba(30, 28, 26, 0.55); /* behind an open dialog */
+  --highlight: #f7d65a; /* option 2: loud block colour, ink on it; never vermilion */
+  --shadow: 4px 4px 0 var(--ink); /* option 2: hard offset shadow */
+  --shadow-lg: 8px 8px 0 var(--ink);
 
   --font-serif: "Newsreader", Georgia, "Iowan Old Style", serif;
   --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
-  --radius-sm: 8px; /* controls */
-  --radius: 12px; /* cards, panels, dialogs */
+  --radius-sm: 0; /* controls */
+  --radius: 0; /* cards, panels, dialogs */
   --wrap: 1080px;
   --narrow: 680px;
 }
@@ -427,4 +430,92 @@ summary {
   a {
     color: var(--ink);
   }
+}
+
+/* ---------------------------------------------------------------------------
+   Option 2 (S1 spike): a neo-brutalist direction. This departs from the design
+   system: square corners, thick ink borders, hard offset shadows, heavy sans
+   headings and a loud highlight block. Vermilion stays the one accent.
+   --------------------------------------------------------------------------- */
+
+h1,
+h2,
+h3 {
+  font-family: var(--font-sans);
+  font-weight: 800;
+  letter-spacing: -0.035em;
+}
+
+h1 {
+  font-size: clamp(2.5rem, 8vw, 3.75rem);
+  line-height: 1;
+}
+
+.site-header {
+  border-bottom: 3px solid var(--ink);
+}
+
+.site-footer {
+  border-top: 3px solid var(--ink);
+}
+
+.wordmark {
+  font-family: var(--font-sans);
+  font-weight: 800;
+  letter-spacing: -0.03em;
+}
+
+section.alt {
+  border-top: 3px solid var(--ink);
+  border-bottom: 3px solid var(--ink);
+}
+
+.badge {
+  background: var(--highlight);
+  color: var(--ink);
+  border: 2px solid var(--ink);
+  box-shadow: var(--shadow);
+}
+
+.button {
+  border: 2px solid var(--ink);
+  box-shadow: var(--shadow);
+  font-weight: 800;
+}
+
+.button:hover {
+  background: var(--ink);
+  border-color: var(--ink);
+  box-shadow: none;
+  transform: translate(4px, 4px);
+}
+
+.button.accent,
+.button.accent:hover {
+  border-color: var(--ink);
+}
+
+.compare > div {
+  border: 2px solid var(--ink);
+  box-shadow: var(--shadow);
+}
+
+.compare > div:first-child {
+  background: var(--highlight);
+}
+
+.steps > li::before {
+  border-radius: 0;
+  background: var(--highlight);
+  color: var(--ink);
+  border: 2px solid var(--ink);
+  line-height: calc(2rem - 4px);
+}
+
+.note {
+  border-left-width: 8px;
+}
+
+details {
+  border-bottom: 2px solid var(--ink);
 }

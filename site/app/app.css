@@ -754,3 +754,163 @@ button.small {
     display: block;
   }
 }
+
+/* ---------------------------------------------------------------------------
+   Option 2 (S1 spike): a neo-brutalist direction, see the end of styles.css.
+   --------------------------------------------------------------------------- */
+
+.app h1 {
+  font-size: clamp(2.25rem, 7vw, 3rem);
+  line-height: 1;
+  letter-spacing: -0.04em;
+}
+
+.app h2 {
+  font-size: 1.5rem;
+}
+
+button.secondary,
+button.danger {
+  border-width: 2px;
+}
+
+button.secondary {
+  border-color: var(--ink);
+}
+
+button.secondary:hover {
+  background: var(--highlight);
+  border-color: var(--ink);
+}
+
+button.danger {
+  box-shadow: 4px 4px 0 var(--error);
+}
+
+.banner,
+.fill-card,
+.merge-side,
+.totals > div {
+  border: 2px solid var(--ink);
+  box-shadow: var(--shadow);
+}
+
+.status {
+  background: var(--highlight);
+  border: 2px solid var(--ink);
+  font-weight: 600;
+}
+
+.status.error {
+  border-width: 2px;
+  box-shadow: 4px 4px 0 var(--error);
+}
+
+.drop {
+  background: var(--highlight);
+  border: 3px dashed var(--ink);
+}
+
+input,
+select,
+textarea {
+  background: var(--paper);
+  border: 2px solid var(--ink);
+}
+
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  box-shadow: var(--shadow);
+}
+
+.app .panel.thin {
+  border: 2px solid var(--ink);
+  box-shadow: var(--shadow);
+}
+
+.totals > div:first-child {
+  background: var(--highlight);
+}
+
+.totals dt,
+.facts dt {
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.totals dd {
+  font-family: var(--font-sans);
+  font-size: 2.75rem;
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: -0.04em;
+}
+
+th {
+  color: var(--paper);
+  background: var(--ink);
+  padding-left: 0.5rem;
+  border-bottom: 0;
+}
+
+td {
+  padding-left: 0.5rem;
+  border-bottom: 2px solid var(--ink);
+}
+
+/* The current page is a highlight block, never the accent. */
+.nav {
+  gap: 0.5rem;
+  padding-bottom: 0.75rem;
+  border-bottom: 3px solid var(--ink);
+}
+
+.nav a {
+  padding: 0 0.75rem;
+  border: 2px solid transparent;
+  font-weight: 700;
+}
+
+.nav a:hover {
+  border-color: var(--ink);
+  text-decoration: none;
+}
+
+.nav a[aria-current="page"] {
+  background: var(--highlight);
+  border-color: var(--ink);
+  text-decoration: none;
+}
+
+.notice {
+  border: 2px solid var(--ink);
+}
+
+.app .fold {
+  border-top: 3px solid var(--ink);
+}
+
+.fold > summary h2 {
+  text-transform: uppercase;
+  letter-spacing: -0.01em;
+}
+
+.reconnect-list li {
+  border-top: 2px solid var(--ink);
+}
+
+dialog {
+  border: 3px solid var(--ink);
+  box-shadow: var(--shadow-lg);
+}
+
+.fill-company-form .button {
+  box-shadow:
+    var(--shadow),
+    0 0 0 0.25rem var(--paper);
+}

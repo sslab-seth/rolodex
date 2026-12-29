@@ -263,6 +263,9 @@ describe("site", () => {
       ["brass", "paper"],
       ["brass", "tint"],
       ["brass", "badge"],
+      ["ink", "highlight"],
+      ["ink-soft", "highlight"],
+      ["error", "highlight"],
     ];
     for (const [fg, bg] of pairs) {
       expect(contrast(t(fg), t(bg)), `${fg} on ${bg}`).toBeGreaterThanOrEqual(4.5);
