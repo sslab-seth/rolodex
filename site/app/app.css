@@ -168,6 +168,12 @@ textarea:focus-visible {
   min-width: 0;
 }
 
+/* Everyone: the filter sits above the table, so it needs its own space (F-235) */
+
+.everyone .search {
+  margin-bottom: 1.5rem;
+}
+
 /* Everyone: the page count and Previous / Next (F-235) */
 
 .pages {
