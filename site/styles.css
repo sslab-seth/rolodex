@@ -204,13 +204,6 @@ section.alt {
   text-decoration-color: var(--line-strong);
 }
 
-.working-name {
-  margin-left: 0.5rem;
-  font-size: 0.8125rem;
-  color: var(--ink-soft);
-  white-space: nowrap;
-}
-
 .site-footer {
   border-top: 3px solid var(--ink);
   padding: 1.5rem 0;

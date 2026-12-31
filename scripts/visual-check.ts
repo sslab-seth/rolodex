@@ -8,7 +8,7 @@
 // It saves a screenshot of every page and a report to visual-output/ (gitignored).
 //
 //   bun run visual                 builds the app, starts `wrangler dev`, checks, stops it
-//   node scripts/visual-check.ts --url https://<branch>-rolodex.tech-4c1.workers.dev
+//   node scripts/visual-check.ts --url https://<branch>-rolodex.<subdomain>.workers.dev
 //                                  checks a running site instead (no build, no server)
 //
 // It runs under Node (Playwright isn't run under Bun here), so this file uses erasable

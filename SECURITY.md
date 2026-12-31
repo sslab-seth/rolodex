@@ -16,4 +16,4 @@ Please don't open a public issue for a vulnerability. Use GitHub's private vulne
 
 ## Supported versions
 
-Rolodex is pre-alpha. Only the latest commit on `main` is supported.
+Only the latest release (1.0.0) and the latest commit on `main` are supported.

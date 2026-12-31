@@ -4,6 +4,10 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-31
+
+The first release. Rolodex keeps your professional network in a file you own: a web app that runs in your browser, a command-line tool and a Claude extension (macOS and Windows), all on your own device with no account. Job seekers get the search on top: target companies, who to ask, outreach, applications and a weekly reconnect list, in the command line and the extension. The source is open under the MIT license.
+
 ### Added
 
 - Everyone (F-235): every person by name, in all three interfaces. In the web app, an **Everyone** page reached from Your data ("See everyone"): sorted by name, filtered by name or current company, 100 to a page, with name, company, title, how they're here and last in touch. `rolodex everyone [--filter "..."] [--limit N] [--offset N]`, and the Claude extension's `list_everyone` (read-only, always on, up to 100 an answer; never an email address, a note or a profile link). Extension 0.9.3.
@@ -13,6 +17,7 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ### Changed
 
+- The name is Rolodex: "Project" and the "working name" tag are gone from the website, the web app and the Claude extension. The FAQ says a later rename would carry your data, notes file and extension over. Extension 1.0.0, no longer a preview.
 - Rolodex is about owning your professional network off the platform, with job seekers as the first use: the website's headline is now "Your professional network, in a file you own.", and the README and roadmap open the same way. The roadmap's status is brought up to date.
 - Which data each interface sees (F-227): the web app's Your data page, `rolodex data`, the Claude extension's no-data message and `your_data`, and the site say that the web app keeps its own data in your browser, apart from the file the command line and the extension share, and how to move notes across with the notes file. Extension 0.9.4.
 - A quieter first run (F-233): the drop zone is the light `tint` well, not the yellow highlight, and turns yellow only while a file is held over it. The design system says the same.
@@ -57,9 +62,6 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 - Your pitch (`rolodex pitch`, or the Outreach page) and drafts (`rolodex draft`, or **Draft a message** on a contact's page): a short message and a blurb the contact can forward, built from your pitch, the role you're after at that company and the company. Drafts are made when you ask and never stored; rolodex never sends anything. The sample data has a pitch and three people at different stages.
 - Your data: a **Your data** page in the web app (`#/data`) shows what rolodex stores, where, the space the site uses, whether the browser agreed to keep it and when you last downloaded your notes, and lets a deleted person back in by profile link. `rolodex data` prints the database file's location and size, what it holds and the last backup, and `--open` opens its folder. The Claude extension's read tool `your_data` answers the same, without the file's location.
 - Fill in who works at a company, in the web app (`#/fill/<company>`, from each target and company page): paste a LinkedIn search or People page, or any text that lists people, and rolodex ticks the people whose full names it already knows. Adjust the ticks in a list ranked strongest first, and save the company for all of them at once. Titles you entered are kept. What you paste isn't kept, and someone you placed at another company is never ticked for you.
-
-### Changed
-
 - Navigation in the web app (F-223): a text bar on every page (Your network · Targets · Outreach · Applications · Your data · Add a person) marks where you are in ink and underlined. The wordmark now goes to your network instead of the website, and the footer links to the website. The "Back to your network" and "Back to applications" links, and the dashboard's Add a person · Outreach · Applications line, are gone. The first run, the storage error and the error page have no bar. The skip link now skips the bar too.
 - The website's badge reads "Works with LinkedIn's thinner export": the visual check (F-221) caps IBM Plex Mono text at 40 characters, and the old wording was 41.
 - One primary action per screen (F-222). A person's page shows their next step under their name, as its one vermilion button: *Start outreach*, or *Record follow-up* when a follow-up is due. Outreach and your notes come higher up; job history, and fixing their name, their link, download and delete (under **Manage**), are folded away. The first-run page highlights *Choose zip*, and on a phone offers only the zip. The dashboard puts follow-ups, the reconnect list and possible duplicates first. Follow-ups past their day read "due since", not "overdue since", in the web app and on the command line.

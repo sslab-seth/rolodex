@@ -107,7 +107,7 @@ function notify(lines: string[], kind: "info" | "error" = "info"): void {
 function showView(node: HTMLElement): void {
   view.replaceChildren(node);
   const h1 = node.querySelector("h1");
-  document.title = `${h1?.textContent ?? "Your network"} | Project Rolodex`;
+  document.title = `${h1?.textContent ?? "Your network"} | Rolodex`;
   // A form field marked for it takes the focus, even on page load. Otherwise leave
   // focus alone on page load, and move it to the heading when the view changes.
   const field = node.querySelector<HTMLElement>("[data-autofocus]");
@@ -152,7 +152,7 @@ function showNav(source: Source, page: Page, shown: boolean): void {
   else nav.replaceChildren();
   if (wordmark) {
     wordmark.href = hashFor(source, { name: "home" });
-    wordmark.setAttribute("aria-label", "Project Rolodex, your network");
+    wordmark.setAttribute("aria-label", "Rolodex, your network");
   }
 }
 
@@ -703,7 +703,7 @@ function showPerson(source: Source, shown: number, saved: ContactDetail): void {
   if (shown !== turn) return;
   const h1 = view.querySelector("h1");
   if (h1) h1.textContent = saved.name;
-  document.title = `${saved.name} | Project Rolodex`;
+  document.title = `${saved.name} | Rolodex`;
   view.querySelector(".facts")?.replaceWith(contactFacts(source, saved));
   view.querySelector(".person-actions")?.replaceWith(actionsFor(source, saved));
 }

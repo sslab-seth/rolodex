@@ -14,13 +14,13 @@ Version 1.0 is the complete local tool: everything works on your own device, wit
 2. **Toward 1.0:** make a thin export useful
 3. **Toward 1.0:** add and manage people, and see where your data lives
 4. **Toward 1.0:** the job-search loop, for job seekers
-5. **1.0:** release, with the source code open and the Claude extension published
+5. **Released December 31, 2026: 1.0**, with the source code open and the Claude extension published
 6. **After 1.0:** partner review, the rest of the loop, and an opt-in lookups experiment
 7. **2.0:** trusted circle and warm intros
 
 ## Where it stands today
 
-Everything planned for 1.0 is built and live. The Claude extension is a preview download (0.9.4) until the release.
+Rolodex 1.0 was released on December 31, 2026, with the Claude extension published as 1.0.0 and the source open.
 
 | Part | What it does | State |
 | --- | --- | --- |
@@ -28,7 +28,7 @@ Everything planned for 1.0 is built and live. The Claude extension is a preview 
 | Website at [rolodex.sethwatson.ai](https://rolodex.sethwatson.ai) | Explains what LinkedIn removed and how to download what's left | Live |
 | Command-line tool | Everything in the web app, plus the job search: target companies, who to ask, outreach, applications and a weekly reconnect list, with JSON output for scripting | Built |
 | Notes, strength and target companies | A note and a 1 to 5 strength per contact, a list of target companies with your best paths into each, and a backup file | Built |
-| Claude extension | Ask Claude about your network through a local server; read-only by default, with answers going to the AI provider. macOS and Windows | Published as a preview download (0.9.4); 1.0 on release |
+| Claude extension | Ask Claude about your network through a local server; read-only by default, with answers going to the AI provider. macOS and Windows | Published (1.0.0), unsigned, with a SHA-256 checksum |
 | Company and title by hand | For a thin export: enter a person's company and title, in the web app, the command line and the Claude extension; a fill-in list puts the people who matter most first, and the dashboard says what already works | Built |
 
 ## Toward 1.0: make a thin export useful
@@ -60,7 +60,7 @@ Next comes one loop for job seekers, the first use: find the right person, reach
 
 ## 1.0: release
 
-1.0 is done when:
+Released on December 31, 2026. 1.0 was done when:
 
 - everything above works in the command line and the Claude extension, and your network (people, companies, notes, strength, your data) in the web app too
 - the Claude extension is published, with its supported systems stated plainly

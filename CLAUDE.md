@@ -2,7 +2,7 @@
 
 Start with `README.md` and `docs/ARCHITECTURE.md`. Run `bun run check` before committing: it covers typecheck, lint, tests, WASM tests, and the site and extension checks.
 
-`main` deploys to production. Push feature work to a branch first; its preview is at `https://<branch>-rolodex.tech-4c1.workers.dev/app/`.
+`main` deploys to production. Push feature work to a branch first; its preview is at `https://<branch>-rolodex.<subdomain>.workers.dev/app/` (the account's workers.dev subdomain is in the memory notes).
 
 ## Core conventions
 

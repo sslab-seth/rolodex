@@ -1,7 +1,7 @@
 {
   "manifest_version": "0.3",
   "name": "rolodex",
-  "display_name": "Project Rolodex (preview)",
+  "display_name": "Rolodex",
   "version": "0.0.0",
   "description": "Ask Claude about your own LinkedIn network: who you know at a company, who you've lost touch with, and your best way in. Answers go to Claude.",
   "long_description": "Rolodex reads your LinkedIn export into a private database on this computer and lets Claude look things up in it. It makes no network calls of its own.\n\n**What Claude sees.** When Claude uses rolodex, the answer goes to Anthropic as part of your chat: names, employers, job titles, profile links, the dates you were in touch, strengths, and your note about a person when Claude looks that person up. Email addresses from your export are never sent, only whether one is on file. Rolodex never stores the text of your LinkedIn messages.\n\n**To start,** choose the zip file LinkedIn sent you. Keep its original name, which holds the export date. If you use the rolodex command line on this computer, the data is already there and you can skip this.\n\n**Separate from the web app.** The rolodex web app keeps its own data in your browser, and the extension can't see it. Choose the same export here, and bring your notes across with the web app's Download my notes and the Notes file setting below.\n\n**Read-only by default.** Turn on \"Let Claude make changes\" to let it add notes, strengths, companies and titles, target companies, outreach stages, and people who aren't LinkedIn connections. Rolodex records outreach stages and dates, never message text. Merging and deleting people is never done by Claude: you do it in rolodex itself.",

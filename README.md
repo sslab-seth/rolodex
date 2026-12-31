@@ -13,7 +13,7 @@ Job seekers are the first use. Rolodex answers the questions that matter in a se
 
 Optional network features, built on the [AT Protocol](https://atproto.com/) and its new [Spaces](https://atproto.com/blog/the-spaces-public-beta-is-now-live) feature, let you tell a trusted circle you're looking without your employer or the public seeing, and ask a mutual contact for an introduction they can approve, decline or forward.
 
-> **Status:** pre-alpha. The web app and the command line both import an export and answer these questions offline. See the [roadmap](docs/ROADMAP.md).
+> **Status:** 1.0, released December 31, 2026. The web app, the command line and the Claude extension work on your own device, with no account. See the [roadmap](docs/ROADMAP.md) and the [changelog](CHANGELOG.md).
 
 ## Why
 

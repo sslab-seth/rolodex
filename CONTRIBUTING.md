@@ -1,6 +1,6 @@
 # Contributing to rolodex
 
-Thanks for your interest. Rolodex is pre-alpha, so the best contributions right now are issues: bugs, ideas, and reports of LinkedIn export formats that rolodex doesn't handle.
+Thanks for your interest. Rolodex is at 1.0, and the most useful contributions right now are issues: bugs, ideas, and reports of LinkedIn export formats that rolodex doesn't handle.
 
 ## Ground rules
 
