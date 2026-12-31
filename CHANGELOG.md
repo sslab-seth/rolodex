@@ -4,6 +4,10 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+### Changed
+
+- The website links to the source on GitHub (https://github.com/sslab-seth/rolodex), in its footer, What rolodex is and the FAQ, and says "open source" instead of "open source from version 1.0".
+
 ## [1.0.0] - 2026-12-31
 
 The first release. Rolodex keeps your professional network in a file you own: a web app that runs in your browser, a command-line tool and a Claude extension (macOS and Windows), all on your own device with no account. Job seekers get the search on top: target companies, who to ask, outreach, applications and a weekly reconnect list, in the command line and the extension. The source is open under the MIT license.
