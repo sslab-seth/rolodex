@@ -316,7 +316,7 @@ describe("site", () => {
       }
     }
     const p = page("index.html");
-    expect(p.html).toContain("<h1>A job-search network you build as you go.</h1>");
+    expect(p.html).toContain("<h1>Your professional network, in a file you own.</h1>");
     expect(p.text).toContain("December 20, 2026");
   });
 

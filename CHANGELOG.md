@@ -13,6 +13,7 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ### Changed
 
+- Rolodex is about owning your professional network off the platform, with job seekers as the first use: the website's headline is now "Your professional network, in a file you own.", and the README and roadmap open the same way. The roadmap's status is brought up to date.
 - Which data each interface sees (F-227): the web app's Your data page, `rolodex data`, the Claude extension's no-data message and `your_data`, and the site say that the web app keeps its own data in your browser, apart from the file the command line and the extension share, and how to move notes across with the notes file. Extension 0.9.4.
 - A quieter first run (F-233): the drop zone is the light `tint` well, not the yellow highlight, and turns yellow only while a file is held over it. The design system says the same.
 - Sample time apart (F-234): the web app's sample is dated from your today, so every time-apart group has people in it and the sample export is dated today.

@@ -1,8 +1,10 @@
 # rolodex
 
-**Own your professional network. Turn it into warm introductions.**
+**Own your professional network, off the platform.**
 
-Rolodex is an open-source, local-first tool for job seekers. It imports your LinkedIn data export into a private database on your own machine and answers the questions that matter in a search:
+Rolodex is an open-source, local-first tool for keeping your professional network yourself, not on a platform that can change the rules. It imports the contacts a platform lets you download (LinkedIn's data export first) into a private database on your own machine, lets you add the people no export lists, and lets you take it all with you again as a notes file or a spreadsheet.
+
+Job seekers are the first use. Rolodex answers the questions that matter in a search:
 
 - Who do I know at Acme?
 - Who have I lost touch with?

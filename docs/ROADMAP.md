@@ -1,6 +1,8 @@
 # Roadmap
 
-Rolodex is a free tool that turns your LinkedIn data export into a private network database on your own device, so a job seeker can find warm introductions. It answers who you know at a company, who you've lost touch with, and your best way into each company you want to work for.
+Rolodex is a free tool for owning your professional network off the platform. It takes the contacts a platform lets you download (LinkedIn's data export first) into a private database on your own device, lets you add the people no export lists, and lets you take it all with you again. It answers who you know at a company, where your connections work and who you've lost touch with.
+
+Job seekers are the first use, and the first audience rolodex is built for: the command line and the Claude extension add your best way into each company you want to work for, and keep track of each ask. Making the source public at 1.0 is how we hope to hear from them.
 
 On December 20, 2026, LinkedIn's export stopped including each connection's company, title and email address. Most new users will only ever have that thinner export, so the work toward 1.0 starts with rebuilding what it lost, without scraping.
 
@@ -11,22 +13,22 @@ Version 1.0 is the complete local tool: everything works on your own device, wit
 1. **Live now:** website and web app
 2. **Toward 1.0:** make a thin export useful
 3. **Toward 1.0:** add and manage people, and see where your data lives
-4. **Toward 1.0:** the job-search loop
+4. **Toward 1.0:** the job-search loop, for job seekers
 5. **1.0:** release, with the source code open and the Claude extension published
 6. **After 1.0:** partner review, the rest of the loop, and an opt-in lookups experiment
 7. **2.0:** trusted circle and warm intros
 
 ## Where it stands today
 
-The website and the web app are live; the Claude extension is a preview download (0.9.2); notes and target companies are built and in final testing.
+Everything planned for 1.0 is built and live. The Claude extension is a preview download (0.9.4) until the release.
 
 | Part | What it does | State |
 | --- | --- | --- |
-| Web app at [rolodex.sethwatson.ai/app/](https://rolodex.sethwatson.ai/app/) | Import an export in the browser (nothing is uploaded), dashboard, company and contact views, search, delete all data, sample data to try | Live since December 21, 2026 |
+| Web app at [rolodex.sethwatson.ai/app/](https://rolodex.sethwatson.ai/app/) | Import an export in the browser (nothing is uploaded); people, their companies and roles, notes, strength and how long since you were in touch; add, merge and delete people; download your notes or everyone as a spreadsheet; sample data to try | Live since December 21, 2026 |
 | Website at [rolodex.sethwatson.ai](https://rolodex.sethwatson.ai) | Explains what LinkedIn removed and how to download what's left | Live |
-| Command-line tool | The same import and queries, with JSON output for scripting | Built |
-| Notes, strength and target companies | A note and a 1 to 5 strength per contact, a list of target companies with your best paths into each, and a backup file | Built, in final testing |
-| Claude extension | Ask Claude about your network through a local server; read-only by default, with answers going to the AI provider. macOS and Windows | Published as a preview download (0.9.2); 1.0 on release |
+| Command-line tool | Everything in the web app, plus the job search: target companies, who to ask, outreach, applications and a weekly reconnect list, with JSON output for scripting | Built |
+| Notes, strength and target companies | A note and a 1 to 5 strength per contact, a list of target companies with your best paths into each, and a backup file | Built |
+| Claude extension | Ask Claude about your network through a local server; read-only by default, with answers going to the AI provider. macOS and Windows | Published as a preview download (0.9.4); 1.0 on release |
 | Company and title by hand | For a thin export: enter a person's company and title, in the web app, the command line and the Claude extension; a fill-in list puts the people who matter most first, and the dashboard says what already works | Built |
 
 ## Toward 1.0: make a thin export useful
@@ -35,24 +37,24 @@ A post-December 20 export has each connection's name, profile link and connectio
 
 1. **Built: clear next steps for a thin export.** When no export lists companies, rolodex says what already works (lost touch, the strength estimate, notes) and how to fill in the rest.
 2. **Built: set company and title by hand.** A quick keyboard queue covers the 50 to 150 people who matter most, such as recent conversations, strong ties and people at target companies, not all 1,500. A later import never overwrites what you entered.
-3. **Fill in a target company by paste.** Run LinkedIn's own search for your connections at a company, copy the results, and rolodex matches the names and records the company. You do the copying; nothing is automated.
+3. **Built: fill in a target company by paste.** Run LinkedIn's own search for your connections at a company, copy the results, and rolodex matches the names and records the company. You do the copying; nothing is automated.
 4. **Built: a "Missed the deadline?" path on the website**, for people who only have a thin export. The site now leads with contacts you own, not with LinkedIn's export.
 
 ## Toward 1.0: add and manage people, and see where your data lives
 
 Today everyone in rolodex comes from a LinkedIn export. A job search also involves people who aren't LinkedIn connections, such as recruiters, people you meet at events and the people you're introduced to.
 
-1. **Add a person yourself**, with a name and, if you like, a company, title, LinkedIn profile link and how you know them. This works in the web app, the command line and the Claude extension.
-2. **Edit, merge and delete people.** Fix a name, or delete one person. If someone you added later appears in an export with the same profile link, rolodex combines the two and keeps everything you entered.
-3. **Everything about one person:** export or delete everything rolodex holds about a single contact.
-4. **See where your data lives.** The web app gets a "Your data" page that says what is stored, where, how to back it up and how to delete it. The command line prints the database file's location and can open its folder, and the Claude extension can answer "where is my data?"
+1. **Built: add a person yourself**, with a name and, if you like, a company, title, LinkedIn profile link and how you know them. This works in the web app, the command line and the Claude extension.
+2. **Built: edit, merge and delete people.** Fix a name, or delete one person. If someone you added later appears in an export with the same profile link, rolodex combines the two and keeps everything you entered.
+3. **Built: everything about one person:** export or delete everything rolodex holds about a single contact.
+4. **Built: see where your data lives.** The web app gets a "Your data" page that says what is stored, where, how to back it up and how to delete it. The command line prints the database file's location and can open its folder, and the Claude extension can answer "where is my data?"
 
 ## Toward 1.0: the job-search loop
 
-Next comes one loop for the search itself: find the right person, reach out, and learn what works. Rolodex drafts messages; you send them.
+Next comes one loop for job seekers, the first use: find the right person, reach out, and learn what works. It lives in the command line and the Claude extension; the web app keeps to your network. Rolodex drafts messages; you send them.
 
-1. **Who to ask, and why.** For each target company, rank who to ask by how well you know them, how recently you talked and how close their role is to the job, with the reason shown for each.
-2. **Outreach with follow-ups.** Track each person from contacted to replied, meeting, referral and applied, with a reminder to follow up after 5 to 7 business days, and a short intro blurb a contact can forward.
+1. **Built: who to ask, and why.** For each target company, rank who to ask by how well you know them, how recently you talked and how close their role is to the job, with the reason shown for each.
+2. **Built: outreach with follow-ups.** Track each person from contacted to replied, meeting, referral and applied, with a reminder to follow up after 5 to 7 business days, and a short intro blurb a contact can forward.
 3. **Built: applications linked to people.** Link each application to the person who referred you, the recruiter and your conversations, and see which channel, whether referral, warm intro or cold application, actually leads to interviews.
 4. **Built: a weekly reconnect list.** A short list of people you haven't talked to in 90 days or more, each with a reason to get in touch now: they work at a target company or used to, changed jobs, your connection anniversary is this week, or you used to talk often. Skip someone for a week, or start outreach from the list.
 
@@ -60,10 +62,10 @@ Next comes one loop for the search itself: find the right person, reach out, and
 
 1.0 is done when:
 
-- everything above works in the web app, the command line and the Claude extension
+- everything above works in the command line and the Claude extension, and your network (people, companies, notes, strength, your data) in the web app too
 - the Claude extension is published, with its supported systems stated plainly
 - a real job search is running through rolodex
-- a newcomer understands the product from the sample-data demo in five minutes
+- a newcomer, with the sample data, finds who they know at a company, sees who they've lost touch with, and knows how to take their data with them, in five minutes
 - the source code is public under the MIT license
 
 **Open core.** The rolodex app, meaning the web app, the command line, the Claude extension and the core they share, is open source under MIT from 1.0, and it always works on its own. Optional add-ons and services, such as the lookups experiment below, are separate, are off unless you turn them on, and may not be open source.

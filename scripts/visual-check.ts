@@ -416,7 +416,7 @@ async function walk(browser: Browser, base: string, w: number): Promise<void> {
   // Journey 1: the site, then the first run.
   await step("site-home", p, async () => {
     await p.goto(`${base}/`);
-    await exactH1(p, "A job-search network you build as you go.");
+    await exactH1(p, "Your professional network, in a file you own.");
     await rules(tab, "site-home", {
       scope: "main",
       accent: "Open rolodex",
