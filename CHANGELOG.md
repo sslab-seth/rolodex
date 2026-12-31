@@ -4,6 +4,10 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+### Added
+
+- A link preview image: sharing a link to the website or the web app shows "Your professional network, in a file you own." in the site's paper, ink and type (`site/og.png`, 1200 × 630, drawn by `bun run og:image`). The web app's preview text says what it does today.
+
 ### Changed
 
 - The website links to the source on GitHub (https://github.com/sslab-seth/rolodex), in its footer, What rolodex is and the FAQ, and says "open source" instead of "open source from version 1.0".

@@ -19,6 +19,7 @@
     "check": "bun run typecheck && bun run lint && bun run app:build && bun test && bun run test:wasm && bun run site:check && bun run mcpb:check",
     "app:build": "bun scripts/build-app.ts",
     "visual": "bun run app:build && node scripts/visual-check.ts",
+    "og:image": "node scripts/og-image.ts",
     "site:build": "bun run app:build && bun scripts/build-mcpb.ts --site",
     "mcpb:build": "bun scripts/build-mcpb.ts",
     "mcpb:check": "bun --bun mcpb validate mcpb/manifest.json && bun run mcpb:build",

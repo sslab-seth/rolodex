@@ -20,7 +20,7 @@ Everything runs on Bun: package scripts run TypeScript and Biome as `bun --bun t
 
 ## Website
 
-The website (`rolodex.sethwatson.ai`) is the static files in `site/`. Edit them, run `bun run site:dev` and open `http://127.0.0.1:8787`. Outside `/app/`, the Content Security Policy allows no scripts or inline styles, so all CSS goes in `site/styles.css`. `tests/site.test.ts` checks links, headers and colour contrast.
+The website (`rolodex.sethwatson.ai`) is the static files in `site/`. Edit them, run `bun run site:dev` and open `http://127.0.0.1:8787`. Outside `/app/`, the Content Security Policy allows no scripts or inline styles, so all CSS goes in `site/styles.css`. `tests/site.test.ts` checks links, headers and colour contrast. The link preview image, `site/og.png` (1200 × 630), is drawn from the stylesheet by `bun run og:image` (headless Chromium, as for `bun run visual`): run it again when the headline or the design changes, and commit the PNG.
 
 The web app is `src/web/` plus `site/app/`. `bun run app:build` bundles it into `site/app/` (ignored by git), and `site:dev` does that for you. Export text is untrusted: render it with text nodes (`el()` in `views.ts`), never `innerHTML`. Open `/app/#/sample/` to work with sample data. Deployment is in [docs/DEPLOY.md](docs/DEPLOY.md).
 

@@ -160,6 +160,19 @@ describe("site", () => {
     }
   });
 
+  test("link previews show the 1200 × 630 image (og.png)", () => {
+    const png = readFileSync(join(SITE, "og.png"));
+    expect(png.subarray(1, 4).toString()).toBe("PNG");
+    expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([1200, 630]);
+    for (const file of ["index.html", "privacy.html", "app/index.html"]) {
+      const html = readFileSync(join(SITE, file), "utf8");
+      expect(html, file).toContain(`<meta property="og:image" content="${ORIGIN}/og.png">`);
+      expect(html, file).toContain('<meta property="og:image:width" content="1200">');
+      expect(html, file).toContain('<meta property="og:image:height" content="630">');
+      expect(html, file).toContain('<meta name="twitter:card" content="summary_large_image">');
+    }
+  });
+
   test("canonical and og:url use the production origin", () => {
     for (const [file, path] of [
       ["index.html", "/"],
